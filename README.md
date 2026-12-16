@@ -100,7 +100,7 @@ The dev shell provisions [Resyntax](https://docs.racket-lang.org/resyntax/)
 style/correctness checks):
 
 ```bash
-resyntax analyze --directory xgboost     # report suggestions
+resyntax analyze --make --jobs 6 --directory xgboost  # report suggestions
 resyntax fix --directory xgboost         # apply them in place
 raco review xgboost/**/*.rkt             # surface-level lint
 ```

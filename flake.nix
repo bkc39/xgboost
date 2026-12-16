@@ -10,6 +10,10 @@
       supportedSystems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       version = "0.1.0";
+
+      # Branch `fast` of bkc39/resyntax: upstream, faster, with --jobs, --cache and --make.
+      resyntaxRev = "f6f1c61a90ca472bc95f2ffedf4d8a1f5477f951";
+      resyntaxSource = "https://github.com/bkc39/resyntax.git#${resyntaxRev}";
     in
     {
       packages = forAllSystems (system:
@@ -431,7 +435,7 @@
               export XGBOOST_NATIVE_LIB_PATH="${cpp}"
               export PLTUSERHOME="$PWD/.racket-user"
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
@@ -446,9 +450,10 @@
                 # `raco setup` would instead try to recompile the read-only
                 # nix-store collections and fail with permission errors.
                 raco pkg install --batch --auto --scope user --skip-installed \
-                  resyntax review
-                touch "$deps_stamp"
-                echo "Done. Lint: resyntax analyze --directory xgboost  |  raco review <files>"
+                  "${resyntaxSource}" review
+                raco pkg update --batch --auto --scope user "${resyntaxSource}" \
+                  && touch "$deps_stamp"
+                echo "Done. Lint: resyntax analyze --make --jobs 6 --directory xgboost  |  raco review <files>"
               fi
               # Expose user-scope Racket launchers (e.g. `resyntax`) on PATH.
               export PATH="$(racket -e '(require setup/dirs)(display (path->string (find-user-console-bin-dir)))'):$PATH"
