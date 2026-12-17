@@ -23,7 +23,7 @@
   (define labels (dmatrix-label dtrain))
   (define n (f32vector-length preds))
   (define (fmt v) (~r v #:precision '(= 4) #:min-width 8))
-  (printf "predictions vs. labels:\n")
+  (displayln "predictions vs. labels:")
   (printf "  ~a  ~a  ~a\n" (~a "i" #:width 3) (~a "label" #:width 8 #:align 'right)
           (~a "pred" #:width 8 #:align 'right))
   (for ([i (in-range n)])

@@ -23,7 +23,7 @@
           (col "test RMSE") (col "test MAE") (col "min pred") (col "neg preds"))
   (print-row "count:poisson" (hash-ref r 'poisson))
   (print-row "reg:squarederror" (hash-ref r 'gaussian))
-  (printf "\nfirst 12 test days (actual / poisson / gaussian):\n")
+  (displayln "\nfirst 12 test days (actual / poisson / gaussian):")
   (printf "  ~a  ~a  ~a  ~a\n" (~a "i" #:width 3)
           (col "actual") (col "poisson") (col "gaussian"))
   (for ([row (in-list (hash-ref r 'sample))] [i (in-naturals)])

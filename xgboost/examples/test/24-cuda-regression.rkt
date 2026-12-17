@@ -15,7 +15,7 @@
      (printf "CUDA regression predictions: ~a\n" (hash-ref result 'prediction-count))
      (printf "training MSE: ~a\n" (~r (hash-ref result 'mse) #:precision '(= 6)))
      (printf "MSE < 1.0: ~a\n" (hash-ref result 'improved?))]
-    [else (printf "CUDA not available in this build; skipping.\n")]))
+    [else (displayln "CUDA not available in this build; skipping.")]))
 
 (module+ test
   (require rackunit)

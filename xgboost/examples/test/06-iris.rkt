@@ -27,7 +27,7 @@
             (~r (hash-ref m "test-mlogloss") #:precision '(= 4) #:min-width 16)))
   (printf "\ntest accuracy: ~a/~a (~a%)\n"
           (* acc n-test) n-test (~r (* 100 acc) #:precision '(= 1)))
-  (printf "\nconfusion matrix (rows=truth, cols=pred):\n")
+  (displayln "\nconfusion matrix (rows=truth, cols=pred):")
   (printf "  ~a  ~a  ~a  ~a\n" (~a "" #:width 12)
           (~a (vector-ref class-names 0) #:width 10 #:align 'right)
           (~a (vector-ref class-names 1) #:width 10 #:align 'right)

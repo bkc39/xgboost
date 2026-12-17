@@ -17,7 +17,7 @@
              (hash-ref result 'correct) (hash-ref result 'prediction-count)
              (~r (* 100 (hash-ref result 'accuracy)) #:precision '(= 1)))
      (printf "perfect separation: ~a\n" (hash-ref result 'perfect?))]
-    [else (printf "CUDA not available in this build; skipping.\n")]))
+    [else (displayln "CUDA not available in this build; skipping.")]))
 
 (module+ test
   (require rackunit)

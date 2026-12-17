@@ -32,7 +32,7 @@ jobs:
         run: |
           nix develop --command bash -c '
             set -euo pipefail
-            out=$(resyntax analyze --directory xgboost --analyzer-timeout 30000 2>&1)
+            out=$(resyntax analyze --make --jobs "$(nproc)" --directory xgboost --analyzer-timeout 30000 2>&1)
             echo "$out"
             if echo "$out" | grep -qE "resyntax: .*\.rkt:[0-9]+:[0-9]+ \["; then
               echo "::error::Resyntax found refactoring suggestions. Run: resyntax fix --directory xgboost"

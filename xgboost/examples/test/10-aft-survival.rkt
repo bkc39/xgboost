@@ -14,7 +14,7 @@
   (define r (run-example))
   (printf "train: ~a rows (~a right-censored), test: ~a rows\n"
           (hash-ref r 'n-train) (hash-ref r 'n-censored-train) (hash-ref r 'n-test))
-  (printf "\ntraining (watching aft-nloglik):\n")
+  (displayln "\ntraining (watching aft-nloglik):")
   (printf "  ~a  ~a  ~a\n" (~a "iter" #:width 4)
           (~a "train-aft-nloglik" #:width 18 #:align 'right)
           (~a "test-aft-nloglik" #:width 18 #:align 'right))
@@ -24,7 +24,7 @@
             (~r (hash-ref m "test-aft-nloglik") #:precision '(= 4) #:min-width 18)))
   (define (col s) (~a s #:width 12 #:align 'right))
   (define (fmt v) (~r v #:precision '(= 1) #:min-width 12))
-  (printf "\npredictions on the held-out test set:\n")
+  (displayln "\npredictions on the held-out test set:")
   (printf "  ~a  ~a  ~a  ~a  ~a\n" (~a "i" #:width 3)
           (col "lower") (col "upper") (col "censored?") (col "predicted"))
   (for ([row (in-list (hash-ref r 'rows))] [i (in-naturals)])
