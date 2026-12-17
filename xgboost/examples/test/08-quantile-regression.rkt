@@ -20,7 +20,7 @@
   (printf "  mean (p90 - p10) width: ~a\n" (~r (hash-ref r 'mean-band) #:precision '(= 1)))
   (define (col s) (~a s #:width 9 #:align 'right))
   (define (fmt v) (~r v #:precision '(= 1) #:min-width 9))
-  (printf "\nsample of test predictions (first 12 rows):\n")
+  (displayln "\nsample of test predictions (first 12 rows):")
   (printf "  ~a  ~a  ~a  ~a  ~a\n" (~a "i" #:width 3)
           (col "actual") (col "p10") (col "p50") (col "p90"))
   (for ([qs (in-list (take (hash-ref r 'rows-with-q) (min 12 n-test)))]
@@ -39,5 +39,5 @@
               (format "too many quantile crossings: ~a/~a" (hash-ref r 'crossings) n-test))
   ;; ~80% nominal coverage; allow a wide band so the test isn't brittle.
   (define cov (/ (hash-ref r 'coverage-80) n-test))
-  (check-true (and (> cov 0.5) (< cov 0.98))
+  (check-true (< 0.5 cov 0.98)
               (format "coverage out of expected band: ~a" cov)))

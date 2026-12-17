@@ -23,7 +23,7 @@
   (define n (length labels))
   (define (fmt v) (~r v #:precision '(= 4) #:min-width 8))
   (define (col s) (~a s #:width 8 #:align 'right))
-  (printf "predictions vs. labels:\n")
+  (displayln "predictions vs. labels:")
   (printf "  ~a  ~a  ~a  ~a\n"
           (~a "i" #:width 3) (col "truth") (col "p(1)") (col "pred"))
   (for ([i (in-range n)])

@@ -23,4 +23,4 @@
 
 (define (cuda-available?)
   (define info (string->jsexpr (foreign:xgboost-build-info)))
-  (if (hash-ref info 'USE_CUDA #f) #t #f))
+  (and (hash-ref info 'USE_CUDA #f) #t))

@@ -17,7 +17,7 @@
                         ("loaded from ubj bytes" ,(hash-ref r 'ubj-match?))
                         ("loaded from json bytes" ,(hash-ref r 'json-match?))))])
     (printf "  ~a  ~a\n" (~a (car row) #:width 24) (if (cadr row) "yes" "NO")))
-  (printf "\nbaseline predictions:\n")
+  (displayln "\nbaseline predictions:")
   (for ([v (in-list (hash-ref r 'baseline))] [i (in-naturals)])
     (printf "  i=~a  ~a\n" i (~r v #:precision '(= 4) #:min-width 8))))
 
