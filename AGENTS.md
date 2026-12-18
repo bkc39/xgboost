@@ -192,6 +192,22 @@ gracefully on CPU-only builds. They are NOT in the default `nix build` test suit
 
 The package install command should use `--name xgboost` so Racket registers the intended collection name instead of a store-derived name.
 
+The sandboxed `racket` build cannot reach the package catalog, so it installs
+`polars` from the `rkt-polars` flake input (pinned to the revision glmnet
+uses) and polars' Racket dependencies from that flake's fixed-output
+`racket-deps`. `racket-deps` installs gregor, tzdata and threading from the
+live catalog, unpinned (bkc39/rkt-polars#146), so a catalog update to one of
+them makes `nix flake check` fail with `hash mismatch in fixed-output
+derivation` for `racket-deps`. To recover:
+
+1. if rkt-polars' `flake.nix` already has the new `outputHash`, move the
+   `rkt-polars` pin in `flake.nix` to that revision, run `nix flake lock`, and
+   commit both files;
+2. otherwise set it there to the `got:` hash from the error, then do 1;
+3. to unblock xgboost before that lands, use
+   `rkt-polars.packages.${system}.racket-deps.overrideAttrs (_: { outputHash =
+   "<got>"; })` in the `racket` build, and drop the override at 1.
+
 ## Future Work
 
 - **Native plotting.** The user guide's "Inspecting a Model" section is the
