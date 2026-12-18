@@ -4,8 +4,9 @@
 ;; construction, training, prediction, persistence, and metadata.
 
 (module+ test
-  (require "../private/test-runtime.rkt" ; first: pin OpenMP before the FFI loads
-           ffi/vector
+  ;; First: pins OpenMP before the FFI loads.
+  (require "../private/test-runtime.rkt")
+  (require ffi/vector
            racket/file
            (only-in racket/list first second last)
            rackunit

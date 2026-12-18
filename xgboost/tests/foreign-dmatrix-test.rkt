@@ -5,8 +5,9 @@
 ;; submodule).
 
 (module+ test
-  (require "../private/test-runtime.rkt" ; first: pin OpenMP before the FFI loads
-           (only-in (except-in ffi/unsafe ->) cast _pointer _uintptr)
+  ;; First: pins OpenMP before the FFI loads.
+  (require "../private/test-runtime.rkt")
+  (require (only-in (except-in ffi/unsafe ->) cast _pointer _uintptr)
            ffi/vector
            racket/file
            (only-in racket/list first second third)

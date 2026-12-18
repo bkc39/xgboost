@@ -10,10 +10,10 @@
 ;; package itself.
 
 (require net/url
-         racket/port
          racket/list
-         racket/string
-         racket/runtime-path)
+         racket/port
+         racket/runtime-path
+         racket/string)
 
 (provide load-iris
          load-diabetes

@@ -79,7 +79,7 @@ argmax class per row, and tally accuracy and a 3×3 confusion matrix (indexed
 (define (run-example)
   (define rows (parse-iris iris-csv))
   (define-values (train-rows test-rows) (split-rows rows))
-  (define-values (dtrain train-labels) (rows->dmatrix train-rows))
+  (define-values (dtrain _train-labels) (rows->dmatrix train-rows))
   (define-values (dtest  test-labels)  (rows->dmatrix test-rows))
   (define booster
     (train dtrain
