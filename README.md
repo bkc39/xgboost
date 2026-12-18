@@ -95,18 +95,19 @@ raco pkg install --name xgboost ./xgboost
 ### Linters
 
 The dev shell provisions [Resyntax](https://docs.racket-lang.org/resyntax/)
-(refactoring suggestions) and
-[racket-review](https://pkgs.racket-lang.org/package/review) (surface-level
-style/correctness checks):
+(refactoring suggestions) and a pinned
+[racket-review](https://github.com/Bogdanp/racket-review) as `raco-review`
+(surface-level style/correctness checks). The gates in `.racket-dev.rktd` run
+them:
 
 ```bash
-resyntax analyze --make --jobs 6 --directory xgboost  # report suggestions
-resyntax fix --directory xgboost         # apply them in place
-raco review xgboost/**/*.rkt             # surface-level lint
+scripts/resyntax-gate.sh origin/master   # suggestions on changed files
+resyntax fix --local-git-repository . origin/master   # apply them
+scripts/review-gate.sh                   # raco review over the package
 ```
 
-The `Nix checks` CI workflow runs `resyntax analyze` as a gate, so run
-`resyntax fix` before pushing.
+The `Nix checks` CI workflow runs Resyntax over the whole package as a gate;
+`nix flake check` runs `raco review` and builds the manual.
 
 ## Layout
 
@@ -119,3 +120,14 @@ The `Nix checks` CI workflow runs `resyntax analyze` as a gate, so run
 - `flake.nix` - `cpp` and `racket` derivations.
 
 See `AGENTS.md` for architecture notes and the full set of build/test commands.
+
+## License, acknowledgements and AI disclosure
+
+**License.** This package is distributed under **Apache-2.0**.
+
+**Acknowledgements.** The gradient-boosting library and its algorithms are the
+work of the [XGBoost contributors](https://github.com/dmlc/xgboost) at DMLC,
+whose tutorials the manual follows.
+
+**AI Disclosure.** This package and its documentation were created with the
+use of AI tools.

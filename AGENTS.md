@@ -11,6 +11,27 @@ This repository provides Racket bindings for XGBoost. The Racket package is now 
 
 The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and linked against `pkgs.xgboost`.
 
+## Owner rules
+
+- Style: the racket-dev plugin's `style-rules` skill
+  (`racket-dev:style-rules`) is the owner's review checklist; load it before
+  writing or reviewing Racket here.
+- Every review finding gets a minimal regression test that fails without its
+  fix.
+- A test that could hang is bounded (a timeout, `sync/timeout`, or a
+  `test-timeouts` entry in `info.rkt`), never left to the runner's default.
+- A change is done when the gates in `.racket-dev.rktd` are green: `compile`,
+  `resyntax` (`scripts/resyntax-gate.sh`, changed files against
+  `origin/master`), `review` (`scripts/review-gate.sh`, the pinned
+  `raco-review`), `test`, `docs` (`scripts/docs-gate.sh`: `raco setup` as
+  the catalog builds the manual; fails on any Scribble warning or broken link
+  but the `<*>` chunk tag every literate example shares) and `check`
+  (`nix flake check`, which also builds the manual, runs `raco review`, and
+  rejects email addresses in tracked files). Run them all with
+  `racket <racket-dev-plugin>/plugins/racket-dev/hooks/gate.rkt . all`, one
+  by name (`... . docs`), or each command by hand in `nix develop`. The
+  pre-push hook runs `push-gates`, every gate but `check`.
+
 ## Build Commands
 
 ```bash
@@ -35,21 +56,23 @@ raco test xgboost/examples/test/
 racket -l xgboost
 ```
 
-The dev shell also provisions two Racket linters into the user scope —
-[Resyntax](https://docs.racket-lang.org/resyntax/) (refactoring suggestions)
-and [racket-review](https://pkgs.racket-lang.org/package/review) (surface-level
-style/correctness checks):
+The dev shell also provisions two Racket linters:
+[Resyntax](https://docs.racket-lang.org/resyntax/) (the pinned fork, in the
+user scope) and [racket-review](https://github.com/Bogdanp/racket-review)
+(pinned in `nix/racket-review.nix`, on `PATH` as `raco-review`):
 
 ```bash
-resyntax analyze --make --jobs 6 --directory xgboost  # report suggestions
-resyntax fix --directory xgboost              # apply them in place
-raco review xgboost/**/*.rkt                  # surface-level lint
+scripts/resyntax-gate.sh origin/master                # suggestions on changed files
+resyntax fix --local-git-repository . origin/master   # apply them
+scripts/review-gate.sh                                # raco review over xgboost/
 ```
 
 Note: `raco review` does not expand macros, so the pure re-export facades
 (`main.rkt`, `foreign.rkt`, `foreign/raw.rkt`) and `info.rkt` carry a
 `#|review: ignore|#` directive — every `contract-out` re-export would
-otherwise be misreported as "provided but not defined".
+otherwise be misreported as "provided but not defined". In the literate
+examples it reads each chunk apart, so `scripts/review-gate.sh` drops the
+`run-example` "never used" finding there and nothing else.
 
 The `Nix checks` workflow runs `resyntax analyze` as a CI gate (the
 `resyntax` job): a pull request fails if Resyntax reports any suggestion, so
@@ -184,6 +207,10 @@ gracefully on CPU-only builds. They are NOT in the default `nix build` test suit
 
 - `packages.cpp` - CMake-built shared library plus gtests.
 - `packages.racket` - Racket package build and tests.
+- `packages.docs` - the manual, built offline; fails on Scribble warnings.
+- `packages.review` / `packages.racket-review` - `raco review` over the
+  package, with racket-review pinned in `nix/racket-review.nix`.
+- `packages.no-emails` - fails on an email address in a tracked file.
 - `packages.copy-native-libs` - helper for non-Nix workflows.
 - `devShells.default` - toolchain and link-mode Racket package install.
 - `packages.cpp-cuda` - CUDA-enabled shared library (x86_64-linux only).
