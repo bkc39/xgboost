@@ -10,7 +10,8 @@
 (require ffi/unsafe
          ffi/vector
          json
-         racket/string)
+         racket/string
+         syntax/parse/define)
 
 (provide json-number
          missing-config
@@ -19,6 +20,8 @@
          f32-array-interface
          u64-array-interface
          u32-array-interface
+         columnar-array-interface
+         with-array-interfaces
          parse-array-interface
          array-interface->u64vector
          array-interface->f32vector)
@@ -42,16 +45,48 @@
           typestr
           (dims->json dims)))
 
+;; The collector cannot see an address printed into a string, and it moves
+;; ffi/vector storage.  Each builder therefore copies its vector into
+;; non-moving memory that lives as long as the returned JSON string does.
+(define pinned-buffers (make-ephemeron-hasheq))
+
+(define (pinned-array-interface src nbytes typestr dims)
+  (define buf (malloc (max 1 nbytes) 'atomic-interior))
+  (memcpy buf src nbytes)
+  (define json (array-interface-json buf typestr dims))
+  (hash-set! pinned-buffers json buf)
+  json)
+
 (define (f32-array-interface vec dims)
-  (array-interface-json (f32vector->cpointer vec) "<f4" dims))
+  (pinned-array-interface (f32vector->cpointer vec)
+                          (* 4 (f32vector-length vec))
+                          "<f4" dims))
 
 (define (u64-array-interface vec)
-  (array-interface-json (u64vector->cpointer vec) "<u8"
-                        (list (u64vector-length vec))))
+  (pinned-array-interface (u64vector->cpointer vec)
+                          (* 8 (u64vector-length vec))
+                          "<u8" (list (u64vector-length vec))))
 
 (define (u32-array-interface vec)
-  (array-interface-json (u32vector->cpointer vec) "<u4"
-                        (list (u32vector-length vec))))
+  (pinned-array-interface (u32vector->cpointer vec)
+                          (* 4 (u32vector-length vec))
+                          "<u4" (list (u32vector-length vec))))
+
+(define (columnar-array-interface columns nrow)
+  (define parts
+    (for/list ([col (in-list columns)])
+      (f32-array-interface col (list nrow))))
+  (define json (format "[~a]" (string-join parts ",")))
+  (hash-set! pinned-buffers json parts)
+  json)
+
+;; Binds each name to an array-interface string and keeps it, and so its
+;; pinned buffer, reachable until the body (the native call) has returned.
+(define-syntax-parse-rule (with-array-interfaces ([name:id json:expr] ...)
+                            body:expr ...+)
+  (let ([name json] ...)
+    (begin0 (let () body ...)
+            (void/reference-sink name ...))))
 
 (define (parse-array-interface who s expected-typestr)
   (define j (string->jsexpr s))

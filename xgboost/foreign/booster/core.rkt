@@ -66,10 +66,9 @@
            "gradient length ~a does not match Hessian length ~a"
            (f32vector-length grad)
            (f32vector-length hess)))
-  (check-ok (xgb-booster-train-one-iter/raw
-             h
-             dtrain
-             iter
-             (f32-array-interface grad (list (f32vector-length grad)))
-             (f32-array-interface hess (list (f32vector-length hess))))
-            'booster-train-one-iter!))
+  (with-array-interfaces ([grad-json (f32-array-interface
+                                      grad (list (f32vector-length grad)))]
+                          [hess-json (f32-array-interface
+                                      hess (list (f32vector-length hess)))])
+    (check-ok (xgb-booster-train-one-iter/raw h dtrain iter grad-json hess-json)
+              'booster-train-one-iter!)))
