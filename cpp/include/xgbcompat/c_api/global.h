@@ -36,6 +36,23 @@ int xgb_set_global_config(const char* config);
  * invoke it. */
 int xgb_register_log_callback(void (*callback)(const char*));
 
+/* Queue XGBoost log lines in the shim instead of handing them to a foreign
+ * callback, so no caller code runs during an XGBoost call.  Capture covers
+ * the calling thread's log registry, as `XGBRegisterLogCallback` does.
+ * `xgb_log_capture_end` restores the default stderr sink and discards any
+ * queued lines. */
+int xgb_log_capture_begin(void);
+int xgb_log_capture_end(void);
+
+/* Move queued log lines into `out_buffer` as NUL-separated UTF-8 strings,
+ * oldest first.
+ *   0: `*out_count` lines (`*out_len` bytes) copied and dequeued; both are 0
+ *      when nothing is queued
+ *   2: out_buffer too small; `*out_len` holds the size needed for every
+ *      queued line and nothing is dequeued */
+int xgb_log_drain(uint64_t buffer_capacity, char* out_buffer, uint64_t* out_len,
+                  uint64_t* out_count);
+
 #ifdef __cplusplus
 }
 #endif

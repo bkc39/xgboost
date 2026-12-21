@@ -9,6 +9,7 @@
            (only-in ffi/unsafe
                     _float malloc memset ptr-set! register-finalizer
                     void/reference-sink)
+           (only-in ffi/unsafe/atomic in-atomic-mode?)
            ffi/vector
            rackunit
            "../foreign.rkt"
@@ -118,4 +119,50 @@
                  (lambda ()
                    (array-interface->f32vector
                     (format "{\"data\":[0,false],\"typestr\":\"<f4\",~a}" fields)))
-                 fields))))
+                 fields)))
+
+  ;; --- log sink -----------------------------------------------------------
+
+  (define (train-with-unused-parameter)
+    (define-values (b dm) (make-multiclass-booster))
+    (booster-set-param! b "nthread" "2")
+    (booster-set-param! b "verbosity" "1")
+    (booster-set-param! b "validate_parameters" "1")
+    (booster-set-param! b "xgbcompat_unused" "1")
+    (booster-update-one-iter! b 5 dm))
+
+  (define (mentions-unused? lines)
+    (for/or ([line (in-list lines)])
+      (regexp-match? #rx"xgbcompat_unused" line)))
+
+  (test-case "log lines reach the callback after the native call, outside atomic mode"
+    (define seen '())
+    (dynamic-wind
+      void
+      (lambda ()
+        (xgboost-register-log-callback!
+         (lambda (line)
+           (churn-collector!)
+           (set! seen (cons (cons line (in-atomic-mode?)) seen))))
+        (train-with-unused-parameter))
+      (lambda () (xgboost-register-log-callback! (lambda (_line) (void)))))
+    (check-true (mentions-unused? (map car seen)))
+    (check-equal? (filter cdr seen) '()))
+
+  (test-case "unregistering releases the callback and stops delivery to it"
+    (define released-calls 0)
+    (define weak
+      (make-weak-box (lambda (_line) (set! released-calls (add1 released-calls)))))
+    (define lines '())
+    (dynamic-wind
+      void
+      (lambda ()
+        (xgboost-register-log-callback! (weak-box-value weak))
+        (xgboost-register-log-callback! #f)
+        (xgboost-register-log-callback! (lambda (line) (set! lines (cons line lines))))
+        (train-with-unused-parameter))
+      (lambda () (xgboost-register-log-callback! (lambda (_line) (void)))))
+    (check-equal? released-calls 0)
+    (check-true (mentions-unused? lines))
+    (collect-garbage 'major)
+    (check-false (weak-box-value weak))))
