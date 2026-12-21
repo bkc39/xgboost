@@ -198,17 +198,7 @@
             then "${rkt-polars}/polars/native-libs/candidates/darwin"
             else "${rkt-polars}/polars/native-libs/candidates/linux";
 
-          racket = pkgs.stdenv.mkDerivation {
-            pname = "xgboost";
-            inherit version;
-            src = ./.;
-
-            nativeBuildInputs = [ pkgs.racket pkgs.makeWrapper ];
-            buildInputs = [ cpp ];
-
-            buildPhase = ''
-              runHook preBuild
-
+          installRacketPackages = ''
               export PLTUSERHOME=$TMPDIR/racket-home
               export XGBOOST_NATIVE_LIB_PATH=${cpp}
               mkdir -p $PLTUSERHOME
@@ -247,6 +237,20 @@
               # it at load time, and the sandbox has no /usr/share/zoneinfo).
               # gregor/tzinfo/cldr-* compile on first use.
               raco setup --no-docs --pkgs xgboost polars tzdata
+          '';
+
+          racket = pkgs.stdenv.mkDerivation {
+            pname = "xgboost";
+            inherit version;
+            src = ./.;
+
+            nativeBuildInputs = [ pkgs.racket pkgs.makeWrapper ];
+            buildInputs = [ cpp ];
+
+            buildPhase = ''
+              runHook preBuild
+
+              ${installRacketPackages}
 
               runHook postBuild
             '';
@@ -276,6 +280,46 @@
               runHook postInstall
             '';
           };
+
+          docs = pkgs.stdenv.mkDerivation {
+            pname = "xgboost-docs";
+            inherit version;
+            src = ./.;
+
+            nativeBuildInputs = [ pkgs.racket ];
+            buildInputs = [ cpp ];
+
+            buildPhase = ''
+              runHook preBuild
+              ${installRacketPackages}
+              raco setup -j 2 --pkgs polars
+              bash scripts/docs-gate.sh
+              runHook postBuild
+            '';
+
+            installPhase = ''
+              runHook preInstall
+              cp -r "$(racket -e '(display (collection-path "xgboost"))')/doc/xgboost" $out
+              runHook postInstall
+            '';
+          };
+
+          racketReview = pkgs.callPackage ./nix/racket-review.nix { };
+
+          review = pkgs.runCommand "xgboost-review" { nativeBuildInputs = [ racketReview ]; } ''
+            export HOME=$TMPDIR
+            cd ${./.}
+            bash scripts/review-gate.sh
+            touch $out
+          '';
+
+          no-emails = pkgs.runCommand "xgboost-no-emails" { } ''
+            if grep -rnIE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z][A-Za-z.]+' ${./.}; then
+              echo "Email addresses in tracked files; use the handle instead." >&2
+              exit 1
+            fi
+            touch $out
+          '';
 
           copy-native-libs = pkgs.writeShellApplication {
             name = "copy-native-libs";
@@ -349,9 +393,10 @@
         in
         {
           default = if hasPolars system then racket else cpp;
-          inherit cpp cpp-format cpp-line-count cpp-tidy copy-native-libs;
+          inherit cpp cpp-format cpp-line-count cpp-tidy copy-native-libs no-emails review;
+          racket-review = racketReview;
         } // nixpkgs.lib.optionalAttrs (hasPolars system) {
-          inherit racket;
+          inherit docs racket;
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
           inherit polyfill-glibc;
         } // nixpkgs.lib.optionalAttrs hasAarch64Cross {
@@ -373,9 +418,9 @@
       });
 
       checks = forAllSystems (system: {
-        inherit (self.packages.${system}) cpp cpp-format cpp-line-count cpp-tidy;
+        inherit (self.packages.${system}) cpp cpp-format cpp-line-count cpp-tidy no-emails review;
       } // nixpkgs.lib.optionalAttrs (hasPolars system) {
-        inherit (self.packages.${system}) racket;
+        inherit (self.packages.${system}) docs racket;
       });
 
       devShells = forAllSystems (system:
@@ -399,13 +444,14 @@
               pkgs.racket
               pkgs.xgboost
               pkgs.stdenv.cc
+              self.packages.${system}.racket-review
             ];
 
             shellHook = ''
               export XGBOOST_NATIVE_LIB_PATH="${cpp}"
               export PLTUSERHOME="$PWD/.racket-user"
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-docs"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
@@ -414,16 +460,17 @@
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 raco setup --no-docs --pkgs xgboost
-                echo "Installing Racket linters (Resyntax + racket-review)..."
+                raco setup -j 2 --pkgs polars
+                echo "Installing the pinned Resyntax..."
                 # No --no-setup here: let `raco pkg install` run its own setup,
                 # which is scoped to the new user-scope packages.  A bare
                 # `raco setup` would instead try to recompile the read-only
                 # nix-store collections and fail with permission errors.
                 raco pkg install --batch --auto --scope user --skip-installed \
-                  "${resyntaxSource}" review
+                  "${resyntaxSource}"
                 raco pkg update --batch --auto --scope user "${resyntaxSource}" \
                   && touch "$deps_stamp"
-                echo "Done. Lint: resyntax analyze --make --jobs 6 --directory xgboost  |  raco review <files>"
+                echo "Done. Gates: see .racket-dev.rktd (raco-review is the pinned raco review)."
               fi
               # Expose user-scope Racket launchers (e.g. `resyntax`) on PATH.
               export PATH="$(racket -e '(require setup/dirs)(display (path->string (find-user-console-bin-dir)))'):$PATH"

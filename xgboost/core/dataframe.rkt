@@ -82,8 +82,8 @@
   dm)
 
 (module+ test
-  (require rackunit
-           (only-in polars dataframe series)
+  (require (only-in polars dataframe series)
+           rackunit
            (only-in "../foreign.rkt" dmatrix-rows dmatrix-cols))
 
   (define df

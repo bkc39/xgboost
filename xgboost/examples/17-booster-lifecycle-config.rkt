@@ -43,7 +43,7 @@ serializes to a JSON object:
 
 @chunk[<r17-run>
 (define (run-example)
-  (define-values (booster dm) (make-trained-booster 8))
+  (define-values (booster _dm) (make-trained-booster 8))
   (define sliced (booster-slice booster 0 3))
   (define config (booster-config booster))
   (booster-set-config! (make-booster) config)

@@ -127,7 +127,7 @@ string, it is appended as a query parameter (for example, libsvm-format
 files load as @racket[#:format "libsvm"]).
 }
 
-@subsection{Polars DataFrames}
+@subsection[#:tag "reference-polars"]{Polars DataFrames}
 
 A Polars @racket[dataframe?] can stand in for a DMatrix anywhere feature data is
 expected: @racket[make-dmatrix], @racket[train], and @racket[predict] all accept

@@ -12,3 +12,14 @@ xgboost/doc/
 
 # Local-only planning notes; agents may drop plan files here without committing.
 plans/
+
+# Scribble output of `raco scribble` run from the repository root.
+/xgboost.html
+/manual-*.css
+/manual-*.js
+/racket.css
+/scribble*.css
+/scribble*.js
+/doc-site.*
+/doc/
+.racket-user-cuda/
