@@ -39,7 +39,7 @@
   [xgboost-build-info (-> string?)]
   [xgboost-get-global-config (-> string?)]
   [xgboost-set-global-config! (-> string? void?)]
-  [xgboost-register-log-callback! (-> (-> string? any/c) void?)]
+  [xgboost-register-log-callback! (-> (or/c #f (-> string? any/c)) void?)]
   [make-dmatrix
    (->* (any/c)
         (#:nrow (or/c #f exact-positive-integer?)

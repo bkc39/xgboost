@@ -9,7 +9,8 @@
 ;;     reports the required size via rc=2, then a second call fills it.
 ;;     `copy-string-result` / `copy-nul-separated-result` drive that dance.
 
-(require "raw/global.rkt")
+(require "log.rkt"
+         "raw/global.rkt")
 
 (provide check-ok
          check-handle
@@ -17,14 +18,23 @@
          copy-nul-separated-result
          nul-separated-bytes->strings)
 
+;; Both checks also deliver queued log lines, after reading the error message
+;; a log sink could overwrite.
 (define (check-ok rc who)
-  (unless (zero? rc)
-    (error who "FFI call failed (rc=~a): ~a" rc (xgb-last-error/raw))))
+  (cond
+    [(zero? rc) (deliver-log-lines!)]
+    [else
+     (define message (xgb-last-error/raw))
+     (deliver-log-lines!)
+     (error who "FFI call failed (rc=~a): ~a" rc message)]))
 
 (define (check-handle who h)
-  (unless h
-    (error who "XGBoost returned NULL handle: ~a" (xgb-last-error/raw)))
-  h)
+  (cond
+    [h (deliver-log-lines!) h]
+    [else
+     (define message (xgb-last-error/raw))
+     (deliver-log-lines!)
+     (error who "XGBoost returned NULL handle: ~a" message)]))
 
 ;; Drive a size-or-fill probe whose raw call has the shape
 ;;   (raw capacity buf) -> (values rc out-len)

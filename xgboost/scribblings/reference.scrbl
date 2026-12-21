@@ -540,11 +540,18 @@ Returns XGBoost's process-global configuration as a JSON string.
 Sets XGBoost's process-global configuration from a JSON string.
 }
 
-@defproc[(xgboost-register-log-callback! [callback (-> string? any/c)])
+@defproc[(xgboost-register-log-callback! [callback (or/c #f (-> string? any/c))])
          void?]{
-Registers a process-global XGBoost log callback.
+Registers a process-global XGBoost log callback, replacing any earlier one.
+Passing @racket[#f] unregisters it and restores XGBoost's default sink, which
+writes to standard error.
 
-The callback receives log messages as strings. Since the registration is
+The callback receives log messages as strings. XGBoost never calls it
+directly: lines are queued while a native call runs and delivered, in order,
+on the calling Racket thread after that call returns, before the
+@racketmodname[xgboost] function that made it returns. An exception raised by
+the callback propagates from that function. Lines logged by XGBoost's own
+worker threads go to its default sink. Since the registration is
 process-global, callers should treat it as shared mutable process state.
 }
 

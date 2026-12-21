@@ -38,7 +38,7 @@
   [xgboost-build-info (-> string?)]
   [xgboost-get-global-config (-> string?)]
   [xgboost-set-global-config! (-> string? void?)]
-  [xgboost-register-log-callback! (-> (-> string? any/c) void?)]
+  [xgboost-register-log-callback! (-> (or/c #f (-> string? any/c)) void?)]
   [dmatrix? (-> any/c boolean?)]
   [dmatrix-create-from-mat
    (->* (f32vector? exact-nonnegative-integer? exact-nonnegative-integer?)
