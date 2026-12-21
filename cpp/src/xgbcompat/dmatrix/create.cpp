@@ -201,11 +201,19 @@ xgb_dmatrix_t xgb_dmatrix_slice(xgb_dmatrix_t handle, const int32_t* indices,
   }
 }
 
-void xgb_dmatrix_free(xgb_dmatrix_t handle) {
-  if (handle) {
-    // XGDMatrixFree returns an rc, but we have nowhere to surface it on a
-    // destructor path; swallow and never throw.
-    XGDMatrixFree(static_cast<DMatrixHandle>(handle));
+int xgb_dmatrix_free(xgb_dmatrix_t handle) {
+  if (!handle) {
+    return 0;
+  }
+  try {
+    xgbcompat::check(XGDMatrixFree(static_cast<DMatrixHandle>(handle)),
+                     "XGDMatrixFree");
+    return 0;
+  } catch (const std::exception&) {
+    return 1;
+  } catch (...) {
+    xgbcompat::g_last_error = "xgb_dmatrix_free: unknown exception";
+    return 1;
   }
 }
 

@@ -31,7 +31,8 @@ TEST(XgbDMatrixTest, NumRowNumCol) {
   EXPECT_EQ(xgb_dmatrix_num_col(h, &ncol), 0);
   EXPECT_EQ(nrow, 4u);
   EXPECT_EQ(ncol, 3u);
-  xgb_dmatrix_free(h);
+  EXPECT_EQ(xgb_dmatrix_free(h), 0) << "last error: " << xgb_last_error();
+  EXPECT_EQ(xgb_dmatrix_free(nullptr), 0);
 }
 
 TEST(XgbDMatrixTest, NumNonMissingAndCsrRoundTrip) {

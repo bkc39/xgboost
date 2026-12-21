@@ -13,15 +13,18 @@
            (only-in ffi/unsafe/atomic in-atomic-mode?)
            ffi/vector
            json
+           (only-in racket/list splitf-at)
            rackunit
            "../foreign.rkt"
+           (only-in (submod "../foreign.rkt" unsafe) booster-free! dmatrix-free!)
            (only-in "../foreign/array-interface.rkt"
                     array-interface->f32vector
                     f32-array-interface)
            (only-in "../foreign/pointer.rkt"
                     cblock->f32vector
                     current-pointer-window-hook
-                    with-borrowed))
+                    with-borrowed)
+           (only-in "../foreign/raw.rkt" xgb-booster-update-one-iter/raw))
 
   (define (churn-collector!)
     (collect-garbage 'minor)
@@ -47,13 +50,12 @@
      (for*/list ([r (in-range nrow)] [c (in-range 2)])
        (exact->inexact (+ (* 3 (modulo r 3)) c (/ r 10))))))
 
+  (define labels
+    (for/list ([r (in-range nrow)]) (exact->inexact (modulo r 3))))
+
   (define (make-booster params)
     (define dm (dmatrix-create-from-mat (features) nrow 2))
-    (dmatrix-set-float-info!
-     dm "label"
-     (list->f32vector
-      (for/list ([r (in-range nrow)])
-        (exact->inexact (modulo r 3)))))
+    (dmatrix-set-float-info! dm "label" (list->f32vector labels))
     (define b (booster-create (list dm)))
     (for ([param (in-list `(("nthread" "1") ,@params))])
       (apply booster-set-param! b param))
@@ -106,6 +108,22 @@
     (check-equal? (u64vector->list indptr) (u64vector->list want-indptr))
     (check-equal? (f32vector->list data) (f32vector->list want-data))
     (void/reference-sink kept))
+
+  (test-case "float info is copied before its DMatrix can be finalized"
+    (define got
+      (parameterize ([current-pointer-window-hook collect-and-finalize!])
+        (define dm (dmatrix-create-from-mat (features) nrow 2))
+        (dmatrix-set-float-info! dm "label" (list->f32vector labels))
+        (dmatrix-get-float-info dm "label")))
+    (check-equal? (f32vector->list got) labels))
+
+  (test-case "uint info is copied before its DMatrix can be finalized"
+    (define got
+      (parameterize ([current-pointer-window-hook collect-and-finalize!])
+        (define dm (dmatrix-create-from-mat (features) nrow 2))
+        (dmatrix-set-uint-info! dm "group" (u32vector 3 3 3 3))
+        (dmatrix-get-uint-info dm "group_ptr")))
+    (check-equal? (u32vector->list got) '(0 3 6 9 12)))
 
   (test-case "pointer-parsing helpers are not exported by xgboost/foreign"
     (for ([name (in-list '(array-interface->f32vector
@@ -224,4 +242,81 @@
      (lambda (line) (set! seen (cons line seen)))
      (lambda ()
        (check-equal? (f32vector-length (booster-predict b dm)) nrow)
-       (check-true (mentions-unused? seen))))))
+       (check-true (mentions-unused? seen)))))
+
+  (define (log-unused-line! b dm)
+    (set-unused-parameter! b)
+    (booster-predict b dm))
+
+  (define (mentions-nested? line)
+    (regexp-match? #rx"xgbcompat_nested" line))
+
+  (test-case "a nested call's lines reach the callback after the outer call's"
+    (define-values (b dm) (make-multiclass-booster))
+    (define-values (nested-b nested-dm) (make-booster '(("objective" "reg:squarederror"))))
+    (set-unused-parameter! b)
+    (booster-set-param! b "verbosity" "3")
+    (booster-set-param! nested-b "validate_parameters" "1")
+    (booster-set-param! nested-b "xgbcompat_nested" "1")
+    (define seen '())
+    (call-with-log-callback
+     (lambda (line)
+       (define first? (null? seen))
+       (set! seen (cons line seen))
+       (xgboost-get-global-config)
+       (when first?
+         (booster-predict nested-b nested-dm)
+         (set! seen (cons 'nested-call-returned seen))))
+     (lambda () (booster-update-one-iter! b 5 dm)))
+    (xgboost-set-global-config! (jsexpr->string #hasheq((verbosity . 1))))
+    (check-match (reverse seen)
+                 (list (? string?) 'nested-call-returned after ...)
+                 (let-values ([(outer nested) (splitf-at after (lambda (line)
+                                                                 (not (mentions-nested? line))))])
+                   (and (pair? outer) (pair? nested) (andmap mentions-nested? nested)))))
+
+  (test-case "a callback whose every nested call logs terminates"
+    (define-values (b dm) (make-booster '(("objective" "reg:squarederror"))))
+    (define-values (nested-b nested-dm) (make-booster '(("objective" "reg:squarederror"))))
+    (set-unused-parameter! b)
+    (define calls 0)
+    (define worker
+      (thread
+       (lambda ()
+         (call-with-log-callback
+          (lambda (_line)
+            (set! calls (add1 calls))
+            (log-unused-line! nested-b nested-dm))
+          (lambda () (booster-predict b dm))))))
+    (define finished (sync/timeout 30 worker))
+    (kill-thread worker)
+    (xgboost-register-log-callback! #f)
+    (check-not-false finished)
+    (check-true (> calls 1)))
+
+  (define (queue-unused-line!)
+    (define-values (b dm) (make-booster '(("objective" "reg:squarederror"))))
+    (set-unused-parameter! b)
+    (check-equal? (xgb-booster-update-one-iter/raw b 5 dm) 0))
+
+  (define (dmatrix-releaser)
+    (define dm (dmatrix-create-from-mat (features) nrow 2))
+    (lambda () (dmatrix-free! dm)))
+
+  (define (booster-releaser)
+    (define b (booster-create '()))
+    (lambda () (booster-free! b)))
+
+  (for ([(name make-call) (in-hash (hash "dmatrix-free!" dmatrix-releaser
+                                         "booster-free!" booster-releaser
+                                         "xgboost-version" (lambda () xgboost-version)))])
+    (test-case (format "~a delivers lines queued before it" name)
+      (define seen '())
+      (call-with-log-callback
+       (lambda (line) (set! seen (cons line seen)))
+       (lambda ()
+         (define call (make-call))
+         (queue-unused-line!)
+         (check-equal? seen '())
+         (call)
+         (check-true (mentions-unused? seen)))))))
