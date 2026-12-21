@@ -8,7 +8,6 @@
 ;; into those strings before handing them to XGBoost.
 
 (require ffi/vector
-         racket/string
          "../array-interface.rkt"
          "../error.rkt"
          "../raw/dmatrix.rkt"
@@ -76,9 +75,9 @@
                           (format "f32vector of length ~a (nrow*ncol)"
                                   (* nrow ncol))
                           data))
-  (dmatrix-create-from-dense-array-interface
-   (f32-array-interface data (list nrow ncol))
-   (missing-config missing)))
+  (with-array-interfaces ([data-json (f32-array-interface data (list nrow ncol))])
+    (dmatrix-create-from-dense-array-interface data-json
+                                               (missing-config missing))))
 
 (define (dmatrix-create-from-csr indptr indices data ncol [missing +nan.0])
   (unless (= (u32vector-length indices) (f32vector-length data))
@@ -90,12 +89,12 @@
              (f32vector-length data))
     (error 'dmatrix-create-from-csr
            "final indptr value must equal data length"))
-  (dmatrix-create-from-csr-array-interface
-   (u64-array-interface indptr)
-   (u32-array-interface indices)
-   (f32-array-interface data (list (f32vector-length data)))
-   ncol
-   (missing-config missing)))
+  (with-array-interfaces ([indptr-json (u64-array-interface indptr)]
+                          [indices-json (u32-array-interface indices)]
+                          [data-json (f32-array-interface
+                                      data (list (f32vector-length data)))])
+    (dmatrix-create-from-csr-array-interface indptr-json indices-json data-json
+                                             ncol (missing-config missing))))
 
 (define (dmatrix-create-from-csc indptr indices data nrow [missing +nan.0])
   (unless (= (u32vector-length indices) (f32vector-length data))
@@ -107,12 +106,12 @@
              (f32vector-length data))
     (error 'dmatrix-create-from-csc
            "final indptr value must equal data length"))
-  (dmatrix-create-from-csc-array-interface
-   (u64-array-interface indptr)
-   (u32-array-interface indices)
-   (f32-array-interface data (list (f32vector-length data)))
-   nrow
-   (missing-config missing)))
+  (with-array-interfaces ([indptr-json (u64-array-interface indptr)]
+                          [indices-json (u32-array-interface indices)]
+                          [data-json (f32-array-interface
+                                      data (list (f32vector-length data)))])
+    (dmatrix-create-from-csc-array-interface indptr-json indices-json data-json
+                                             nrow (missing-config missing))))
 
 (define (dmatrix-create-from-columnar columns [missing +nan.0])
   (when (null? columns)
@@ -124,11 +123,6 @@
     (unless (= (f32vector-length col) nrow)
       (error 'dmatrix-create-from-columnar
              "all columns must have the same length")))
-  (define data-json
-    (format "[~a]"
-            (string-join
-             (for/list ([col (in-list columns)])
-               (f32-array-interface col (list nrow)))
-             ",")))
-  (dmatrix-create-from-columnar-array-interface data-json
-                                                (missing-config missing)))
+  (with-array-interfaces ([data-json (columnar-array-interface columns nrow)])
+    (dmatrix-create-from-columnar-array-interface data-json
+                                                  (missing-config missing))))

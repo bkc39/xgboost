@@ -12,7 +12,6 @@
 
 (require ffi/unsafe
          ffi/vector
-         racket/string
          "../array-interface.rkt"
          "../dmatrix/ops.rkt"
          "../error.rkt"
@@ -140,14 +139,14 @@
     (or config (build-predict-config #:output output
                                      #:iteration-end iter-end
                                      #:missing missing)))
-  (define data-json (f32-array-interface data (list nrow ncol)))
-  (copy-prediction-result
-   'booster-predict-from-dense
-   (max 1 nrow)
-   (lambda (capacity buf)
-     (xgb-booster-predict-from-dense/raw h data-json cfg
-                                         (proxy-handle proxy)
-                                         capacity buf))))
+  (with-array-interfaces ([data-json (f32-array-interface data (list nrow ncol))])
+    (copy-prediction-result
+     'booster-predict-from-dense
+     (max 1 nrow)
+     (lambda (capacity buf)
+       (xgb-booster-predict-from-dense/raw h data-json cfg
+                                           (proxy-handle proxy)
+                                           capacity buf)))))
 
 (define (booster-predict-from-csr h indptr indices data ncol
                                  #:missing [missing +nan.0]
@@ -169,20 +168,17 @@
     (or config (build-predict-config #:output output
                                      #:iteration-end iter-end
                                      #:missing missing)))
-  (copy-prediction-result
-   'booster-predict-from-csr
-   (max 1 nrow)
-   (lambda (capacity buf)
-     (xgb-booster-predict-from-csr/raw h
-                                       (u64-array-interface indptr)
-                                       (u32-array-interface indices)
-                                       (f32-array-interface
-                                        data
-                                        (list (f32vector-length data)))
-                                       ncol
-                                       cfg
-                                       (proxy-handle proxy)
-                                       capacity buf))))
+  (with-array-interfaces ([indptr-json (u64-array-interface indptr)]
+                          [indices-json (u32-array-interface indices)]
+                          [data-json (f32-array-interface
+                                      data (list (f32vector-length data)))])
+    (copy-prediction-result
+     'booster-predict-from-csr
+     (max 1 nrow)
+     (lambda (capacity buf)
+       (xgb-booster-predict-from-csr/raw h indptr-json indices-json data-json
+                                         ncol cfg (proxy-handle proxy)
+                                         capacity buf)))))
 
 (define (booster-predict-from-columnar h columns
                                       #:missing [missing +nan.0]
@@ -199,20 +195,15 @@
     (unless (= (f32vector-length col) nrow)
       (error 'booster-predict-from-columnar
              "all columns must have the same length")))
-  (define data-json
-    (format "[~a]"
-            (string-join
-             (for/list ([col (in-list columns)])
-               (f32-array-interface col (list nrow)))
-             ",")))
   (define cfg
     (or config (build-predict-config #:output output
                                      #:iteration-end iter-end
                                      #:missing missing)))
-  (copy-prediction-result
-   'booster-predict-from-columnar
-   (max 1 nrow)
-   (lambda (capacity buf)
-     (xgb-booster-predict-from-columnar/raw h data-json cfg
-                                            (proxy-handle proxy)
-                                            capacity buf))))
+  (with-array-interfaces ([data-json (columnar-array-interface columns nrow)])
+    (copy-prediction-result
+     'booster-predict-from-columnar
+     (max 1 nrow)
+     (lambda (capacity buf)
+       (xgb-booster-predict-from-columnar/raw h data-json cfg
+                                              (proxy-handle proxy)
+                                              capacity buf)))))

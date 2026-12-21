@@ -22,9 +22,9 @@
             'dmatrix-set-float-info!))
 
 (define (dmatrix-set-uint-info! h field vals)
-  (check-ok (xgb-dmatrix-set-info-from-interface/raw
-             h field (u32-array-interface vals))
-            'dmatrix-set-uint-info!))
+  (with-array-interfaces ([vals-json (u32-array-interface vals)])
+    (check-ok (xgb-dmatrix-set-info-from-interface/raw h field vals-json)
+              'dmatrix-set-uint-info!)))
 
 (define (dmatrix-set-info-from-interface! h field data-json)
   (check-ok (xgb-dmatrix-set-info-from-interface/raw h field data-json)
