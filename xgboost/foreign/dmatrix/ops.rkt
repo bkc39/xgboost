@@ -24,23 +24,25 @@
 (define (dmatrix-nrow dm) (dmatrix-rows dm))
 (define (dmatrix-ncol dm) (dmatrix-cols dm))
 
-(define (sequence->s32vector who xs)
+(define s32-limit (expt 2 31))
+
+(define (row-indices->s32vector who xs dm)
   (define vals
     (cond
-      [(s32vector? xs) #f]
+      [(s32vector? xs) (s32vector->list xs)]
       [(list? xs) xs]
       [(vector? xs) (vector->list xs)]
       [else (raise-argument-error who "list, vector, or s32vector" xs)]))
-  (cond
-    [(s32vector? xs) xs]
-    [else
-     (for ([v (in-list vals)])
-       (unless (and (exact-integer? v) (>= v 0))
-         (raise-argument-error who "nonnegative exact integer row index" v)))
-     (list->s32vector vals)]))
+  (define upper (min (dmatrix-rows dm) s32-limit))
+  (for ([v (in-list vals)])
+    (unless (exact-integer? v)
+      (raise-argument-error who "exact-integer?" v))
+    (unless (and (<= 0 v) (< v upper))
+      (raise-range-error who "dmatrix" "row " v dm 0 (sub1 upper))))
+  (if (s32vector? xs) xs (list->s32vector vals)))
 
 (define (dmatrix-slice h rows #:allow-groups? [allow-groups? #f])
-  (define idx (sequence->s32vector 'dmatrix-slice rows))
+  (define idx (row-indices->s32vector 'dmatrix-slice rows h))
   (define sliced
     (xgb-dmatrix-slice/raw h idx (if allow-groups? 1 0)))
   (unless sliced

@@ -140,6 +140,23 @@ TEST(XgbDMatrixTest, CreateFromUriLibsvm) {
   std::remove(path.c_str());
 }
 
+TEST(XgbDMatrixTest, SliceRejectsOutOfRangeRows) {
+  const std::vector<float> data = {
+      1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f,
+  };
+  xgb_dmatrix_t h = xgb_dmatrix_create_from_mat(data.data(), 3, 2, -1.0f);
+  ASSERT_NE(h, nullptr);
+  for (const std::int32_t bad : {-1, 3, 1 << 30}) {
+    const std::vector<std::int32_t> idx = {0, bad};
+    EXPECT_EQ(xgb_dmatrix_slice(h, idx.data(), idx.size(), 0), nullptr)
+        << "index " << bad;
+    EXPECT_NE(std::string(xgb_last_error()).find("out of range"),
+              std::string::npos)
+        << "last error: " << xgb_last_error();
+  }
+  xgb_dmatrix_free(h);
+}
+
 TEST(XgbDMatrixTest, SliceRows) {
   const std::vector<float> data = {
       1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f,

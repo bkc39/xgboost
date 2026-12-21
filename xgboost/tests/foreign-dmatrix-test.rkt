@@ -353,6 +353,16 @@
                  (dmatrix-slice dm '(-1))))
     (dmatrix-free! dm))
 
+  (test-case "dmatrix-slice rejects row indices outside [0, nrow) in every form"
+    (define dm (dmatrix-create-from-mat (make-data) 2 3))
+    (for ([rows (list '(2) (vector 0 2) (s32vector 2) (s32vector -1)
+                      (list (expt 2 31)))])
+      (check-exn #rx"dmatrix-slice: row index is out of range"
+                 (lambda () (dmatrix-slice dm rows))
+                 (format "~s" rows)))
+    (check-exn exn:fail:contract? (lambda () (dmatrix-slice dm (s32vector 5))))
+    (dmatrix-free! dm))
+
   (test-case "dmatrix-save-binary! writes a file XGBoost can reload"
     (define dm (dmatrix-create-from-mat (make-data) 2 3))
     (define tmp (make-temporary-file "xgboost-dmat-~a.buffer"))
