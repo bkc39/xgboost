@@ -7,11 +7,12 @@
 ;;   (xgb-check who call)   status must be 0; returns the call's other values
 ;;   (xgb-probe who call)   status may be 0 or 2 (size-or-fill probe); returns
 ;;                          every value, status first
-;;   (xgb-handle who call)  the call returns a handle; NULL is an error
+;;   (xgb-handle who call)  the call returns a pointer; NULL is an error
 
 (require (only-in racket/match match)
          syntax/parse/define
          "log.rkt"
+         (only-in "pointer.rkt" current-pointer-window-hook)
          "raw/global.rkt")
 
 (provide xgb-check
@@ -31,7 +32,7 @@
 (define (raise-call-error who status message)
   (when status
     (error who "FFI call failed (rc=~a): ~a" status message))
-  (error who "XGBoost returned NULL handle: ~a" message))
+  (error who "XGBoost returned NULL: ~a" message))
 
 (define (call-xgb who ok? thunk)
   (call-with-values
@@ -40,6 +41,7 @@
      (define status (car results))
      (define failed? (not (ok? status)))
      (define message (and failed? (xgb-last-error/raw)))
+     ((current-pointer-window-hook))
      (define raised (deliver-log-lines!))
      (cond
        [failed? (raise-call-error who status message)]

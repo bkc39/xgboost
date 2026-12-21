@@ -94,6 +94,7 @@ if(BUILD_TESTING)
     PRIVATE
       xgbcompat
       GTest::gtest_main
+      ${CMAKE_DL_LIBS}
   )
 
   xgbcompat_enable_warnings(xgbcompat_tests)

@@ -44,15 +44,34 @@
     (sink line)
     '()))
 
-(define (deliver-lines sink lines)
-  (append-map (lambda (line) (call-sink sink line)) lines))
+;; A sink's own XGBoost calls drain into the delivering call's queue
+;; (`collecting`) so lines reach the sink in the order they were logged; the
+;; lines those calls queue while their own lines are being delivered are
+;; dropped (`'drop`), which ends a sink that logs on every line.
+(define current-nested-lines (make-parameter #f))
+
+(define (deliver-lines sink lines nested)
+  (parameterize ([current-nested-lines nested])
+    (append-map (lambda (line) (call-sink sink line)) lines)))
+
+(define (deliver-batches sink lines)
+  (define collecting (box '()))
+  (define raised (deliver-lines sink lines collecting))
+  (append raised (deliver-lines sink (reverse (unbox collecting)) 'drop)))
 
 ;; Delivers every queued line and returns the values raised along the way,
 ;; oldest first, instead of raising them.
 (define (deliver-log-lines! [drain xgb-log-drain/raw])
   (define sink current-sink)
+  (define nested (current-nested-lines))
   (with-handlers ([not-break? list])
-    (if sink (deliver-lines sink (drain-log-lines drain)) '())))
+    (cond
+      [(not sink) '()]
+      [(box? nested)
+       (set-box! nested (append (reverse (drain-log-lines drain)) (unbox nested)))
+       '()]
+      [nested (drain-log-lines drain) '()]
+      [else (deliver-batches sink (drain-log-lines drain))])))
 
 (module+ test
   (require rackunit)
@@ -83,6 +102,38 @@
         (lambda () (deliver-log-lines! (fake-drain '(#"a" #"" #"c"))))))
     (check-equal? (reverse seen) '("a" "" "c"))
     (check-equal? raised '("a" "")))
+
+  (define (drain-once lines)
+    (define pending lines)
+    (define drain (fake-drain lines))
+    (lambda (capacity buf)
+      (define-values (rc len count)
+        (if (null? pending) (values xgb-ok 0 0) (drain capacity buf)))
+      (when (= rc xgb-ok) (set! pending '()))
+      (values rc len count)))
+
+  (test-case "a sink's nested call's lines follow the outer call's lines"
+    (define seen '())
+    (with-sink (lambda (line)
+                 (set! seen (cons line seen))
+                 (when (equal? line "a")
+                   (deliver-log-lines! (drain-once '(#"nested")))))
+      (lambda () (deliver-log-lines! (drain-once '(#"a" #"b")))))
+    (check-equal? (reverse seen) '("a" "b" "nested")))
+
+  (test-case "a sink whose every nested call logs terminates"
+    (define seen '())
+    (define (logging-sink line)
+      (set! seen (cons line seen))
+      (deliver-log-lines! (drain-once (list (string->bytes/utf-8 (string-append line "+"))))))
+    (define worker
+      (thread (lambda ()
+                (with-sink logging-sink
+                  (lambda () (deliver-log-lines! (drain-once '(#"a" #"b"))))))))
+    (define finished (sync/timeout 5 worker))
+    (kill-thread worker)
+    (check-not-false finished)
+    (check-equal? (reverse seen) '("a" "b" "a+" "b+")))
 
   (test-case "a failed drain is returned, not dropped"
     (define raised

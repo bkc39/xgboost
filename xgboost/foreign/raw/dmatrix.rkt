@@ -42,7 +42,7 @@
 (define-cpointer-type _DMatrix)
 
 (define-xgb xgb-dmatrix-free/raw
-  (_fun _DMatrix -> _void)
+  (_fun _DMatrix -> _int)
   #:c-id xgb_dmatrix_free
   #:wrap (deallocator))
 

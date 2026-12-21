@@ -13,6 +13,7 @@ extern "C" {
 
 int xgb_abi_version(void);
 
+/* NULL on failure; `xgb_last_error()` says why. */
 const char* xgb_version(void);
 
 const char* xgb_last_error(void);
@@ -30,11 +31,6 @@ int xgb_build_info(uint64_t buffer_capacity, char* out_buffer,
 int xgb_get_global_config(uint64_t buffer_capacity, char* out_buffer,
                           uint64_t* out_len);
 int xgb_set_global_config(const char* config);
-
-/* Register a process-global XGBoost log callback.  The caller owns the
- * function pointer lifetime and must keep it alive for as long as XGBoost may
- * invoke it. */
-int xgb_register_log_callback(void (*callback)(const char*));
 
 /* Queue XGBoost log lines in the shim instead of handing them to a foreign
  * callback, so no caller code runs during an XGBoost call.  Capture covers

@@ -19,8 +19,9 @@ typedef void* xgb_booster_t;
  * Returns NULL on failure. */
 xgb_booster_t xgb_booster_create(const xgb_dmatrix_t* cache, size_t cache_len);
 
-/* Release a booster.  Safe to call on NULL. */
-void xgb_booster_free(xgb_booster_t handle);
+/* Release a booster.  Safe to call on NULL.  Returns 0 on success,
+ * non-zero on failure (check `xgb_last_error()`). */
+int xgb_booster_free(xgb_booster_t handle);
 
 /* Release training caches held by a booster. */
 int xgb_booster_reset(xgb_booster_t handle);

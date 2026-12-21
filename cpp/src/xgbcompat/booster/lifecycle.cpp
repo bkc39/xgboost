@@ -42,9 +42,19 @@ xgb_booster_t xgb_booster_create(const xgb_dmatrix_t* cache, size_t cache_len) {
   }
 }
 
-void xgb_booster_free(xgb_booster_t handle) {
-  if (handle) {
-    XGBoosterFree(static_cast<BoosterHandle>(handle));
+int xgb_booster_free(xgb_booster_t handle) {
+  if (!handle) {
+    return 0;
+  }
+  try {
+    xgbcompat::check(XGBoosterFree(static_cast<BoosterHandle>(handle)),
+                     "XGBoosterFree");
+    return 0;
+  } catch (const std::exception&) {
+    return 1;
+  } catch (...) {
+    xgbcompat::g_last_error = "xgb_booster_free: unknown exception";
+    return 1;
   }
 }
 

@@ -623,6 +623,12 @@ raised and the callback's exceptions are dropped; otherwise the callback's
 first exception is re-raised after the last line. Lines logged by XGBoost's own
 worker threads go to its default sink.
 
+A callback may call @racketmodname[xgboost] itself. The lines those calls log
+are delivered after the batch being delivered, in the order they were logged,
+never from inside the callback's own invocation. Lines logged while those
+lines are being delivered are dropped, so a callback that logs on every line
+still returns.
+
 The queue is process-global: capture assumes one place calls XGBoost at a
 time, and a line logged by another place's call may be delivered with this
 one's.

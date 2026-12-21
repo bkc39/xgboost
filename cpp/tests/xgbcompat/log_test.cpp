@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -83,6 +84,11 @@ TEST(XgbLogTest, CaptureEndRestoresDefaultSinkAndDropsQueue) {
   EXPECT_EQ(xgb_log_drain(0, nullptr, &len, &count), 0);
   EXPECT_EQ(len, 0u);
   EXPECT_EQ(count, 0u);
+}
+
+TEST(XgbLogTest, ForeignLogCallbackRegistrationIsNotExported) {
+  EXPECT_NE(dlsym(RTLD_DEFAULT, "xgb_log_drain"), nullptr);
+  EXPECT_EQ(dlsym(RTLD_DEFAULT, "xgb_register_log_callback"), nullptr);
 }
 
 TEST(XgbLogTest, DrainRejectsNullOutputs) {

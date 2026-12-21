@@ -8,6 +8,7 @@ This repository provides Racket bindings for XGBoost. The Racket package is now 
 - `(require xgboost/foreign)` is the contracted low-level wrapper layer. Returns `dmatrix` / `booster` wrapper structs over cpointers tagged `_DMatrix` / `_Booster`. The raw layer wires `(allocator … (deallocator))` so handles are still GC-reclaimed; the safe surface no longer exports explicit-free helpers.
 - `(require (submod xgboost/foreign unsafe))` exposes `dmatrix-free!` and `booster-free!` for callers that need deterministic release (long-lived processes, very large in-flight matrices, migration from legacy explicit-free code). Both are idempotent: a second call hits the cpointer tag guard and raises `exn:fail:contract` instead of double-freeing.
 - `(require xgboost/foreign/raw)` is the direct C FFI layer.
+- Every native call in the safe layer returns through `xgb-check` / `xgb-probe` / `xgb-handle` (`foreign/error.rkt`), which checks the status and delivers queued log lines; the GC finalizer path (the `*-free/raw` deallocators) is the only call outside them.
 
 The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and linked against `pkgs.xgboost`.
 

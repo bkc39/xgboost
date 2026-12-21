@@ -14,7 +14,7 @@
          xgboost-register-log-callback!)
 
 (define (xgboost-version)
-  (xgb-version/raw))
+  (xgb-handle 'xgboost-version (xgb-version/raw)))
 
 (define (xgboost-build-info)
   (copy-string-result 'xgboost-build-info xgb-build-info/raw))
