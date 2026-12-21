@@ -292,6 +292,7 @@
             buildPhase = ''
               runHook preBuild
               ${installRacketPackages}
+              raco setup -j 2 --pkgs polars
               bash scripts/docs-gate.sh
               runHook postBuild
             '';
