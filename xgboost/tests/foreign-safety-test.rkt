@@ -6,11 +6,16 @@
 
 (module+ test
   (require "../private/test-runtime.rkt" ; first: pin OpenMP before the FFI loads
-           (only-in ffi/unsafe void/reference-sink)
+           (only-in ffi/unsafe
+                    _float malloc memset ptr-set! register-finalizer
+                    void/reference-sink)
            ffi/vector
            rackunit
            "../foreign.rkt"
-           (only-in "../foreign/array-interface.rkt" f32-array-interface))
+           (only-in "../foreign/array-interface.rkt"
+                    array-interface->f32vector
+                    f32-array-interface)
+           (only-in "../foreign/dmatrix/metadata.rkt" copy-borrowed-vector))
 
   (define (churn-collector!)
     (collect-garbage 'minor)
@@ -55,4 +60,62 @@
     (for ([_ (in-range 100)])
       (define got (booster-predict-from-dense b (multiclass-features) nrow 2))
       (check-equal? (f32vector->list got) expected))
-    (kill-thread churner)))
+    (kill-thread churner))
+
+  ;; --- borrowed pointers --------------------------------------------------
+
+  ;; A stand-in handle that owns `n` floats and poisons them when finalized,
+  ;; as XGDMatrixFree does to a DMatrix's info vectors.
+  (define (make-owner n)
+    (define mem (malloc (* 4 n) 'raw))
+    (for ([i (in-range n)]) (ptr-set! mem _float i (exact->inexact i)))
+    (define owner (vector mem))
+    (register-finalizer owner (lambda (_o) (memset mem 255 (* 4 n))))
+    owner)
+
+  (define (collecting-make-f32vector n)
+    (for ([_ (in-range 3)])
+      (collect-garbage 'major)
+      (sleep 0))
+    (make-f32vector n))
+
+  (test-case "a borrowed pointer is copied before its owner can be finalized"
+    (define n 16)
+    (define got
+      (let ([owner (make-owner n)])
+        (copy-borrowed-vector 'test owner
+                              (lambda () (values 0 n (vector-ref owner 0)))
+                              collecting-make-f32vector f32vector->cpointer
+                              _float)))
+    (check-equal? (f32vector->list got)
+                  (for/list ([i (in-range n)]) (exact->inexact i))))
+
+  (test-case "quantile cuts survive their DMatrix being collected"
+    (define-values (indptr data)
+      (let-values ([(b dm) (make-multiclass-booster)])
+        (dmatrix-get-quantile-cut dm)))
+    (churn-collector!)
+    (check-true (u64vector? indptr))
+    (check-equal? (u64vector-ref indptr (sub1 (u64vector-length indptr)))
+                  (f32vector-length data))
+    (check-true (andmap (lambda (v) (= v v)) (f32vector->list data))))
+
+  ;; --- the contracted surface ---------------------------------------------
+
+  (test-case "pointer-parsing helpers are not exported by xgboost/foreign"
+    (for ([name (in-list '(array-interface->f32vector
+                           array-interface->u64vector
+                           dmatrix-create-from-dense-array-interface
+                           dmatrix-set-info-from-interface!))])
+      (check-exn exn:fail?
+                 (lambda () (dynamic-require 'xgboost/foreign name))
+                 (symbol->string name))))
+
+  (test-case "array-interface parsing rejects a negative shape or gapped strides"
+    (for ([fields (in-list '("\"shape\":[0,-1]"
+                             "\"shape\":[0,2],\"strides\":[16,8]"))])
+      (check-exn #rx"malformed array interface"
+                 (lambda ()
+                   (array-interface->f32vector
+                    (format "{\"data\":[0,false],\"typestr\":\"<f4\",~a}" fields)))
+                 fields))))

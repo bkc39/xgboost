@@ -4,8 +4,10 @@
 ;; inspection, dense reconstruction (`dmatrix->list`), and the polars-style
 ;; `dmatrix-show` pretty-printer.
 
-(require ffi/vector
+(require (only-in ffi/unsafe void/reference-sink)
+         ffi/vector
          racket/string
+         "../array-interface.rkt"
          "../error.rkt"
          "../raw/dmatrix.rkt"
          "../raw/global.rkt"
@@ -59,7 +61,7 @@
   (check-ok (xgb-dmatrix-save-binary/raw h path (if silent? 1 0))
             'dmatrix-save-binary!))
 
-(define (dmatrix-get-quantile-cut h [config "{}"])
+(define (quantile-cut-json h config)
   (define-values (rc indptr-len data-len)
     (xgb-dmatrix-get-quantile-cut/raw h config
                                       0 (make-bytes 0)
@@ -82,6 +84,17 @@
      (values (bytes->string/utf-8 indptr-buf #f 0 indptr-len)
              (bytes->string/utf-8 data-buf #f 0 data-len))]
     [else (check-ok rc 'dmatrix-get-quantile-cut)]))
+
+;; The array-interface strings point into memory owned by `h`, so the copy
+;; out of them has to finish while `h` is still reachable.
+(define (dmatrix-get-quantile-cut h [config "{}"])
+  (define-values (indptr-json data-json) (quantile-cut-json h config))
+  (define indptr
+    (if (string=? indptr-json "") (u64vector) (array-interface->u64vector indptr-json)))
+  (define data
+    (if (string=? data-json "") (f32vector) (array-interface->f32vector data-json)))
+  (void/reference-sink h)
+  (values indptr data))
 
 ;; Reconstruct a dense (nrow x ncol) list-of-lists from the DMatrix's CSR
 ;; storage.  Missing entries (absent in the CSR) materialize as `+nan.0`;

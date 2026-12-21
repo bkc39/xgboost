@@ -379,7 +379,7 @@
       (lambda () (when (file-exists? tmp) (delete-file tmp))))
     (dmatrix-free! dm))
 
-  (test-case "dmatrix-get-quantile-cut returns array-interface JSON after training"
+  (test-case "dmatrix-get-quantile-cut returns copied cut vectors after training"
     ;; Quantile cuts are computed during training on a hist-method booster.
     (define dm
       (dmatrix-create-from-mat
@@ -395,8 +395,8 @@
     (booster-set-param! b "max_depth" "2")
     (booster-set-param! b "verbosity" "0")
     (booster-update-one-iter! b 0 dm)
-    (define-values (indptr-json data-json) (dmatrix-get-quantile-cut dm))
-    (check-true (regexp-match? #rx"\"shape\"" indptr-json))
-    (check-true (regexp-match? #rx"\"shape\"" data-json))
+    (define-values (indptr data) (dmatrix-get-quantile-cut dm))
+    (check-equal? (u64vector-length indptr) 4)
+    (check-equal? (u64vector-ref indptr 3) (f32vector-length data))
     (booster-free! b)
     (dmatrix-free! dm)))

@@ -133,10 +133,7 @@
   (foreign:dmatrix-get-feature-info dm "feature_type"))
 
 (define (dmatrix-quantile-cut dm)
-  (define-values (indptr-json data-json)
-    (foreign:dmatrix-get-quantile-cut dm))
-  (define indptr (foreign:array-interface->u64vector indptr-json))
-  (define data (foreign:array-interface->f32vector data-json))
+  (define-values (indptr data) (foreign:dmatrix-get-quantile-cut dm))
   (values (for/list ([i (in-range (u64vector-length indptr))])
             (u64vector-ref indptr i))
           data))
