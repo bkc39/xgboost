@@ -75,51 +75,27 @@
                          #:config [config #f])
   (define cfg
     (or config (build-predict-config #:output output #:iteration-end iter-end)))
-  (define guess (max 1 (dmatrix-nrow dmat)))
-  (define buf (make-f32vector guess))
-  (define-values (rc len) (xgb-booster-predict/raw h dmat cfg guess buf))
-  (cond
-    [(zero? rc)
-     ;; The full prediction fit in `buf`, but `len` may be smaller than
-     ;; capacity (rare in practice).  Trim to the reported size.
-     (cond
-       [(= len guess) buf]
-       [else
-        (define trimmed (make-f32vector len))
-        (memcpy (f32vector->cpointer trimmed) (f32vector->cpointer buf)
-                len _float)
-        trimmed])]
-    [(= rc 2)
-     ;; Buffer too small; resize and retry.  `len` holds the required size.
-     (define buf2 (make-f32vector len))
-     (define-values (rc2 len2) (xgb-booster-predict/raw h dmat cfg len buf2))
-     (check-ok rc2 'booster-predict)
-     (unless (= len2 len)
-       (error 'booster-predict
-              "expected ~a predictions, got ~a" len len2))
-     buf2]
-    [else (check-ok rc 'booster-predict)]))
+  (copy-prediction-result 'booster-predict
+                          (max 1 (dmatrix-nrow dmat))
+                          (lambda (capacity buf)
+                            (xgb-booster-predict/raw h dmat cfg capacity buf))))
 
 (define (copy-prediction-result who guess raw)
   (define buf (make-f32vector guess))
-  (define-values (rc len) (raw guess buf))
+  (define-values (rc len) (xgb-probe who (raw guess buf)))
   (cond
-    [(zero? rc)
-     (cond
-       [(= len guess) buf]
-       [else
-        (define trimmed (make-f32vector len))
-        (memcpy (f32vector->cpointer trimmed) (f32vector->cpointer buf)
-                len _float)
-        trimmed])]
-    [(= rc 2)
+    [(and (= rc xgb-ok) (= len guess)) buf]
+    [(= rc xgb-ok)
+     (define trimmed (make-f32vector len))
+     (memcpy (f32vector->cpointer trimmed) (f32vector->cpointer buf)
+             len _float)
+     trimmed]
+    [else
      (define buf2 (make-f32vector len))
-     (define-values (rc2 len2) (raw len buf2))
-     (check-ok rc2 who)
+     (define len2 (xgb-check who (raw len buf2)))
      (unless (= len2 len)
        (error who "expected ~a predictions, got ~a" len len2))
-     buf2]
-    [else (check-ok rc who)]))
+     buf2]))
 
 (define (proxy-handle proxy)
   (or proxy #f))

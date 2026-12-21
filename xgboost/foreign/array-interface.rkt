@@ -10,8 +10,10 @@
 (require ffi/unsafe
          ffi/vector
          json
+         (only-in racket/match match ==)
          racket/string
-         syntax/parse/define)
+         syntax/parse/define
+         "pointer.rkt")
 
 (provide json-number
          missing-config
@@ -45,9 +47,7 @@
           typestr
           (dims->json dims)))
 
-;; The collector cannot see an address printed into a string, and it moves
-;; ffi/vector storage.  Each builder therefore copies its vector into
-;; non-moving memory that lives as long as the returned JSON string does.
+;; ffi/vector storage can move; a printed address must name non-moving memory.
 (define pinned-buffers (make-ephemeron-hasheq))
 
 (define (pinned-array-interface src nbytes typestr dims)
@@ -80,11 +80,10 @@
   (hash-set! pinned-buffers json parts)
   json)
 
-;; Binds each name to an array-interface string and keeps it, and so its
-;; pinned buffer, reachable until the body (the native call) has returned.
 (define-syntax-parse-rule (with-array-interfaces ([name:id json:expr] ...)
                             body:expr ...+)
   (let ([name json] ...)
+    ((current-pointer-window-hook))
     (begin0 (let () body ...)
             (void/reference-sink name ...))))
 
@@ -97,38 +96,32 @@
     (values (cons step strides) (* step d))))
 
 (define (parse-array-interface who s expected-typestr)
-  (define j (string->jsexpr s))
   (define (malformed field)
     (raise-arguments-error who "malformed array interface"
                            "field" field
                            "interface" s))
-  (unless (hash? j) (malformed "<top level>"))
-  (define data (hash-ref j 'data #f))
-  (define typestr (hash-ref j 'typestr #f))
-  (define shape (hash-ref j 'shape #f))
-  (unless (and (pair? data) (exact-nonnegative-integer? (car data)))
-    (malformed "data"))
-  (unless (equal? typestr expected-typestr)
-    (error who "expected typestr ~s, got ~s" expected-typestr typestr))
-  (unless (and (list? shape) (andmap exact-nonnegative-integer? shape))
-    (malformed "shape"))
-  (define strides (hash-ref j 'strides (json-null)))
-  (unless (or (eq? strides (json-null))
-              (equal? strides (contiguous-strides shape (typestr-size typestr))))
-    (malformed "strides"))
-  (define n (apply * shape))
-  (when (and (positive? n) (zero? (car data)))
-    (malformed "data"))
-  (values (cast (car data) _uintptr _pointer) n))
+  (match (string->jsexpr s)
+    [(and j (hash-table ['data (cons (? exact-nonnegative-integer? addr) _)]
+                        ['typestr (== expected-typestr)]
+                        ['shape (list (? exact-nonnegative-integer? shape) ...)]))
+     (define n (apply * shape))
+     (define strides (hash-ref j 'strides (json-null)))
+     (cond
+       [(not (or (eq? strides (json-null))
+                 (equal? strides (contiguous-strides
+                                  shape (typestr-size expected-typestr)))))
+        (malformed "strides")]
+       [(and (positive? n) (zero? addr)) (malformed "data")]
+       [else (values (cast addr _uintptr _pointer) n)])]
+    [(hash-table ['typestr (? string? typestr)])
+     #:when (not (equal? typestr expected-typestr))
+     (error who "expected typestr ~s, got ~s" expected-typestr typestr)]
+    [_ (malformed "data, typestr, or shape")]))
 
 (define (array-interface->u64vector s)
   (define-values (ptr n) (parse-array-interface 'array-interface->u64vector s "<u8"))
-  (define vec (make-u64vector n))
-  (memcpy (u64vector->cpointer vec) ptr (* n 8))
-  vec)
+  (cblock->u64vector ptr n))
 
 (define (array-interface->f32vector s)
   (define-values (ptr n) (parse-array-interface 'array-interface->f32vector s "<f4"))
-  (define vec (make-f32vector n))
-  (memcpy (f32vector->cpointer vec) ptr (* n 4))
-  vec)
+  (cblock->f32vector ptr n))

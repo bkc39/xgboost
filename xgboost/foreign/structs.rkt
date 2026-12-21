@@ -65,11 +65,9 @@
 (define dmatrix-cols dmatrix-impl-cols)
 
 (define (wrap-dmatrix h)
-  (define-values (rc-r nrow) (xgb-dmatrix-num-row/raw h))
-  (check-ok rc-r 'wrap-dmatrix)
-  (define-values (rc-c ncol) (xgb-dmatrix-num-col/raw h))
-  (check-ok rc-c 'wrap-dmatrix)
-  (dmatrix-impl h nrow ncol))
+  (dmatrix-impl h
+                (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-row/raw h))
+                (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-col/raw h))))
 
 (define (dmatrix-free! dm)
   (define h (dmatrix-handle dm))

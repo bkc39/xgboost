@@ -21,28 +21,27 @@
          parse-eval-line)
 
 (define (booster-set-attr! h key value)
-  (check-ok (xgb-booster-set-attr/raw h key value)
-            'booster-set-attr!))
+  (xgb-check 'booster-set-attr!
+             (xgb-booster-set-attr/raw h key value)))
 
 (define (booster-delete-attr! h key)
-  (check-ok (xgb-booster-delete-attr/raw h key)
-            'booster-delete-attr!))
+  (xgb-check 'booster-delete-attr!
+             (xgb-booster-delete-attr/raw h key)))
 
 (define (booster-get-attr h key)
   (define-values (rc len found)
-    (xgb-booster-get-attr/raw h key 0 (make-bytes 0)))
+    (xgb-probe 'booster-get-attr
+               (xgb-booster-get-attr/raw h key 0 (make-bytes 0))))
   (cond
-    [(and (zero? rc) (zero? found)) #f]
-    [(zero? rc) ""]
-    [(= rc 2)
+    [(and (= rc xgb-ok) (zero? found)) #f]
+    [(= rc xgb-ok) ""]
+    [else
      (define buf (make-bytes len))
-     (define-values (rc2 len2 found2)
-       (xgb-booster-get-attr/raw h key len buf))
-     (check-ok rc2 'booster-get-attr)
+     (define-values (len2 found2)
+       (xgb-check 'booster-get-attr (xgb-booster-get-attr/raw h key len buf)))
      (cond
        [(zero? found2) #f]
-       [else (bytes->string/utf-8 buf #f 0 len2)])]
-    [else (check-ok rc 'booster-get-attr)]))
+       [else (bytes->string/utf-8 buf #f 0 len2)])]))
 
 (define (booster-get-attr-names h)
   (copy-nul-separated-result
@@ -51,8 +50,8 @@
      (xgb-booster-get-attr-names/raw h capacity buf))))
 
 (define (booster-set-feature-info! h field vals)
-  (check-ok (xgb-booster-set-str-feature-info/raw h field vals)
-            'booster-set-feature-info!))
+  (xgb-check 'booster-set-feature-info!
+             (xgb-booster-set-str-feature-info/raw h field vals)))
 
 (define (booster-get-feature-info h field)
   (copy-nul-separated-result
@@ -104,25 +103,26 @@
                                #:config [config #f])
   (define cfg (or config (feature-score-config importance-type feature-names)))
   (define-values (rc feature-len n-features dim n-scores)
-    (xgb-booster-feature-score/raw h cfg
-                                   0 (make-bytes 0)
-                                   0 (make-u64vector 0)
-                                   0 (make-f32vector 0)))
+    (xgb-probe 'booster-feature-score
+               (xgb-booster-feature-score/raw h cfg
+                                              0 (make-bytes 0)
+                                              0 (make-u64vector 0)
+                                              0 (make-f32vector 0))))
   (cond
-    [(zero? rc)
+    [(= rc xgb-ok)
      (hash 'features '()
            'shape '()
            'scores (make-f32vector 0))]
-    [(= rc 2)
+    [else
      (define feature-buf (make-bytes feature-len))
      (define shape-buf (make-u64vector dim))
      (define score-buf (make-f32vector n-scores))
-     (define-values (rc2 feature-len2 n-features2 dim2 n-scores2)
-       (xgb-booster-feature-score/raw h cfg
-                                      feature-len feature-buf
-                                      dim shape-buf
-                                      n-scores score-buf))
-     (check-ok rc2 'booster-feature-score)
+     (define-values (feature-len2 n-features2 dim2 n-scores2)
+       (xgb-check 'booster-feature-score
+                  (xgb-booster-feature-score/raw h cfg
+                                                 feature-len feature-buf
+                                                 dim shape-buf
+                                                 n-scores score-buf)))
      (unless (and (= feature-len2 feature-len)
                   (= n-features2 n-features)
                   (= dim2 dim)
@@ -131,8 +131,7 @@
               "feature score output shape changed during copy"))
      (hash 'features (nul-separated-bytes->strings feature-buf n-features2)
            'shape (u64vector->list shape-buf)
-           'scores score-buf)]
-    [else (check-ok rc 'booster-feature-score)]))
+           'scores score-buf)]))
 
 ;; `eval-set` is a list of (name . dmatrix) pairs, in the order their
 ;; metrics should appear in the result line.  Returns a string like
@@ -146,16 +145,16 @@
   (define guess 512)
   (define buf (make-bytes guess))
   (define-values (rc len)
-    (xgb-booster-eval-one-iter/raw h iter dmats names guess buf))
+    (xgb-probe 'booster-eval-one-iter
+               (xgb-booster-eval-one-iter/raw h iter dmats names guess buf)))
   (cond
-    [(zero? rc) (bytes->string/utf-8 buf #f 0 len)]
-    [(= rc 2)
+    [(= rc xgb-ok) (bytes->string/utf-8 buf #f 0 len)]
+    [else
      (define buf2 (make-bytes len))
-     (define-values (rc2 len2)
-       (xgb-booster-eval-one-iter/raw h iter dmats names len buf2))
-     (check-ok rc2 'booster-eval-one-iter)
-     (bytes->string/utf-8 buf2 #f 0 len2)]
-    [else (check-ok rc 'booster-eval-one-iter)]))
+     (define len2
+       (xgb-check 'booster-eval-one-iter
+                  (xgb-booster-eval-one-iter/raw h iter dmats names len buf2)))
+     (bytes->string/utf-8 buf2 #f 0 len2)]))
 
 ;; Parse a metric line into a hash from "<name>-<metric>" to numeric value.
 ;; The leading "[<iter>]" token is dropped; any token that is not of the

@@ -4,13 +4,13 @@
 ;; inspection, dense reconstruction (`dmatrix->list`), and the polars-style
 ;; `dmatrix-show` pretty-printer.
 
-(require (only-in ffi/unsafe void/reference-sink)
-         ffi/vector
+(require ffi/vector
+         (only-in racket/match match)
          racket/string
          "../array-interface.rkt"
          "../error.rkt"
+         "../pointer.rkt"
          "../raw/dmatrix.rkt"
-         "../raw/global.rkt"
          "../structs.rkt"
          "metadata.rkt")
 
@@ -28,78 +28,67 @@
 
 (define s32-limit (expt 2 31))
 
-(define (row-indices->s32vector who xs dm)
-  (define vals
-    (cond
-      [(s32vector? xs) (s32vector->list xs)]
-      [(list? xs) xs]
-      [(vector? xs) (vector->list xs)]
-      [else (raise-argument-error who "list, vector, or s32vector" xs)]))
+(define (check-rows who vals dm)
   (define upper (min (dmatrix-rows dm) s32-limit))
   (for ([v (in-list vals)])
     (unless (exact-integer? v)
       (raise-argument-error who "exact-integer?" v))
     (unless (and (<= 0 v) (< v upper))
       (raise-range-error who "dmatrix" "row " v dm 0 (sub1 upper))))
-  (if (s32vector? xs) xs (list->s32vector vals)))
+  vals)
+
+(define (row-indices->s32vector who xs dm)
+  (match xs
+    [(? s32vector?) (check-rows who (s32vector->list xs) dm) xs]
+    [(? vector?) (list->s32vector (check-rows who (vector->list xs) dm))]
+    [_ (list->s32vector (check-rows who xs dm))]))
 
 (define (dmatrix-slice h rows #:allow-groups? [allow-groups? #f])
   (define idx (row-indices->s32vector 'dmatrix-slice rows h))
-  (define sliced
-    (xgb-dmatrix-slice/raw h idx (if allow-groups? 1 0)))
-  (unless sliced
-    (error 'dmatrix-slice
-           "XGBoost returned NULL handle: ~a" (xgb-last-error/raw)))
-  (wrap-dmatrix sliced))
+  (wrap-dmatrix
+   (xgb-handle 'dmatrix-slice
+               (xgb-dmatrix-slice/raw h idx (if allow-groups? 1 0)))))
 
 (define (dmatrix-num-non-missing h)
-  (define-values (rc out) (xgb-dmatrix-num-non-missing/raw h))
-  (check-ok rc 'dmatrix-num-non-missing)
-  out)
+  (xgb-check 'dmatrix-num-non-missing (xgb-dmatrix-num-non-missing/raw h)))
 
 (define (dmatrix-save-binary! h path #:silent? [silent? #t])
-  (check-ok (xgb-dmatrix-save-binary/raw h path (if silent? 1 0))
-            'dmatrix-save-binary!))
+  (xgb-check 'dmatrix-save-binary!
+             (xgb-dmatrix-save-binary/raw h path (if silent? 1 0))))
 
 (define (quantile-cut-json h config)
   (define-values (rc indptr-len data-len)
-    (xgb-dmatrix-get-quantile-cut/raw h config
-                                      0 (make-bytes 0)
-                                      0 (make-bytes 0)))
+    (xgb-probe 'dmatrix-get-quantile-cut
+               (xgb-dmatrix-get-quantile-cut/raw h config
+                                                 0 (make-bytes 0)
+                                                 0 (make-bytes 0))))
   (cond
-    [(zero? rc) (values "" "")]
-    [(= rc 2)
+    [(= rc xgb-ok) (values "" "")]
+    [else
      (define indptr-buf (make-bytes indptr-len))
      (define data-buf (make-bytes data-len))
-     (define-values (rc2 indptr-len2 data-len2)
-       (xgb-dmatrix-get-quantile-cut/raw h config
-                                         indptr-len indptr-buf
-                                         data-len data-buf))
-     (check-ok rc2 'dmatrix-get-quantile-cut)
+     (define-values (indptr-len2 data-len2)
+       (xgb-check 'dmatrix-get-quantile-cut
+                  (xgb-dmatrix-get-quantile-cut/raw h config
+                                                    indptr-len indptr-buf
+                                                    data-len data-buf)))
      (unless (and (= indptr-len2 indptr-len)
                   (= data-len2 data-len))
        (error 'dmatrix-get-quantile-cut
               "expected ~a/~a bytes, got ~a/~a"
               indptr-len data-len indptr-len2 data-len2))
      (values (bytes->string/utf-8 indptr-buf #f 0 indptr-len)
-             (bytes->string/utf-8 data-buf #f 0 data-len))]
-    [else (check-ok rc 'dmatrix-get-quantile-cut)]))
+             (bytes->string/utf-8 data-buf #f 0 data-len))]))
 
-;; The array-interface strings point into memory owned by `h`, so the copy
-;; out of them has to finish while `h` is still reachable.
 (define (dmatrix-get-quantile-cut h [config "{}"])
-  (define-values (indptr-json data-json) (quantile-cut-json h config))
-  (define indptr
-    (if (string=? indptr-json "") (u64vector) (array-interface->u64vector indptr-json)))
-  (define data
-    (if (string=? data-json "") (f32vector) (array-interface->f32vector data-json)))
-  (void/reference-sink h)
-  (values indptr data))
+  (with-borrowed h ([(indptr-json data-json) (quantile-cut-json h config)])
+    (values (if (string=? indptr-json "")
+                (u64vector)
+                (array-interface->u64vector indptr-json))
+            (if (string=? data-json "")
+                (f32vector)
+                (array-interface->f32vector data-json)))))
 
-;; Reconstruct a dense (nrow x ncol) list-of-lists from the DMatrix's CSR
-;; storage.  Missing entries (absent in the CSR) materialize as `+nan.0`;
-;; when the DMatrix was built with no missing values, nnz == nrow*ncol and
-;; every slot is filled.
 (define (dmatrix->list h)
   (define nrow (dmatrix-nrow h))
   (define ncol (dmatrix-ncol h))
@@ -107,8 +96,8 @@
   (define indptr (make-u64vector (+ nrow 1)))
   (define indices (make-u32vector nnz))
   (define data (make-f32vector nnz))
-  (check-ok (xgb-dmatrix-get-data-as-csr/raw h "{}" indptr indices data)
-            'dmatrix->list)
+  (xgb-check 'dmatrix->list
+             (xgb-dmatrix-get-data-as-csr/raw h "{}" indptr indices data))
   (for/list ([r (in-range nrow)])
     (define row (make-vector ncol +nan.0))
     (for ([k (in-range (u64vector-ref indptr r)
