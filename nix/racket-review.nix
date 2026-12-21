@@ -1,5 +1,3 @@
-# raco review (Bogdanp/racket-review), pinned by commit, as `raco-review`.
-# To bump: new rev, hash "", build .#racket-review, paste Nix's hash.
 { stdenvNoCC, fetchFromGitHub, makeWrapper, racket }:
 
 let

@@ -8,7 +8,7 @@
 
 @author{bkc}
 
-Racket bindings for
+@racketmodname[xgboost] binds
 @hyperlink["https://xgboost.readthedocs.io/"]{XGBoost}, the gradient-boosting
 library: build a DMatrix from lists, vectors, @racket[f32vector]s or polars
 DataFrames, @racket[train] a booster, @racket[predict], and persist the model.

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #   scripts/resyntax-gate.sh [BASE_REF]    (from the repository root, in the dev shell)
-# Resyntax on the .rkt files changed since BASE_REF. It exits 0 with
-# suggestions, so they are matched in its output.
 set -euo pipefail
 
 base_ref=${1:-origin/master}
+fork_point=$(git merge-base "$base_ref" HEAD)
+# Resyntax diffs with --diff-filter=AM, which drops a renamed file.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.renames GIT_CONFIG_VALUE_0=false
 
 if ! command -v resyntax >/dev/null; then
   echo "resyntax: resyntax-gate.sh:0:0 [gate] the dev shell did not install the pinned Resyntax; see its log."
@@ -16,7 +17,7 @@ flags=(--make --jobs "${RESYNTAX_JOBS:-$(($(nproc) < 4 ? $(nproc) : 4))}")
 [ -n "${CI-}" ] || flags+=(--cache "${XDG_CACHE_HOME:-$HOME/.cache}/resyntax")
 
 rc=0
-out=$(resyntax analyze "${flags[@]}" --local-git-repository . "$base_ref" \
+out=$(resyntax analyze "${flags[@]}" --local-git-repository . "$fork_point" \
         --analyzer-timeout 30000 2>&1) || rc=$?
 echo "$out"
 if [ "$rc" -ne 0 ]; then

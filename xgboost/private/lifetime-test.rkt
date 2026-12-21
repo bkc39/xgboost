@@ -1,9 +1,8 @@
 #lang racket/base
 
 (module+ test
-  ;; First: pins OpenMP before the FFI loads.
-  (require "test-runtime.rkt")
-  (require ffi/vector
+  (require "test-runtime.rkt" ;; noqa
+           ffi/vector
            racket/list
            rackunit
            (prefix-in ffi: "../foreign.rkt")

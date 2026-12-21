@@ -4,9 +4,8 @@
 ;; prediction modes, save/load, snapshots, and per-iteration evaluation.
 
 (module+ test
-  ;; First: pins OpenMP before the FFI loads.
-  (require "../private/test-runtime.rkt")
-  (require ffi/vector
+  (require "../private/test-runtime.rkt" ;; noqa
+           ffi/vector
            racket/file
            rackunit
            "../foreign.rkt"

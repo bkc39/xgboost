@@ -106,8 +106,7 @@ resyntax fix --local-git-repository . origin/master   # apply them
 scripts/review-gate.sh                   # raco review over the package
 ```
 
-The `Nix checks` CI workflow runs Resyntax over the whole package as a gate;
-`nix flake check` runs `raco review` and builds the manual.
+The `Nix checks` CI workflow runs Resyntax over the whole package as a gate.
 
 ## Layout
 

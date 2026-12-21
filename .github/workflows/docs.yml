@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Bogdanp/setup-racket@v1.11
         with:
-          version: '8.17'
+          version: '9.0'
           variant: 'CS'
           distribution: 'full'
       - name: Install polars (xgboost requires it for label phase)

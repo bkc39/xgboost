@@ -20,17 +20,16 @@ The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and 
   fix.
 - A test that could hang is bounded (a timeout, `sync/timeout`, or a
   `test-timeouts` entry in `info.rkt`), never left to the runner's default.
-- A change is done when the gates in `.racket-dev.rktd` are green: `compile`,
-  `resyntax` (`scripts/resyntax-gate.sh`, changed files against
-  `origin/master`), `review` (`scripts/review-gate.sh`, the pinned
-  `raco-review`), `test`, `docs` (`scripts/docs-gate.sh`: `raco setup` as
-  the catalog builds the manual; fails on any Scribble warning or broken link
-  but the `<*>` chunk tag every literate example shares) and `check`
-  (`nix flake check`, which also builds the manual, runs `raco review`, and
-  rejects email addresses in tracked files). Run them all with
-  `racket <racket-dev-plugin>/plugins/racket-dev/hooks/gate.rkt . all`, one
-  by name (`... . docs`), or each command by hand in `nix develop`. The
-  pre-push hook runs `push-gates`, every gate but `check`.
+- A change is done when the gates in `.racket-dev.rktd` are green:
+  - `compile`: `raco make` of the package, tests and examples.
+  - `resyntax`: `scripts/resyntax-gate.sh`, files changed since the merge-base with `origin/master`.
+  - `review`: `scripts/review-gate.sh`, the pinned `raco-review`.
+  - `gate-scripts`: `scripts/test-gates.sh`, regression cases for the two gate scripts above.
+  - `test`: `raco test xgboost/`.
+  - `docs`: `scripts/docs-gate.sh`, `raco setup` as the catalog runs it; fails on any Scribble warning.
+  - `check`: `nix flake check` (manual, `raco review`, no email addresses).
+- Run them with `racket <racket-dev-plugin>/plugins/racket-dev/hooks/gate.rkt . all`
+  (or one by name); the pre-push hook runs every gate but `check`.
 
 ## Build Commands
 

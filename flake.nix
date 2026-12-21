@@ -198,7 +198,6 @@
             then "${rkt-polars}/polars/native-libs/candidates/darwin"
             else "${rkt-polars}/polars/native-libs/candidates/linux";
 
-          # Installs polars and xgboost into a fresh user scope, offline.
           installRacketPackages = ''
               export PLTUSERHOME=$TMPDIR/racket-home
               export XGBOOST_NATIVE_LIB_PATH=${cpp}
@@ -282,7 +281,6 @@
             '';
           };
 
-          # Builds the manual offline; any Scribble warning fails the check.
           docs = pkgs.stdenv.mkDerivation {
             pname = "xgboost-docs";
             inherit version;
@@ -314,7 +312,6 @@
             touch $out
           '';
 
-          # No email address in the tracked tree (#29): publish handles only.
           no-emails = pkgs.runCommand "xgboost-no-emails" { } ''
             if grep -rnIE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z][A-Za-z.]+' ${./.}; then
               echo "Email addresses in tracked files; use the handle instead." >&2
