@@ -15,9 +15,12 @@ This is the complete contract reference for the high-level
 @secref["getting-started"] chapter of the @secref["user-guide"] above.
 
 The @racketmodfont{xgboost/foreign} module additionally exposes lower-level
-DMatrix constructors for URI loading, dense array-interface input, CSR, CSC,
-and columnar array-interface input, intended for callers that already work with
-native-style buffers or XGBoost JSON array-interface strings. It also exposes
+DMatrix constructors for URI loading and for dense, CSR, CSC, and columnar
+input from @racketmodname[ffi/vector] buffers, intended for callers that
+already work with native-style buffers. Entry points that take raw XGBoost JSON
+array-interface strings read whatever address the string names, so they live
+in the @racketidfont{unsafe} submodule of @racketmodfont{xgboost/foreign}. It
+also exposes
 local DMatrix metadata and dataset operations such as feature names/types, uint
 info, row slicing, binary DMatrix saving, and quantile-cut inspection. Booster
 inspection APIs cover lifecycle queries, JSON config round-trips, attributes,

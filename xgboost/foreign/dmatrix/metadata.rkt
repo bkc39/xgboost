@@ -15,7 +15,8 @@
          dmatrix-set-feature-info!
          dmatrix-get-float-info
          dmatrix-get-uint-info
-         dmatrix-get-feature-info)
+         dmatrix-get-feature-info
+         copy-borrowed-vector)
 
 (define (dmatrix-set-float-info! h field vals)
   (check-ok (xgb-dmatrix-set-float-info/raw h field vals)
@@ -34,25 +35,30 @@
   (check-ok (xgb-dmatrix-set-str-feature-info/raw h field vals)
             'dmatrix-set-feature-info!))
 
-;; Copy a float info field into a fresh f32vector.  The pointer returned by
-;; the raw call is borrowed from the DMatrix; we memcpy out of it before
-;; letting control flow near anything that could invalidate it.  An unset
-;; field returns an empty f32vector (rc is still 0).
-(define (dmatrix-get-float-info h field)
-  (define-values (rc len ptr) (xgb-dmatrix-get-float-info/raw h field))
-  (check-ok rc 'dmatrix-get-float-info)
-  (define result (make-f32vector len))
-  (when (and ptr (> len 0))
-    (memcpy (f32vector->cpointer result) ptr len _float))
+;; `raw` returns a pointer borrowed from `h`; copy out of it, keeping `h`
+;; (whose finalizer frees that memory) reachable until the copy is done.
+(define (copy-borrowed-vector who h raw make-vec vec->cpointer type)
+  (define-values (rc len ptr) (raw))
+  (define result
+    (cond
+      [(and (zero? rc) ptr (> len 0))
+       (define vec (make-vec len))
+       (memcpy (vec->cpointer vec) ptr len type)
+       vec]
+      [else (make-vec 0)]))
+  (void/reference-sink h)
+  (check-ok rc who)
   result)
 
+(define (dmatrix-get-float-info h field)
+  (copy-borrowed-vector 'dmatrix-get-float-info h
+                        (lambda () (xgb-dmatrix-get-float-info/raw h field))
+                        make-f32vector f32vector->cpointer _float))
+
 (define (dmatrix-get-uint-info h field)
-  (define-values (rc len ptr) (xgb-dmatrix-get-uint-info/raw h field))
-  (check-ok rc 'dmatrix-get-uint-info)
-  (define result (make-u32vector len))
-  (when (and ptr (> len 0))
-    (memcpy (u32vector->cpointer result) ptr len _uint32))
-  result)
+  (copy-borrowed-vector 'dmatrix-get-uint-info h
+                        (lambda () (xgb-dmatrix-get-uint-info/raw h field))
+                        make-u32vector u32vector->cpointer _uint32))
 
 (define (dmatrix-get-feature-info h field)
   (define-values (rc len _count)
