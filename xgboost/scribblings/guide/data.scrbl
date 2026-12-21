@@ -44,7 +44,7 @@ You can attach labels (and weights) at construction time:
               #:labels '(3.5 3.5 6.5 2.0))
 ]
 
-@section{Polars DataFrames}
+@section[#:tag "guide-polars"]{Polars DataFrames}
 
 A Polars @deftech{DataFrame} (a @racket[dataframe?] from
 @racketmodname[polars]) can be used wherever a DMatrix is expected:

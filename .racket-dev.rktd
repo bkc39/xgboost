@@ -3,7 +3,7 @@
 ((shell "nix develop --command")
  (base-ref "origin/master")
  (gates
-  (compile  "raco make -j 2 xgboost/main.rkt xgboost/foreign.rkt xgboost/tests/*.rkt xgboost/examples/test/*.rkt")
+  (compile  "raco make -j 2 xgboost/main.rkt xgboost/foreign.rkt xgboost/private/*.rkt xgboost/tests/*.rkt xgboost/examples/test/*.rkt")
   (resyntax "scripts/resyntax-gate.sh ${RESYNTAX_BASE:-origin/master}")
   (review   "scripts/review-gate.sh")
   (gate-scripts "scripts/test-gates.sh")
