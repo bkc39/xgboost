@@ -14,14 +14,30 @@ jobs:
           - os: ubuntu-latest
             platform: linux-cpu
             racket_arch: x64
+            racket: "stable"
+          # Every Racket 9.x release before stable: info.rkt requires base 9.0.
+          - os: ubuntu-latest
+            platform: linux-cpu
+            racket_arch: x64
+            racket: "9.0"
+          - os: ubuntu-latest
+            platform: linux-cpu
+            racket_arch: x64
+            racket: "9.1"
+          - os: ubuntu-latest
+            platform: linux-cpu
+            racket_arch: x64
+            racket: "9.2"
           # Mirrors pkg-build.racket-lang.org's older libstdc++ so we catch
           # GLIBCXX symbol-mismatch regressions before the catalog does.
           - os: ubuntu-22.04
             platform: linux-cpu
             racket_arch: x64
+            racket: "stable"
           - os: ubuntu-24.04-arm
             platform: linux-aarch64
             racket_arch: arm64
+            racket: "stable"
             # polars has no aarch64-linux native lib yet, so xgboost (which now
             # requires polars) can't be installed/tested here. Skip the
             # polars-dependent install+test step until bkc39/rkt-polars#28 ships
@@ -30,7 +46,9 @@ jobs:
           - os: macos-latest
             platform: darwin
             racket_arch: arm64
+            racket: "stable"
 
+    name: test (${{ matrix.os }}, ${{ matrix.platform }}, Racket ${{ matrix.racket }})
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -38,7 +56,7 @@ jobs:
 
       - uses: Bogdanp/setup-racket@v1.15
         with:
-          version: "stable"
+          version: ${{ matrix.racket }}
           architecture: ${{ matrix.racket_arch }}
 
       - name: Portability check (Linux — ldd)

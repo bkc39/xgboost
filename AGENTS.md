@@ -18,6 +18,11 @@ The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and 
   writing or reviewing Racket here.
 - Every review finding gets a minimal regression test that fails without its
   fix.
+- The package supports every Racket 9.x release: `info.rkt` requires `base`
+  9.0, and the catalog-simulation workflow installs and tests on 9.0, 9.1,
+  9.2 and stable. A dependency that needs a newer Racket goes only in a
+  package that may require it (never in `xgboost`'s own `deps` or
+  `build-deps`).
 - A test that could hang is bounded (a timeout, `sync/timeout`, or a
   `test-timeouts` entry in `info.rkt`), never left to the runner's default.
 - A change is done when the gates in `.racket-dev.rktd` are green:
