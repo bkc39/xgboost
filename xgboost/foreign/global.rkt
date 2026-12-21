@@ -23,15 +23,16 @@
   (copy-string-result 'xgboost-get-global-config xgb-get-global-config/raw))
 
 (define (xgboost-set-global-config! config)
-  (check-ok (xgb-set-global-config/raw config)
-            'xgboost-set-global-config!))
+  (xgb-check 'xgboost-set-global-config! (xgb-set-global-config/raw config)))
 
 (define (xgboost-register-log-callback! proc)
   (cond
     [proc
-     (check-ok (xgb-log-capture-begin/raw) 'xgboost-register-log-callback!)
+     (xgb-check 'xgboost-register-log-callback! (xgb-log-capture-begin/raw))
      (set-log-sink! proc)]
     [else
-     (deliver-log-lines!)
+     (define raised (deliver-log-lines!))
      (set-log-sink! #f)
-     (check-ok (xgb-log-capture-end/raw) 'xgboost-register-log-callback!)]))
+     (xgb-check 'xgboost-register-log-callback! (xgb-log-capture-end/raw))
+     (when (pair? raised)
+       (raise (car raised)))]))

@@ -17,58 +17,47 @@
          booster-load-json-config!)
 
 (define (booster-save-model! h path)
-  (check-ok (xgb-booster-save-model/raw h path) 'booster-save-model!))
+  (xgb-check 'booster-save-model! (xgb-booster-save-model/raw h path)))
 
 (define (booster-load-model! h path)
-  (check-ok (xgb-booster-load-model/raw h path) 'booster-load-model!))
+  (xgb-check 'booster-load-model! (xgb-booster-load-model/raw h path)))
 
 ;; Serialize a booster to a fresh bytes object.  `format` is "ubj" (compact
 ;; binary, default) or "json" (human-readable).  Same size-then-fill dance
 ;; as predict: probe to get the required length, allocate, refill.
 (define (booster-save-model-to-bytes h #:format [fmt "ubj"])
   (define config (string-append "{\"format\":\"" fmt "\"}"))
-  (define-values (rc len)
-    (xgb-booster-save-model-to-buffer/raw h config 0 (make-bytes 0)))
+  (copy-bytes-result 'booster-save-model-to-bytes
+                     (lambda (capacity buf)
+                       (xgb-booster-save-model-to-buffer/raw h config capacity buf))))
+
+(define (copy-bytes-result who raw)
+  (define-values (rc len) (xgb-probe who (raw 0 (make-bytes 0))))
   (cond
-    [(zero? rc) (make-bytes len)]   ; degenerate: 0-byte model
-    [(= rc 2)
+    [(= rc xgb-ok) (make-bytes len)]
+    [else
      (define buf (make-bytes len))
-     (define-values (rc2 len2)
-       (xgb-booster-save-model-to-buffer/raw h config len buf))
-     (check-ok rc2 'booster-save-model-to-bytes)
+     (define len2 (xgb-check who (raw len buf)))
      (unless (= len2 len)
-       (error 'booster-save-model-to-bytes
-              "expected ~a bytes, got ~a" len len2))
-     buf]
-    [else (check-ok rc 'booster-save-model-to-bytes)]))
+       (error who "expected ~a bytes, got ~a" len len2))
+     buf]))
 
 (define (booster-load-model-from-bytes! h buf)
-  (check-ok (xgb-booster-load-model-from-buffer/raw h buf)
-            'booster-load-model-from-bytes!))
+  (xgb-check 'booster-load-model-from-bytes!
+             (xgb-booster-load-model-from-buffer/raw h buf)))
 
 ;; Snapshot the full booster state (including training caches and iteration
 ;; counters), so an unserialized handle can keep calling
 ;; `booster-update-one-iter!` and produce the same trajectory as the
 ;; original.  Same size-then-fill probe as save-model-to-bytes.
 (define (booster-serialize-to-bytes h)
-  (define-values (rc len)
-    (xgb-booster-serialize-to-buffer/raw h 0 (make-bytes 0)))
-  (cond
-    [(zero? rc) (make-bytes len)]
-    [(= rc 2)
-     (define buf (make-bytes len))
-     (define-values (rc2 len2)
-       (xgb-booster-serialize-to-buffer/raw h len buf))
-     (check-ok rc2 'booster-serialize-to-bytes)
-     (unless (= len2 len)
-       (error 'booster-serialize-to-bytes
-              "expected ~a bytes, got ~a" len len2))
-     buf]
-    [else (check-ok rc 'booster-serialize-to-bytes)]))
+  (copy-bytes-result 'booster-serialize-to-bytes
+                     (lambda (capacity buf)
+                       (xgb-booster-serialize-to-buffer/raw h capacity buf))))
 
 (define (booster-unserialize-from-bytes! h buf)
-  (check-ok (xgb-booster-unserialize-from-buffer/raw h buf)
-            'booster-unserialize-from-bytes!))
+  (xgb-check 'booster-unserialize-from-bytes!
+             (xgb-booster-unserialize-from-buffer/raw h buf)))
 
 (define (booster-save-json-config h)
   (copy-string-result 'booster-save-json-config
@@ -76,5 +65,5 @@
                         (xgb-booster-save-json-config/raw h capacity buf))))
 
 (define (booster-load-json-config! h config)
-  (check-ok (xgb-booster-load-json-config/raw h config)
-            'booster-load-json-config!))
+  (xgb-check 'booster-load-json-config!
+             (xgb-booster-load-json-config/raw h config)))

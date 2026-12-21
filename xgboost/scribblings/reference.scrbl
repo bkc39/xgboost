@@ -194,7 +194,8 @@ Writes a human-readable rendering of @racket[dm] to @racket[port].
          dmatrix?]{
 Returns a fresh DMatrix containing the rows of @racket[dm] selected by
 @racket[indices]. Pass @racket[#:allow-groups? #t] to slice a DMatrix that
-carries ranking group information.
+carries ranking group information. An index outside @racket[dm]'s rows raises
+@racket[exn:fail:contract].
 }
 
 @defproc[(dmatrix-save-binary! [dm dmatrix?]
@@ -616,10 +617,15 @@ writes to standard error.
 The callback receives log messages as strings. XGBoost never calls it
 directly: lines are queued while a native call runs and delivered, in order,
 on the calling Racket thread after that call returns, before the
-@racketmodname[xgboost] function that made it returns. An exception raised by
-the callback propagates from that function. Lines logged by XGBoost's own
-worker threads go to its default sink. Since the registration is
-process-global, callers should treat it as shared mutable process state.
+@racketmodname[xgboost] function that made it returns. Every queued line is
+delivered even if the callback raises. If the native call failed, its error is
+raised and the callback's exceptions are dropped; otherwise the callback's
+first exception is re-raised after the last line. Lines logged by XGBoost's own
+worker threads go to its default sink.
+
+The queue is process-global: capture assumes one place calls XGBoost at a
+time, and a line logged by another place's call may be delivered with this
+one's.
 }
 
 @section{Demo Helpers}

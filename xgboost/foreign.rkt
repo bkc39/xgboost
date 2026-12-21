@@ -78,7 +78,9 @@
   [dmatrix-num-non-missing (-> dmatrix? exact-nonnegative-integer?)]
   [dmatrix->list (-> dmatrix? (listof (listof real?)))]
   [dmatrix-save-binary! (->* (dmatrix? path-string?) (#:silent? any/c) void?)]
-  [dmatrix-get-quantile-cut (->* (dmatrix?) (string?) (values u64vector? f32vector?))]
+  [dmatrix-get-quantile-cut
+   (->* (dmatrix?) (string?)
+        (values u64vector? f32vector?))]
   [dmatrix-show (->* (dmatrix?) (output-port?) void?)]
   [booster? (-> any/c boolean?)]
   [booster-create (->* () ((listof dmatrix?)) booster?)]
@@ -168,15 +170,7 @@
   [booster-handle (-> booster? cpointer?)]
   [booster-cache (-> booster? (listof dmatrix?))]))
 
-;; Unsafe escape hatches, kept out of the contracted surface above.
-;;
-;; `dmatrix-free!` / `booster-free!` release a handle on a deterministic
-;; schedule instead of waiting for its GC finalizer.  Both are idempotent:
-;; they flip the cpointer tag so a second call raises an `exn:fail:contract`
-;; instead of double-freeing at the C level.
-;;
-;; The array-interface functions read memory at whatever address the JSON
-;; string names; no contract can check that the address is live.
+;; Explicit frees, and entry points that trust the address a JSON string names.
 (module+ unsafe
   (require (except-in ffi/unsafe ->)
            ffi/vector

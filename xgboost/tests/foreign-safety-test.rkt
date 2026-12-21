@@ -5,24 +5,34 @@
 ;; outlive their handle, and the log sink.
 
 (module+ test
-  (require "../private/test-runtime.rkt" ; first: pin OpenMP before the FFI loads
+  ;; test-runtime first: it pins OpenMP before the FFI loads.
+  (require "../private/test-runtime.rkt" ;; noqa
            (only-in ffi/unsafe
                     _float malloc memset ptr-set! register-finalizer
                     void/reference-sink)
            (only-in ffi/unsafe/atomic in-atomic-mode?)
            ffi/vector
+           json
            rackunit
            "../foreign.rkt"
            (only-in "../foreign/array-interface.rkt"
                     array-interface->f32vector
                     f32-array-interface)
-           (only-in "../foreign/dmatrix/metadata.rkt" copy-borrowed-vector))
+           (only-in "../foreign/pointer.rkt"
+                    cblock->f32vector
+                    current-pointer-window-hook
+                    with-borrowed))
 
   (define (churn-collector!)
     (collect-garbage 'minor)
     (collect-garbage 'major)
     (for ([_ (in-range 4000)])
       (make-f32vector 64 -7.0)))
+
+  (define (collect-and-finalize!)
+    (for ([_ (in-range 3)])
+      (collect-garbage 'major)
+      (sleep 0)))
 
   (test-case "array-interface JSON still addresses its data after a collection"
     (define expected (for/list ([i (in-range 64)]) (exact->inexact i)))
@@ -32,38 +42,36 @@
     (void/reference-sink json))
 
   (define nrow 12)
-  (define (multiclass-features)
+  (define (features)
     (list->f32vector
      (for*/list ([r (in-range nrow)] [c (in-range 2)])
        (exact->inexact (+ (* 3 (modulo r 3)) c (/ r 10))))))
 
-  (define (make-multiclass-booster)
-    (define dm (dmatrix-create-from-mat (multiclass-features) nrow 2))
+  (define (make-booster params)
+    (define dm (dmatrix-create-from-mat (features) nrow 2))
     (dmatrix-set-float-info!
      dm "label"
      (list->f32vector
       (for/list ([r (in-range nrow)])
         (exact->inexact (modulo r 3)))))
     (define b (booster-create (list dm)))
-    (booster-set-param! b "objective" "multi:softprob")
-    (booster-set-param! b "num_class" "3")
-    (booster-set-param! b "nthread" "1")
+    (for ([param (in-list `(("nthread" "1") ,@params))])
+      (apply booster-set-param! b param))
     (for ([i (in-range 5)])
       (booster-update-one-iter! b i dm))
     (values b dm))
 
-  (test-case "in-place multiclass prediction under collector churn matches DMatrix"
+  (define (make-multiclass-booster)
+    (make-booster '(("objective" "multi:softprob") ("num_class" "3"))))
+
+  (test-case "in-place multiclass prediction survives a collection before the call"
     (define-values (b dm) (make-multiclass-booster))
     (define expected (f32vector->list (booster-predict b dm)))
     (check-equal? (length expected) (* 3 nrow))
-    (define churner
-      (thread (lambda () (let loop () (churn-collector!) (loop)))))
-    (for ([_ (in-range 100)])
-      (define got (booster-predict-from-dense b (multiclass-features) nrow 2))
-      (check-equal? (f32vector->list got) expected))
-    (kill-thread churner))
-
-  ;; --- borrowed pointers --------------------------------------------------
+    (define got
+      (parameterize ([current-pointer-window-hook churn-collector!])
+        (booster-predict-from-dense b (features) nrow 2)))
+    (check-equal? (f32vector->list got) expected))
 
   ;; A stand-in handle that owns `n` floats and poisons them when finalized,
   ;; as XGDMatrixFree does to a DMatrix's info vectors.
@@ -74,34 +82,30 @@
     (register-finalizer owner (lambda (_o) (memset mem 255 (* 4 n))))
     owner)
 
-  (define (collecting-make-f32vector n)
-    (for ([_ (in-range 3)])
-      (collect-garbage 'major)
-      (sleep 0))
-    (make-f32vector n))
-
   (test-case "a borrowed pointer is copied before its owner can be finalized"
     (define n 16)
     (define got
-      (let ([owner (make-owner n)])
-        (copy-borrowed-vector 'test owner
-                              (lambda () (values 0 n (vector-ref owner 0)))
-                              collecting-make-f32vector f32vector->cpointer
-                              _float)))
+      (parameterize ([current-pointer-window-hook collect-and-finalize!])
+        (define owner (make-owner n))
+        (with-borrowed owner ([(ptr) (vector-ref owner 0)])
+          (cblock->f32vector ptr n))))
     (check-equal? (f32vector->list got)
                   (for/list ([i (in-range n)]) (exact->inexact i))))
 
-  (test-case "quantile cuts survive their DMatrix being collected"
-    (define-values (indptr data)
-      (let-values ([(b dm) (make-multiclass-booster)])
-        (dmatrix-get-quantile-cut dm)))
-    (churn-collector!)
-    (check-true (u64vector? indptr))
-    (check-equal? (u64vector-ref indptr (sub1 (u64vector-length indptr)))
-                  (f32vector-length data))
-    (check-true (andmap (lambda (v) (= v v)) (f32vector->list data))))
+  (define (trained-dmatrix)
+    (define-values (_b dm) (make-multiclass-booster))
+    dm)
 
-  ;; --- the contracted surface ---------------------------------------------
+  (test-case "quantile cuts are copied before their DMatrix can be finalized"
+    (define kept (trained-dmatrix))
+    (define-values (want-indptr want-data) (dmatrix-get-quantile-cut kept))
+    (check-true (positive? (f32vector-length want-data)))
+    (define-values (indptr data)
+      (parameterize ([current-pointer-window-hook collect-and-finalize!])
+        (dmatrix-get-quantile-cut (trained-dmatrix))))
+    (check-equal? (u64vector->list indptr) (u64vector->list want-indptr))
+    (check-equal? (f32vector->list data) (f32vector->list want-data))
+    (void/reference-sink kept))
 
   (test-case "pointer-parsing helpers are not exported by xgboost/foreign"
     (for ([name (in-list '(array-interface->f32vector
@@ -112,24 +116,39 @@
                  (lambda () (dynamic-require 'xgboost/foreign name))
                  (symbol->string name))))
 
-  (test-case "array-interface parsing rejects a negative shape or gapped strides"
-    (for ([fields (in-list '("\"shape\":[0,-1]"
-                             "\"shape\":[0,2],\"strides\":[16,8]"))])
-      (check-exn #rx"malformed array interface"
-                 (lambda ()
-                   (array-interface->f32vector
-                    (format "{\"data\":[0,false],\"typestr\":\"<f4\",~a}" fields)))
-                 fields)))
+  (test-case "the raw log-callback registration is not exported"
+    (check-exn exn:fail?
+               (lambda ()
+                 (dynamic-require 'xgboost/foreign/raw 'xgb-register-log-callback/raw))))
 
-  ;; --- log sink -----------------------------------------------------------
+  (test-case "array-interface parsing rejects a negative shape or gapped strides"
+    (for ([fields (in-list '(((shape . (0 -1)))
+                             ((shape . (0 2)) (strides . (16 8)))))])
+      (define interface
+        (jsexpr->string
+         (make-immutable-hasheq `((data . (0 #f)) (typestr . "<f4") ,@fields))))
+      (check-exn #rx"malformed array interface"
+                 (lambda () (array-interface->f32vector interface))
+                 interface)))
+
+  (define (call-with-log-callback callback thunk)
+    (dynamic-wind
+      (lambda () (xgboost-register-log-callback! callback))
+      thunk
+      (lambda () (xgboost-register-log-callback! #f))))
+
+  (define unused-parameter
+    '(("verbosity" "1") ("validate_parameters" "1") ("xgbcompat_unused" "1")))
+
+  (define (set-unused-parameter! b)
+    (for ([param (in-list unused-parameter)])
+      (apply booster-set-param! b param)))
 
   (define (train-with-unused-parameter)
     (define-values (b dm) (make-multiclass-booster))
-    (booster-set-param! b "nthread" "2")
-    (booster-set-param! b "verbosity" "1")
-    (booster-set-param! b "validate_parameters" "1")
-    (booster-set-param! b "xgbcompat_unused" "1")
-    (booster-update-one-iter! b 5 dm))
+    (set-unused-parameter! b)
+    (booster-update-one-iter! b 5 dm)
+    b)
 
   (define (mentions-unused? lines)
     (for/or ([line (in-list lines)])
@@ -137,15 +156,11 @@
 
   (test-case "log lines reach the callback after the native call, outside atomic mode"
     (define seen '())
-    (dynamic-wind
-      void
-      (lambda ()
-        (xgboost-register-log-callback!
-         (lambda (line)
-           (churn-collector!)
-           (set! seen (cons (cons line (in-atomic-mode?)) seen))))
-        (train-with-unused-parameter))
-      (lambda () (xgboost-register-log-callback! (lambda (_line) (void)))))
+    (call-with-log-callback
+     (lambda (line)
+       (churn-collector!)
+       (set! seen (cons (cons line (in-atomic-mode?)) seen)))
+     train-with-unused-parameter)
     (check-true (mentions-unused? (map car seen)))
     (check-equal? (filter cdr seen) '()))
 
@@ -154,15 +169,59 @@
     (define weak
       (make-weak-box (lambda (_line) (set! released-calls (add1 released-calls)))))
     (define lines '())
-    (dynamic-wind
-      void
-      (lambda ()
-        (xgboost-register-log-callback! (weak-box-value weak))
-        (xgboost-register-log-callback! #f)
-        (xgboost-register-log-callback! (lambda (line) (set! lines (cons line lines))))
-        (train-with-unused-parameter))
-      (lambda () (xgboost-register-log-callback! (lambda (_line) (void)))))
+    (call-with-log-callback
+     (lambda (line) (set! lines (cons line lines)))
+     (lambda ()
+       (xgboost-register-log-callback! (weak-box-value weak))
+       (xgboost-register-log-callback! #f)
+       (xgboost-register-log-callback! (lambda (line) (set! lines (cons line lines))))
+       (train-with-unused-parameter)))
     (check-equal? released-calls 0)
     (check-true (mentions-unused? lines))
     (collect-garbage 'major)
-    (check-false (weak-box-value weak))))
+    (check-false (weak-box-value weak)))
+
+  (struct sink-failure (index))
+
+  (define raised-lines 0)
+
+  (define (raising-callback _line)
+    (define index raised-lines)
+    (set! raised-lines (add1 index))
+    (raise (sink-failure index)))
+
+  (test-case "a raising callback does not mask the native call's own error"
+    (define-values (b _dm) (make-multiclass-booster))
+    (set-unused-parameter! b)
+    (set! raised-lines 0)
+    (call-with-log-callback
+     raising-callback
+     (lambda ()
+       (check-exn #rx"booster-predict-from-dense: FFI call failed"
+                  (lambda ()
+                    (booster-predict-from-dense b (make-f32vector nrow 1.0) nrow 1)))))
+    (check-true (positive? raised-lines)))
+
+  (test-case "a raising callback gets every line, then its first raise propagates"
+    (define-values (b dm) (make-multiclass-booster))
+    (set-unused-parameter! b)
+    (booster-set-param! b "verbosity" "3")
+    (set! raised-lines 0)
+    (check-exn (lambda (e) (and (sink-failure? e) (zero? (sink-failure-index e))))
+               (lambda ()
+                 (call-with-log-callback
+                  raising-callback
+                  (lambda () (booster-update-one-iter! b 5 dm)))))
+    (xgboost-set-global-config! (jsexpr->string #hasheq((verbosity . 1))))
+    (check-true (> raised-lines 1))
+    (check-equal? (booster-boosted-rounds b) 6))
+
+  (test-case "a line logged during an rc=0 prediction is delivered before it returns"
+    (define-values (b dm) (make-booster '(("objective" "reg:squarederror"))))
+    (set-unused-parameter! b)
+    (define seen '())
+    (call-with-log-callback
+     (lambda (line) (set! seen (cons line seen)))
+     (lambda ()
+       (check-equal? (f32vector-length (booster-predict b dm)) nrow)
+       (check-true (mentions-unused? seen))))))
