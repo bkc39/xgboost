@@ -3,11 +3,23 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # rkt-polars, the catalog package `polars` that core/dataframe.rkt adapts.
+    # The sandboxed builds cannot reach the package catalog, so they install
+    # it from this source, with the prebuilt native library committed at this
+    # revision, and its Racket dependencies from the flake's own fixed-output
+    # `racket-deps`, whose hash rkt-polars maintains. Pinned to the revision
+    # glmnet uses; AGENTS.md says what to do when `racket-deps` stops matching.
+    rkt-polars.url = "github:bkc39/rkt-polars/9d1555e1515837b5bfd7ae7e829dfc996e81eb23";
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, rkt-polars }:
     let
       supportedSystems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+
+      # The Racket package depends on polars, which ships a native library at
+      # the pinned revision for these systems only; on the other two the flake
+      # builds the C++ library alone (as glmnet does).
+      hasPolars = system: builtins.elem system [ "x86_64-linux" "aarch64-darwin" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       version = "0.1.0";
 
@@ -177,64 +189,14 @@
             '';
           };
 
-          # The `polars` runtime dependency (and its transitive Racket deps:
-          # gregor-lib, threading-lib, tzinfo, memoize-lib, cldr-*) are not in
-          # nixpkgs, and the build sandbox has no network to fetch them from the
-          # package catalog. This fixed-output derivation installs them into a
-          # user scope *with* network access (FODs are granted it); the result
-          # is a populated PLTUSERHOME that the `racket` build copies in before
-          # installing xgboost. No Rust build is needed — polars stages its
-          # prebuilt `libcompat` candidate during its own pre-install.
-          #
-          # Bump `version` (or update `outputHash`) when the catalog versions of
-          # polars or its deps change.
-          # polars source, used only for its prebuilt `libcompat` candidates.
-          # We stage the lib ourselves (see RKT_POLARS_COMPAT_LIB_PATH below)
-          # because nixpkgs' darwin racket runs `raco setup` in
-          # cross-installation mode, where polars' own platform auto-detection
-          # picks the wrong candidate.
-          polarsSrc = pkgs.fetchFromGitHub {
-            owner = "bkc39";
-            repo = "rkt-polars";
-            rev = "be63903760e5fb795df337eebf356fed2b3f0c13";
-            hash = "sha256-fQXET7Vuf5OCVjA5Mso2uq6kbSVoin7lXNq1kiyb+mE=";
-          };
+          # rkt-polars' prebuilt native library for this system. Its
+          # pre-install hook picks the candidate by OS family, and under
+          # nixpkgs' darwin Racket it picked the wrong one, so the build stages
+          # it through polars' RKT_POLARS_COMPAT_LIB_PATH override instead.
           polarsCandidateDir =
             if pkgs.stdenv.isDarwin
-            then "${polarsSrc}/polars/native-libs/candidates/darwin"
-            else "${polarsSrc}/polars/native-libs/candidates/linux";
-
-          polarsScope = pkgs.stdenvNoCC.mkDerivation {
-            pname = "rkt-polars-scope";
-            version = "unstable-2026-06-17";
-            dontUnpack = true;
-            nativeBuildInputs = [ pkgs.racket pkgs.cacert ];
-            buildCommand = ''
-              export PLTUSERHOME="$out"
-              export SSL_CERT_FILE="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
-              mkdir -p "$out"
-              # `tzdata` ships the zoneinfo database as a Racket collection
-              # (`tzdata/zoneinfo`), which gregor's `tzinfo` needs at load time;
-              # the Nix sandbox has no system /usr/share/zoneinfo.
-              #
-              # `--no-setup` installs sources only (no machine-code .zo, no
-              # native-lib staging), so the output is platform-independent and a
-              # single outputHash works across Linux/macOS. The consuming
-              # `racket` build runs `raco setup` to compile and to fire polars'
-              # pre-install (which stages the right libcompat for the platform).
-              raco pkg install --no-setup --batch --auto --scope user --no-docs \
-                polars tzdata
-
-              # The package download cache holds timestamp-named blobs, the only
-              # non-deterministic part of the output. Drop it so the FOD hash is
-              # stable (and identical across platforms, since --no-setup leaves
-              # only platform-independent sources and embeds no absolute paths).
-              rm -rf "$out/.cache"
-            '';
-            outputHashMode = "recursive";
-            outputHashAlgo = "sha256";
-            outputHash = "sha256-qw0smrzpcUPhvUGw1Q4SsGt9md/adz4FIMe/Jc0MyT8=";
-          };
+            then "${rkt-polars}/polars/native-libs/candidates/darwin"
+            else "${rkt-polars}/polars/native-libs/candidates/linux";
 
           racket = pkgs.stdenv.mkDerivation {
             pname = "xgboost";
@@ -251,12 +213,16 @@
               export XGBOOST_NATIVE_LIB_PATH=${cpp}
               mkdir -p $PLTUSERHOME
 
-              # Seed the user scope with polars + its deps (built in the
-              # network-enabled polarsScope FOD), so xgboost's `--deps fail`
-              # install is satisfied offline. A relocated raco addon tree
-              # resolves fine, native lib included.
-              cp -r ${polarsScope}/. $PLTUSERHOME/
-              chmod -R u+w $PLTUSERHOME
+              # polars' Racket dependencies (gregor, threading, tzdata, ...)
+              # come from rkt-polars' fixed-output `racket-deps`, polars itself
+              # from the pinned source, so xgboost's `--deps fail` install is
+              # satisfied offline.
+              raco pkg install --batch --no-setup --copy --no-docs --scope user \
+                ${rkt-polars.packages.${system}.racket-deps}/*/
+              cp -r ${rkt-polars}/polars $TMPDIR/polars
+              chmod -R u+w $TMPDIR/polars
+              raco pkg install --batch --no-setup --copy --no-docs --scope user \
+                --name polars $TMPDIR/polars
 
               # Stage polars' native lib explicitly via its supported override.
               # nixpkgs' darwin racket runs `raco setup` as a cross-installation,
@@ -274,8 +240,8 @@
               raco pkg install --batch --deps fail --no-setup --copy --scope user \
                 --name xgboost ./xgboost
 
-              # Compile xgboost, polars, and tzdata (the FOD installed their
-              # sources only). Setting up polars fires its pre-install, which
+              # Compile xgboost, polars, and tzdata (installed above as sources
+              # only). Setting up polars fires its pre-install, which
               # stages the platform's libcompat; tzdata must be set up so its
               # committed zoneinfo collection is resolvable (gregor/tzinfo need
               # it at load time, and the sandbox has no /usr/share/zoneinfo).
@@ -382,8 +348,10 @@
           };
         in
         {
-          default = racket;
-          inherit cpp cpp-format cpp-line-count cpp-tidy racket copy-native-libs;
+          default = if hasPolars system then racket else cpp;
+          inherit cpp cpp-format cpp-line-count cpp-tidy copy-native-libs;
+        } // nixpkgs.lib.optionalAttrs (hasPolars system) {
+          inherit racket;
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
           inherit polyfill-glibc;
         } // nixpkgs.lib.optionalAttrs hasAarch64Cross {
@@ -405,7 +373,9 @@
       });
 
       checks = forAllSystems (system: {
-        inherit (self.packages.${system}) cpp cpp-format cpp-line-count cpp-tidy racket;
+        inherit (self.packages.${system}) cpp cpp-format cpp-line-count cpp-tidy;
+      } // nixpkgs.lib.optionalAttrs (hasPolars system) {
+        inherit (self.packages.${system}) racket;
       });
 
       devShells = forAllSystems (system:
