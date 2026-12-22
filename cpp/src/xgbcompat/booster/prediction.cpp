@@ -9,6 +9,7 @@
 #include "xgbcompat/detail/buffer.hpp"
 #include "xgbcompat/detail/error.hpp"
 #include "xgbcompat/detail/handles.hpp"
+#include "xgbcompat/detail/sparse.hpp"
 #include "xgbcompat/xgbcompat.hpp"
 
 namespace {
@@ -119,6 +120,9 @@ int xgb_booster_predict_from_csr(xgb_booster_t handle, const char* indptr,
     bst_ulong const* out_shape = nullptr;
     bst_ulong out_dim = 0;
     float const* out_result = nullptr;
+    // XGBoost narrows ncol to 32 bits before it compares it with the model's.
+    xgbcompat::check_sparse(indptr, indices, values, "ncol",
+                            static_cast<uint32_t>(ncol));
     xgbcompat::check(
         XGBoosterPredictFromCSR(static_cast<BoosterHandle>(handle), indptr,
                                 indices, values, static_cast<bst_ulong>(ncol),

@@ -9,6 +9,7 @@
 #include "xgbcompat/detail/buffer.hpp"
 #include "xgbcompat/detail/error.hpp"
 #include "xgbcompat/detail/handles.hpp"
+#include "xgbcompat/detail/sparse.hpp"
 #include "xgbcompat/xgbcompat.hpp"
 
 extern "C" {
@@ -94,6 +95,7 @@ xgb_dmatrix_t xgb_dmatrix_create_from_csr(const char* indptr,
   }
   DMatrixHandle handle = nullptr;
   try {
+    xgbcompat::check_sparse(indptr, indices, data, "ncol", ncol);
     xgbcompat::check(
         XGDMatrixCreateFromCSR(indptr, indices, data,
                                static_cast<bst_ulong>(ncol), config, &handle),
@@ -120,6 +122,8 @@ xgb_dmatrix_t xgb_dmatrix_create_from_csc(const char* indptr,
   }
   DMatrixHandle handle = nullptr;
   try {
+    xgbcompat::check_sparse(indptr, indices, data, "nrow",
+                            nrow == 0 ? xgbcompat::kInferBound : nrow);
     xgbcompat::check(
         XGDMatrixCreateFromCSC(indptr, indices, data,
                                static_cast<bst_ulong>(nrow), config, &handle),

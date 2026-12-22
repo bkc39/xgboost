@@ -29,6 +29,49 @@ inline std::string array_interface(std::uintptr_t ptr,
   return os.str();
 }
 
+template <typename T>
+std::string array_interface(const std::vector<T>& values,
+                            const std::string& typestr) {
+  return array_interface(reinterpret_cast<std::uintptr_t>(values.data()),
+                         typestr, {values.size()});
+}
+
+// CSR or CSC input; `bound` is the ncol or nrow that goes with it.
+struct SparseInput {
+  std::vector<std::uint64_t> indptr;
+  std::vector<std::uint32_t> indices;
+  std::vector<float> data;
+  std::uint64_t bound;
+};
+
+struct BadSparseInput {
+  SparseInput input;
+  std::string error;
+};
+
+// Input that XGBoost reads or writes out of bounds, or never finishes.
+inline std::vector<BadSparseInput> bad_sparse_inputs(
+    const std::string& bound_name) {
+  return {
+      {{{0, 100000000, 2}, {0, 1}, {1.0f, 2.0f}, 3},
+       "indptr[2] is 2, but indptr[1] is 100000000"},
+      {{{0, 2, 1, 2}, {0, 1}, {1.0f, 2.0f}, 3},
+       "indptr[2] is 1, but indptr[1] is 2"},
+      {{{1, 2}, {0, 1}, {1.0f, 2.0f}, 3}, "indptr[0] is 1, not 0"},
+      {{{0, 1, 3}, {0, 1}, {1.0f, 2.0f}, 3},
+       "indptr[2] is 3, but data has length 2"},
+      {{{0, 1}, {0, 1}, {1.0f, 2.0f}, 3},
+       "indptr[1] is 1, but data has length 2"},
+      {{{}, {}, {}, 3}, "indptr is empty"},
+      {{{0, 2}, {0}, {1.0f, 2.0f}, 3},
+       "indices has length 1, but data has length 2"},
+      {{{0, 2}, {0, 3}, {1.0f, 2.0f}, 3},
+       "indices[1] is 3, but " + bound_name + " is 3"},
+      {{{0, 2}, {4294967295u, 0}, {1.0f, 2.0f}, 3},
+       "indices[0] is 4294967295, but " + bound_name + " is 3"},
+  };
+}
+
 // A small known-fittable regression target.
 struct RegressionFixture {
   std::vector<float> features;
