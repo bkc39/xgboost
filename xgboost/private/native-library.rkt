@@ -2,9 +2,10 @@
 
 (require (only-in ffi/unsafe _fun _int ffi-lib get-ffi-obj)
          (only-in racket/match match)
-         (only-in "cuda-library.rkt" load-cuda-library warn-of-bad-device)
+         (only-in "cuda-library.rkt" load-cuda-library locate-cuda-library warn-of-bad-device)
          (only-in "loader.rkt" dlopen)
          (only-in "native-location.rkt"
+                  cuda-mismatch
                   fetched
                   library-dir
                   library-file
@@ -43,14 +44,25 @@
   (when bundled
     (dlopen bundled)))
 
+(define (warn-of-mismatch location)
+  (define mismatch (and (locate-cuda-library) (cuda-mismatch location)))
+  (when mismatch
+    (eprintf "xgboost: not using the CUDA library: ~a, or set XGBOOST_DEVICE=cpu\n" mismatch)))
+
+;; -> the location that is in use
+(define (load-dependencies location)
+  (load-libstdc++-fallback! (library-dir location))
+  (warn-of-mismatch location)
+  (match location
+    [(fetched cuda-dir package)
+     #:when (not (load-cuda-library cuda-dir))
+     package]
+    [_ location]))
+
 (define (open-library location)
-  (with-handlers ([exn:fail? (lambda (e) (unloadable-message location (exn-message e)))])
-    (define dir (library-dir location))
-    (load-libstdc++-fallback! dir)
-    (match location
-      [(fetched cuda-dir _) (load-cuda-library cuda-dir)]
-      [_ (void)])
-    (ffi-lib (build-path dir library-file))))
+  (define used (load-dependencies location))
+  (with-handlers ([exn:fail? (lambda (e) (unloadable-message used (exn-message e)))])
+    (ffi-lib (build-path (library-dir used) library-file))))
 
 (define (library-or-problem location xgboost-dir abi)
   (match (or (native-library-problem location xgboost-dir) (open-library location))
@@ -85,5 +97,5 @@
   (check-regexp-match #rx"lacks the export for xgb_new.*/libs"
                       (missing-export-message location 'xgb_new))
   (check-regexp-match
-   #rx"Racket from Nix.*LD_LIBRARY_PATH"
+   #rx"LD_LIBRARY_PATH.*, or put one in /libs/fallback$"
    (unloadable-message location "libstdc++.so.6: cannot open shared object file: No such file")))

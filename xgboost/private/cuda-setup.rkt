@@ -15,11 +15,12 @@
                   fetch-command
                   one-line)
          (only-in "custodian.rkt" call-with-custodian)
-         (only-in "native-platform.rkt" current-native-platform))
+         (only-in "native-location.rkt" cuda-mismatch current-native-platform package-location))
 
-(provide current-probe
-         current-glibc
-         fetch-now!
+(provide current-glibc
+         current-gpu-control
+         current-probe
+         fetch-cuda!
          probe-driver
          probe-timeout
          setup-cuda!)
@@ -56,20 +57,38 @@
 
 (define no-device 100)
 (define stub-library 34)
+(define driver-mismatch 803)
 
-;; -> #t, #f or why the GPU cannot be used
+(define current-gpu-control (make-parameter "/dev/nvidiactl"))
+
+(define (closed-gpu)
+  (define control (current-gpu-control))
+  (and (not (equal? (getenv "CUDA_VISIBLE_DEVICES") ""))
+       (file-exists? control)
+       (with-handlers ([exn:fail:filesystem?
+                        (lambda (_) (format "this user cannot open the NVIDIA GPU (~a): get access to it" control))])
+         (define-values (in out) (open-input-output-file control #:exists 'update))
+         (close-input-port in)
+         (close-output-port out)
+         #f)))
+
 (define (usable-gpu)
   (match ((current-probe))
-    [(or 'none (list 'driver _ 0) (list 'error (== no-device)) (list 'error (== stub-library))) #f]
-    [(list 'driver (? number? version) _)
-     #:when (< version oldest-driver)
-     (format "the NVIDIA driver supports CUDA ~a, but the library needs a driver for CUDA ~a (525.60.13) or later"
-             (cuda-version->string version)
-             (cuda-version->string oldest-driver))]
-    [(list 'driver _ _) #t]
-    [(list 'error code) (format "the NVIDIA driver answered with error ~a" code)]
-    ['timeout (format "the NVIDIA driver did not answer within ~a s" (probe-timeout))]
-    [_ "asking the NVIDIA driver for its GPUs failed"]))
+    [(or 'none (list 'driver _ 0) (list 'error (== no-device)) (list 'error (== stub-library)))
+     (closed-gpu)]
+    [(list 'driver (? number? version) (? number?))
+     (or (>= version oldest-driver)
+         (format (string-append "the NVIDIA driver supports CUDA ~a, but the library needs CUDA ~a "
+                                "(525.60.13) or later: update the driver")
+                 (cuda-version->string version)
+                 (cuda-version->string oldest-driver)))]
+    [(list 'error (== driver-mismatch))
+     "the NVIDIA driver was updated, and the old one still runs (error 803): reboot"]
+    [(list 'error code)
+     (format "the NVIDIA driver answered with error ~a: see that `nvidia-smi` works" code)]
+    ['timeout
+     (format "the NVIDIA driver did not answer within ~a s: see that `nvidia-smi` works" (probe-timeout))]
+    [_ "asking the NVIDIA driver for its GPUs failed: see that `nvidia-smi` works"]))
 
 (define (glibc-version)
   (define query (get-ffi-obj "gnu_get_libc_version" #f (_fun -> _string) (lambda () #f)))
@@ -83,29 +102,33 @@
      #:when (>= minor 27)
      #f]
     [found
-     (format "the library needs glibc 2.27 or later, but this system has ~a"
+     (format (string-append "it needs glibc 2.27 or later, but this system has ~a; "
+                            "XGBOOST_DEVICE=cpu keeps the install from trying")
              (or found "another libc"))]))
 
 (define (report! reason)
-  (eprintf "xgboost: using the CPU library, because the CUDA one was not installed: ~a\n"
-           (one-line reason)))
+  (eprintf "xgboost: installed no CUDA library: ~a\n" (one-line reason))
+  #f)
 
-(define (report-retry! reason)
-  (report! (format "~a; to try again, run `~a`" reason fetch-command)))
+(define (report-failure! e)
+  (report! (format "~a; to try again, run `~a`" (exn-message e) fetch-command)))
 
-;; -> whether the library is installed
 (define (fetch-now! root)
-  (define (refuse say! reason)
-    (say! reason)
-    #f)
   (cond
     [(not (cuda-platform?))
-     (refuse report!
-             (format "there is none for ~a, only for x86_64-linux" (current-native-platform)))]
-    [(glibc-problem) => (lambda (problem) (refuse report-retry! problem))]
+     (report! (format "there is none for ~a, only for x86_64-linux" (current-native-platform)))]
+    [(or (glibc-problem) (cuda-mismatch (package-location))) => report!]
     [else
-     (with-handlers ([exn:fail? (lambda (e) (refuse report-retry! (exn-message e)))])
+     (with-handlers ([exn:fail? report-failure!])
        (fetch-cuda-library root))]))
+
+(define (fetch-cuda! #:root [root (cuda-root #t)])
+  (define dir (fetch-now! root))
+  (when dir
+    (printf "xgboost: the CUDA library is in ~a\n" dir)
+    (when (eq? (device-setting) 'cpu)
+      (displayln "xgboost: it is not used while XGBOOST_DEVICE is \"cpu\"")))
+  dir)
 
 (define (hermetic-build?)
   (or (getenv "PLT_PKG_BUILD_SERVICE")
@@ -116,9 +139,8 @@
     (and (cuda-platform?) (not (intact-cuda-dir roots))))
   (match (device-setting)
     ['invalid
-     (eprintf "xgboost: ~a; installed no CUDA library; to get it, run `~a`\n"
-              (bad-device-message)
-              fetch-command)]
+     #:when (missing?)
+     (report! (format "~a; to get it, run `~a`" (bad-device-message) fetch-command))]
     ['cuda
      #:when (or (not (cuda-platform?)) (missing?))
      (fetch-now! root)]
@@ -127,12 +149,12 @@
      (match (usable-gpu)
        [#f (void)]
        [#t (fetch-now! root)]
-       [problem (report-retry! problem)])]
+       [problem (report! (format "~a, then run `~a`" problem fetch-command))])]
     [_ (void)]))
 
 (define (setup-cuda! user-specific? #:root [root (cuda-root user-specific?)])
   (unless (hermetic-build?)
-    (with-handlers ([exn:fail? (lambda (e) (report-retry! (exn-message e)))])
+    (with-handlers ([exn:fail? report-failure!])
       (install-if-wanted! root
                           (if user-specific?
                               (current-cuda-roots)

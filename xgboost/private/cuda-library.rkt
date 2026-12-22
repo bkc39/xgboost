@@ -22,7 +22,6 @@
          load-cuda-library
          locate-cuda-library
          one-line
-         read-cuda-wheel
          right-size?
          warn-of-bad-device)
 
@@ -92,13 +91,15 @@
   (when (eq? (device-setting) 'invalid)
     (eprintf "xgboost: ~a; ignoring it\n" (bad-device-message))))
 
-;; The libxgboost of the package gives way to one that is already loaded.
+;; -> whether it is loaded. The libxgboost of the package then gives way to it.
 (define (load-cuda-library dir)
   (load-driver)
   (with-handlers ([exn:fail? (lambda (e)
                                (eprintf (string-append "xgboost: using the CPU library, because the CUDA one "
-                                                       "would not load: ~a; to replace it, run `~a`; "
-                                                       "to stop trying, set XGBOOST_DEVICE=cpu\n")
+                                                       "would not load: ~a; if its files are damaged, `~a` "
+                                                       "replaces them; XGBOOST_DEVICE=cpu keeps it from "
+                                                       "being tried\n")
                                         (one-line (exn-message e))
-                                        fetch-command))])
-    (void (ffi-lib (build-path dir "xgboost" "lib" "libxgboost.so")))))
+                                        fetch-command)
+                               #f)])
+    (and (ffi-lib (build-path dir "xgboost" "lib" "libxgboost.so")) #t)))

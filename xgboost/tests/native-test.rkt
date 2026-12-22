@@ -8,10 +8,9 @@
                     display-to-file
                     file->string
                     make-parent-directory*
-                    make-temporary-directory
                     write-to-file)
-           racket/runtime-path
            (only-in racket/match match match-define)
+           racket/runtime-path
            (only-in racket/system system*)
            (only-in rackunit
                     check-equal?
@@ -45,7 +44,8 @@
                     override?
                     packaged?
                     staged
-                    staged?))
+                    staged?)
+           (only-in "fixtures.rkt" call-with-temporary-directory))
 
   (define-runtime-path xgboost-dir "..")
 
@@ -62,10 +62,6 @@
     (define file (apply build-path path))
     (make-parent-directory* file)
     (write-to-file form file #:exists 'truncate))
-
-  (define (call-with-temporary-directory proc)
-    (define dir (make-temporary-directory "xgboost-native-~a"))
-    (dynamic-wind void (lambda () (proc dir)) (lambda () (delete-directory/files dir))))
 
   (define (call-with-environment override proc)
     (call-with-temporary-directory
@@ -149,7 +145,7 @@
   (define (dependencies-for subpath)
     (for/list ([dep (in-list ((get-info/full xgboost-dir) 'deps))]
                #:when (match dep
-                        [(list _ '#:platform platform _ ...)
+                        [(list* _ '#:platform platform _)
                          (matching-platform? platform
                                              #:system-library-subpath (string->path subpath))]
                         [_ #f]))
@@ -288,7 +284,6 @@
       (copy-source! dir file))
     (copy-source! "foreign" "raw.rkt"))
 
-  ;; Files of the pinned sizes that the loader refuses.
   (define (put-false-cuda-library! addon-dir)
     (for ([member (in-list (cuda-wheel-members (current-cuda-wheel)))])
       (define file (build-path (cuda-dir addon-dir) (wheel-member-path member)))

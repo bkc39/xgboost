@@ -28,6 +28,8 @@
 
 (define test-timeouts
   '(("tests/core-test.rkt" 300)
+    ("tests/cuda-driver-test.rkt" 300)
+    ("tests/cuda-test.rkt" 300)
     ("tests/foreign-booster-test.rkt" 300)
     ("tests/foreign-dmatrix-test.rkt" 300)
     ("tests/native-test.rkt" 300)
