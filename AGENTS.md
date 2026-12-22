@@ -183,16 +183,22 @@ Users get upstream's own CUDA build, the PyPI wheel that
   for pkg-build or in a Nix build, and asks the driver for a GPU by running
   `cuda-driver.rkt` in a subprocess with a time limit. Every failure is one line
   on stderr, and never fails the install.
-- `cuda-fetch.rkt` downloads, verifies, unpacks into `3.0.5.part` and renames, under
-  a file lock, to `xgboost-cuda/3.0.5` in the addon directory, or in the share
+- `cuda-fetch.rkt` downloads, verifies, unpacks into `<version>.part` and renames, under
+  a file lock, to `xgboost-cuda/<version>` in the addon directory, or in the share
   directory for an installation-wide package.
 - `cuda-library.rkt` loads that `libxgboost.so` before the platform package's
   `libxgbcompat`, whose own copy then gives way: the loader matches by soname. An
-  `XGBOOST_NATIVE_LIB_PATH` or staged library is used as it is, without CUDA.
+  `XGBOOST_NATIVE_LIB_PATH` or staged library is used as it is, without CUDA, and so
+  is a package whose `xgboost-version` is not the wheel's. If `libxgbcompat` then
+  fails to load, that is an error: the CUDA `libxgboost` stays mapped, and would
+  serve the CPU one's `libxgbcompat` too.
 - Where the loader does not find `libcuda.so.1`, as in a Racket from Nix,
   `cuda-driver.rkt` loads it by path, and XGBoost then finds it too.
+- `loader.rkt` calls `dlopen` itself. Use it for every library looked up by name:
+  `ffi-lib` falls back to a file of the current directory, which may be anyone's.
 
-The tests use a local server and injected probe results; the real download is in
+The tests use a local server, injected probe results, and stub libraries that `cc`
+builds from `xgboost/tests/stub.c`; the real download is in
 `scripts/release/test-install.sh`.
 
 The flake's `cpp-cuda` and `.#cuda` shell build the shim against nixpkgs' CUDA
@@ -206,7 +212,8 @@ racket xgboost/examples/test/24-cuda-regression.rkt
 racket xgboost/examples/test/25-cuda-classification.rkt
 ```
 
-The examples skip where `cuda-available?` is `#f`, that is, on a CPU build. They are NOT in the default `nix build` test suite.
+The examples skip where `cuda-available?` is `#f`, that is, on a CPU build. They
+are NOT in the default `nix build` test suite.
 
 ## Native packages
 
@@ -223,7 +230,9 @@ makes the real ones:
   layout their rpaths expect; only `libstdc++` is stripped.
 - `native-libs/fallback/libstdc++.so.6` is loaded only where the loader finds no
   other, as in a Racket from Nix. Keep it at least as new as any the wheels need:
-  once loaded it serves every library in the process.
+  once loaded it serves every library in the process. `test-install.sh` loads it in
+  a container without a libstdc++.
+- `build.rkt` adds `xgboost-version` to the package's `info.rkt`, from the pins.
 - `libxgbcompat` is built by `build-shim.sh`, in the pinned manylinux image on Linux.
 - `gates.rkt` checks each binary's glibc, libstdc++ and macOS floor, needed
   libraries, rpaths and size, and the shim for build paths; loading

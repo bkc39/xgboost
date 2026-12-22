@@ -54,8 +54,11 @@ it says why, and the CPU build works. For a GPU added later:
 racket -l- xgboost/fetch-cuda
 ```
 
-Set `XGBOOST_DEVICE=cpu` to download nothing and use the CPU build, or
-`XGBOOST_DEVICE=cuda` during the install to download without looking for a GPU.
+Every program then loads the CUDA build, one that trains on the CPU too: at its
+first DMatrix it starts the GPU, which takes about 0.3 s and 260 MiB of GPU memory,
+and hangs if the driver does. Set `XGBOOST_DEVICE=cpu` to load the CPU build
+instead; during the install, it also downloads nothing. `XGBOOST_DEVICE=cuda`
+during the install downloads without looking for a GPU.
 
 To use another build, set `XGBOOST_NATIVE_LIB_PATH` to a directory whose `lib/`
 holds `libxgbcompat`.

@@ -83,6 +83,11 @@ and leaves the CPU build in use. For a GPU or a driver added later, run
 
 @commandline{racket -l- xgboost/fetch-cuda}
 
+Once it is there, every program loads the CUDA build, also one that trains on the
+CPU only. At its first DMatrix that build starts the GPU, which takes about 0.3
+seconds and 260 MiB of GPU memory, and hangs if the driver does. To avoid it, run the
+program with @envvar{XGBOOST_DEVICE} set to @litchar{cpu}.
+
 The environment variable @envvar{XGBOOST_DEVICE} overrides the choice:
 
 @itemlist[
@@ -90,6 +95,9 @@ The environment variable @envvar{XGBOOST_DEVICE} overrides the choice:
        CUDA build that is already there is not loaded.}
  @item{@litchar{cuda}: the install downloads the CUDA build without looking for a
        GPU, as when it prepares an image for another machine.}]
+
+A CUDA build of another XGBoost version than the native package's is not loaded, and a
+warning says how to update them.
 
 @racket[cuda-available?] says which build is loaded, not whether the machine has
 a GPU. Without one, both builds warn about @racket["cuda"] and train on the CPU.
