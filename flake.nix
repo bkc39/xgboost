@@ -23,6 +23,9 @@
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       version = "0.2.0";
 
+      # On a busy builder, XGBoost's threads, one per core, mostly spin.
+      capOpenMP = "export OMP_NUM_THREADS=4 OMP_WAIT_POLICY=passive";
+
       # Branch `fast` of bkc39/resyntax: upstream, faster, with --jobs, --cache and --make.
       resyntaxRev = "f6f1c61a90ca472bc95f2ffedf4d8a1f5477f951";
       resyntaxSource = "https://github.com/bkc39/resyntax.git#${resyntaxRev}";
@@ -56,6 +59,7 @@
             doCheck = true;
             checkPhase = ''
               runHook preCheck
+              ${capOpenMP}
               ctest --output-on-failure
               runHook postCheck
             '';
@@ -227,6 +231,7 @@
             doCheck = true;
             checkPhase = ''
               runHook preCheck
+              ${capOpenMP}
               raco test ./xgboost/
               # Each xgboost/examples/NN-name.rkt is a literate scribble/lp2
               # program; its runner + RackUnit checks live in
@@ -319,6 +324,7 @@
             doCheck = true;
             checkPhase = ''
               runHook preCheck
+              ${capOpenMP}
               ctest --output-on-failure
               runHook postCheck
             '';
