@@ -205,6 +205,10 @@ TEST(XgbDMatrixTest, SparseCheckReadsJson) {
   xgb_dmatrix_free(h);
 
   const std::string start = "{\"version\":3,\"data\":[" + address + ",false],";
+  h = create_with(start + "\"typestr\":\"<u8\",\"shape\":[2],\"strides\":[8]}");
+  EXPECT_NE(h, nullptr) << xgb_last_error();
+  xgb_dmatrix_free(h);
+
   for (const std::string& malformed : {
            std::string(),
            std::string("{}"),
@@ -217,6 +221,7 @@ TEST(XgbDMatrixTest, SparseCheckReadsJson) {
            start + "\"typestr\":\"<u8\",\"shape\":[-2]}",
            start + "\"typestr\":\">u8\",\"shape\":[2]}",
            start + "\"typestr\":\"<u8\",\"shape\":[2],\"strides\":[16]}",
+           start + "\"typestr\":\"<u8\",\"shape\":[2],\"strides\":[0]}",
            std::string("{\"version\":3,\"data\":[0,false],"
                        "\"typestr\":\"<u8\",\"shape\":[2]}"),
        }) {
@@ -229,6 +234,22 @@ TEST(XgbDMatrixTest, SparseCheckReadsJson) {
   EXPECT_EQ(create_with(data), nullptr);
   EXPECT_STREQ(xgb_last_error(),
                "invalid argument: indptr does not hold integers");
+}
+
+TEST(XgbDMatrixTest, SparseCheckRefusesStridesOfSixteenByteValues) {
+  const std::vector<std::uint64_t> offsets = {0, 2};
+  const std::string integers = array_interface(offsets, "<u8");
+  alignas(16) const unsigned char values[32] = {};
+  const std::string data =
+      "{\"version\":3,\"typestr\":\"<f16\",\"shape\":[2],\"data\":[" +
+      std::to_string(reinterpret_cast<std::uintptr_t>(values)) + ",true]";
+  EXPECT_EQ(xgb_dmatrix_create_from_csr(integers.c_str(), integers.c_str(),
+                                        (data + ",\"strides\":[16]}").c_str(),
+                                        3, "{\"missing\":-1.0}"),
+            nullptr);
+  EXPECT_STREQ(xgb_last_error(),
+               "invalid argument: data is not the array interface of a "
+               "contiguous one-dimensional array");
 }
 
 TEST(XgbDMatrixTest, CreateFromColumnarArrayInterfaces) {

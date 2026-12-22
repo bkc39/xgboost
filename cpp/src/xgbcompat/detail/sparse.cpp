@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -28,8 +29,9 @@ struct Array {
   std::uint64_t width;
 };
 
-// Reads the part of JSON that an array interface needs.  Strides are refused:
-// XGBoost applies them twice to a row's offset.
+// Reads the part of JSON that an array interface needs.  XGBoost applies
+// strides twice to a row's offset, and those of a 16-byte element wrongly even
+// when the array is contiguous.
 class InterfaceReader {
  public:
   InterfaceReader(const char* name, const char* json)
@@ -39,7 +41,7 @@ class InterfaceReader {
     Array array{name_, nullptr, 0, '\0', 0};
     bool has_data = false;
     bool has_shape = false;
-    std::uint64_t stride = 0;
+    std::optional<std::uint64_t> stride;
     expect('{');
     do {
       const std::string key = string();
@@ -64,7 +66,8 @@ class InterfaceReader {
       }
     } while (accept(','));
     expect('}');
-    const bool contiguous = stride == 0 || stride == array.width;
+    const bool contiguous =
+        !stride || (*stride == array.width && array.width != 16);
     const bool addressed = array.length == 0 || array.data;
     if (!has_data || !has_shape || array.width == 0 || !contiguous ||
         !addressed) {
