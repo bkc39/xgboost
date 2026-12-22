@@ -29,6 +29,8 @@
                   repository
                   upstream-version))
 
+(provide write-info!)
+
 (define (tool name)
   (or (find-executable-path name) (raise-user-error 'release "~a is not installed" name)))
 
@@ -147,10 +149,19 @@
                (define path (build-path libs name))
                `(,name (sha256 ,(file-sha256 path)) (size ,(file-size path)))))))
 
+;; The xgboost-version keeps a CUDA library of another XGBoost from being loaded.
+(define (write-info! platform package)
+  (define info (build-path package "info.rkt"))
+  (copy-file (build-path (native-dir platform) "info.rkt") info)
+  (call-with-output-file info
+                         #:exists 'append
+                         (lambda (out) (fprintf out "(define xgboost-version ~s)\n" upstream-version))))
+
 (define (copy-sources! platform package)
   (define licenses (build-path package "licenses"))
   (make-directory* licenses)
-  (for ([name (in-list '("info.rkt" "main.rkt" "NOTICE"))])
+  (write-info! platform package)
+  (for ([name (in-list '("main.rkt" "NOTICE"))])
     (copy-file (build-path (native-dir platform) name) (build-path package name)))
   (copy-file (build-path repository "LICENSE") (build-path licenses "LICENSE"))
   (when (string-suffix? platform "-linux")

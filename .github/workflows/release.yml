@@ -15,6 +15,7 @@ on:
       - xgboost/private/custodian.rkt
       - xgboost/private/file-sha256.rkt
       - xgboost/private/install-xgboost-native.rkt
+      - xgboost/private/loader.rkt
       - xgboost/private/native-*.rkt
       - .github/workflows/release.yml
   push:

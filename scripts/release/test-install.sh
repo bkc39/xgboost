@@ -4,7 +4,7 @@
 # catalog, trains a model, there and in a distributed program, and checks what
 # a missing native package says. On x86_64 Linux it also downloads the CUDA
 # library, which trains on the CPU where there is no GPU. Needs racket and
-# threading-lib; no nix.
+# threading-lib, and docker on Linux; no nix.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -13,6 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 unset LD_LIBRARY_PATH XGBOOST_NATIVE_LIB_PATH XGBOOST_DEVICE
 export OMP_NUM_THREADS=2
+bare_image=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 native=xgboost-$(racket -l racket/base -t "$here/../../xgboost/private/native-platform.rkt" -e '(display (current-native-platform))')
 
@@ -44,14 +45,7 @@ racket "$here/train.rkt"
 
 if [ "$native" = xgboost-x86_64-linux ]; then
   echo "--- a CUDA library that does not load"
-  racket -l racket/base -l racket/file -l xgboost/private/cuda-library -e '
-    (define dir (cuda-dir (cuda-root #t)))
-    (for ([member (in-list (cuda-wheel-members (current-cuda-wheel)))])
-      (define file (build-path dir (wheel-member-path member)))
-      (make-parent-directory* file)
-      (call-with-output-file* file
-                              #:exists (quote truncate)
-                              (lambda (out) (file-truncate out (wheel-member-size member)))))'
+  racket "$here/false-cuda-library.rkt"
   racket "$here/train.rkt" cpu 2>"$work/fallback.log"
   grep "^xgboost: using the CPU library, because the CUDA one would not load" "$work/fallback.log"
 
@@ -70,7 +64,7 @@ raco distribute "$work/bundle" "$work/train"
 rm "$work/train"
 # The program carries xgboost's library, but polars does not let it carry its own.
 mkdir "$work/polars"
-ln -s "$(racket -e "(display (dynamic-require 'polars-${native#xgboost-} 'native-libs-dir))")" "$work/polars/lib"
+cp -RL "$(racket -e "(display (dynamic-require 'polars-${native#xgboost-} 'native-libs-dir))")" "$work/polars/lib"
 export RKT_POLARS_COMPAT_LIB_PATH=$work/polars
 
 echo "--- a missing native package"
@@ -79,6 +73,19 @@ raco setup --no-docs --pkgs xgboost >"$work/setup.log" 2>&1 || { cat "$work/setu
 grep -F "the package $native is missing" "$work/setup.log"
 expect_failure "the package $native is missing" racket "$here/train.rkt"
 "$work/bundle/bin/train" cpu
+
+if [ "$(uname -s)" = Linux ]; then
+  echo "--- a system without libstdc++"
+  mounts=(-v "$work:$work:ro" -v /usr/share/zoneinfo:/usr/share/zoneinfo:ro)
+  case $(readlink -f "$(command -v racket)") in /nix/*) mounts+=(-v /nix/store:/nix/store:ro) ;; esac
+  # shellcheck disable=SC2016
+  docker run --rm "${mounts[@]}" -e OMP_NUM_THREADS -e RKT_POLARS_COMPAT_LIB_PATH "$bare_image" \
+    bash -ec 'rm /usr/lib/*/libstdc++.so.*; ldconfig; "$1" cpu' - "$work/bundle/bin/train" \
+    | tee "$work/bare.log"
+  grep -E '^libstdc\+\+: \([^ ]*/fallback/libstdc\+\+\.so\.6\)$' "$work/bare.log"
+fi
+
+echo "--- an override that is not there"
 XGBOOST_NATIVE_LIB_PATH=$work/elsewhere expect_failure "not where XGBOOST_NATIVE_LIB_PATH points" \
   "$work/bundle/bin/train"
 echo "test-install: passed"

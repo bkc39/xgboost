@@ -3,9 +3,11 @@
 ;; racket scripts/release/train.rkt [cpu|cuda]
 ;; trains a model, and fails if the build of XGBoost loaded is not the one named.
 
-(require (only-in racket/list remove-duplicates)
-         (only-in racket/match match match-define)
+(require (only-in json string->jsexpr)
+         (only-in racket/list remove-duplicates)
+         (only-in racket/match match)
          (only-in racket/port port->string)
+         (only-in threading ~>)
          (only-in xgboost
                   booster-config
                   cuda-available?
@@ -24,14 +26,14 @@
 ;; What Linux has mapped, whatever the loader was asked for.
 (define process-maps "/proc/self/maps")
 
-(define (mapped-libraries)
-  (remove-duplicates (regexp-match* #px"(?m:/\\S.*/libxgboost[.]so$)"
+(define (mapped name)
+  (remove-duplicates (regexp-match* (pregexp (format "(?m:/\\S.*/~a[.]so[.0-9]*$)" (regexp-quote name)))
                                     (call-with-input-file* process-maps port->string))))
 
 (define library
   (cond
     [(file-exists? process-maps)
-     (match (mapped-libraries)
+     (match (mapped "libxgboost")
        [(list library) library]
        [libraries (raise-user-error 'train "one libxgboost should be loaded, not ~a" libraries)])]
     [else "its package"]))
@@ -45,7 +47,12 @@
          #:rounds 50
          #:verbosity 0
          #:params `((device . ,build) (min_child_weight . 0) (lambda . 0))))
-(match-define (list _ device) (regexp-match #rx"\"device\":\"([^\"]*)\"" (booster-config booster)))
+(define device
+  (~> (booster-config booster)
+      string->jsexpr
+      (hash-ref 'learner)
+      (hash-ref 'generic_param)
+      (hash-ref 'device)))
 
 (define predictions
   (for/list ([p (predict booster data)])
@@ -61,3 +68,5 @@
         device
         library
         predictions)
+(when (file-exists? process-maps)
+  (printf "libstdc++: ~a\n" (mapped "libstdc++")))
