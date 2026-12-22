@@ -14,7 +14,7 @@ trap 'rm -rf "$work"' EXIT
 unset LD_LIBRARY_PATH XGBOOST_NATIVE_LIB_PATH XGBOOST_DEVICE
 export OMP_NUM_THREADS=2
 
-native=xgboost-$(racket -e '(display (regexp-replace #rx"-natipkg$" (path->string (system-library-subpath #f)) ""))')
+native=xgboost-$(racket -l racket/base -t "$here/../../xgboost/private/native-platform.rkt" -e '(display (current-native-platform))')
 
 expect_failure() {
   local message=$1 log=$work/failure.log

@@ -11,6 +11,7 @@
                     make-temporary-directory
                     write-to-file)
            racket/runtime-path
+           (only-in racket/match match match-define)
            (only-in racket/system system*)
            (only-in rackunit
                     check-equal?
@@ -20,6 +21,8 @@
                     check-regexp-match
                     check-true
                     test-case)
+           (only-in setup/getinfo get-info/full)
+           (only-in setup/matching-platform matching-platform?)
            (only-in "../private/cuda-library.rkt"
                     cuda-dir
                     cuda-wheel-members
@@ -38,6 +41,7 @@
                     library-file
                     locate-native-library
                     native-library-problem
+                    native-package
                     override?
                     packaged?
                     staged
@@ -141,6 +145,34 @@
        (parameterize ([current-native-platform "ppc64-linux"])
          (check-regexp-match #rx"x86_64 Linux, aarch64 Linux and arm64 macOS, not ppc64-linux"
                              (problem (build-path dir "xgboost")))))))
+
+  (define (dependencies-for subpath)
+    (for/list ([dep (in-list ((get-info/full xgboost-dir) 'deps))]
+               #:when (match dep
+                        [(list _ '#:platform platform _ ...)
+                         (matching-platform? platform
+                                             #:system-library-subpath (string->path subpath))]
+                        [_ #f]))
+      (match-define (cons name _) dep)
+      name))
+
+  (test-case "every name of a platform brings its package, and finds it"
+    (for ([subpath (in-list '("x86_64-linux" "x86_64-linux-natipkg"
+                                             "aarch64-linux"
+                                             "aarch64-linux-natipkg"
+                                             "aarch64-macosx"
+                                             "aarch64-darwin"))]
+          [package (in-list '("xgboost-x86_64-linux" "xgboost-x86_64-linux"
+                                                     "xgboost-aarch64-linux"
+                                                     "xgboost-aarch64-linux"
+                                                     "xgboost-aarch64-macosx"
+                                                     "xgboost-aarch64-macosx"))])
+      (check-equal? (dependencies-for subpath) (list package))
+      (parameterize ([current-native-platform subpath])
+        (check-equal? (native-package) package)))
+    (call-with-package (lambda (_root xgboost)
+                         (parameterize ([current-native-platform "aarch64-darwin"])
+                           (check-pred packaged? (locate xgboost))))))
 
   (test-case "a missing package is named, and does not fail the install"
     (call-with-environment

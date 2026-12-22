@@ -22,6 +22,7 @@
          locate-native-library
          missing-export-message
          native-library-problem
+         native-package
          native-package-modules
          shadowed-package-message
          wrong-abi-message
