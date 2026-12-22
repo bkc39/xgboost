@@ -1,0 +1,98 @@
+name: Native packages
+
+# Builds and tests the three native packages. A tag v<native-version> drafts
+# their GitHub Release; AGENTS.md has the steps after it.
+on:
+  pull_request:
+    paths:
+      - cpp/**
+      - native/**
+      - scripts/release/**
+      - xgboost/foreign/raw/**
+      - xgboost/info.rkt
+      - xgboost/private/install-xgboost-native.rkt
+      - xgboost/private/native-*.rkt
+      - .github/workflows/release.yml
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A pull request's head, not its merge with the base, so that the manifest
+# names a commit that exists after the run.
+env:
+  CHECKOUT_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CHECKOUT_REF }}
+      - uses: Bogdanp/setup-racket@v1.15
+        with:
+          version: "9.0"
+          architecture: x64
+      - id: plan
+        name: The native release this run drafts, if any
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: racket scripts/release/pins.rkt "$TAG" | tee -a "$GITHUB_OUTPUT"
+
+  package:
+    name: xgboost-${{ matrix.platform }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, platform: x86_64-linux, arch: x64 }
+          - { os: ubuntu-24.04-arm, platform: aarch64-linux, arch: arm64 }
+          - { os: macos-latest, platform: aarch64-macosx, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CHECKOUT_REF }}
+      - uses: Bogdanp/setup-racket@v1.15
+        with:
+          version: "9.0"
+          architecture: ${{ matrix.arch }}
+      - name: Build and gate
+        run: racket scripts/release/build.rkt --platform ${{ matrix.platform }} dist
+      - name: Install from a file:// catalog and train
+        run: scripts/release/test-install.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xgboost-${{ matrix.platform }}
+          path: dist
+          if-no-files-found: error
+
+  draft:
+    if: needs.plan.outputs.tag != ''
+    needs: [plan, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Draft the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: >-
+          gh release create "$TAG" --draft --verify-tag --title "$TAG"
+          --notes "The native packages of xgboost, with their checksums and manifests."
+          dist/*
