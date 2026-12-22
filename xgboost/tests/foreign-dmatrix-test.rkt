@@ -6,13 +6,13 @@
 
 (module+ test
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in (except-in ffi/unsafe ->) cast _pointer _uintptr)
            ffi/vector
            racket/file
            (only-in racket/list first second third)
            rackunit
            "../foreign.rkt"
-           (submod "../foreign.rkt" unsafe))
+           (submod "../foreign.rkt" unsafe)
+           (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces))
 
   ;; --- Global APIs --------------------------------------------------------
   (check-regexp-match #rx"^[0-9]+\\.[0-9]+\\.[0-9]+$" (xgboost-version))
@@ -321,11 +321,8 @@
 
   (test-case "dmatrix-set-info-from-interface! drives label round-trip"
     (define dm (dmatrix-create-from-mat (make-data) 2 3))
-    (define labels (f32vector 0.25 0.75))
-    (dmatrix-set-info-from-interface!
-     dm "label"
-     (format "{\"data\":[~a,false],\"typestr\":\"<f4\",\"shape\":[2],\"version\":3}"
-             (cast (f32vector->cpointer labels) _pointer _uintptr)))
+    (with-array-interfaces ([labels-json (f32-array-interface (f32vector 0.25 0.75) '(2))])
+      (dmatrix-set-info-from-interface! dm "label" labels-json))
     (define got (dmatrix-get-float-info dm "label"))
     (check-equal? (f32vector-length got) 2)
     (check-= (f32vector-ref got 0) 0.25 1e-6)

@@ -143,8 +143,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   `dmatrix`, `booster`, `train`, `predict`, `persist`.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.
-- `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `structs`,
-  `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
+- `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
+  `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
   `booster/{core,predict,persist,inspect}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster}.rkt` (`define-ffi-definer`
