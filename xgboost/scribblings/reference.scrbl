@@ -639,7 +639,8 @@ are delivered after the batch being delivered, in the order they were logged,
 never from inside the callback's own invocation. Lines logged while those
 lines are being delivered are dropped, so a callback that logs on every line
 still returns. A thread that the callback starts is not part of this: its calls
-deliver their own lines.
+deliver their own lines. So a callback must not wait for a thread whose own
+calls always log: each of those lines starts another such thread, without end.
 
 The queue is process-global: capture assumes one place calls XGBoost at a
 time, and a line logged by another place's call may be delivered with this

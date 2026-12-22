@@ -92,13 +92,15 @@
   (hash-set! pinned-buffers json parts)
   json)
 
+;; The buffers are freed on a normal return only: a log callback in `body` can
+;; escape and come back, as a generator does.  An escape leaves them to the
+;; collector, and `release-array-interface!` keeps the strings reachable.
 (define-syntax-parse-rule (with-array-interfaces ([name:id json:expr] ...)
                             body:expr ...+)
   (let ([name json] ...)
     ((current-pointer-window-hook))
-    (dynamic-wind void
-                  (lambda () body ...)
-                  (lambda () (release-array-interface! name) ...))))
+    (begin0 (let () body ...)
+            (release-array-interface! name) ...)))
 
 (define (typestr-size typestr)
   (string->number (substring typestr 2)))

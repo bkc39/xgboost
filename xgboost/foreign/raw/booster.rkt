@@ -9,7 +9,8 @@
          ffi/unsafe/alloc
          ffi/vector
          "dmatrix.rkt"
-         "library.rkt")
+         "library.rkt"
+         "strings.rkt")
 
 (provide _Booster
          _Booster/null ;; noqa
@@ -247,10 +248,13 @@
 (define-xgb xgb-booster-set-str-feature-info/raw
   (_fun _Booster
         _string/utf-8
-        (vals : (_list i _string/utf-8))
-        (_uint64 = (length vals))
+        _pointer
+        _uint64
         -> _int)
-  #:c-id xgb_booster_set_str_feature_info)
+  #:c-id xgb_booster_set_str_feature_info
+  #:wrap (lambda (raw)
+           (lambda (h field vals)
+             (call-with-strings vals (lambda (block) (raw h field block (length vals)))))))
 
 (define-xgb xgb-booster-get-str-feature-info/raw
   (_fun _Booster
@@ -277,9 +281,9 @@
 
 (define-xgb xgb-booster-dump-model-with-features/raw
   (_fun _Booster
-        (feature-names : (_list i _string/utf-8))
-        (feature-types : (_list i _string/utf-8))
-        (_uint64 = (length feature-names))
+        (feature-names : _pointer)
+        (feature-types : _pointer)
+        (feature-count : _uint64)
         _string/utf-8
         _int
         (capacity : _uint64)
@@ -288,7 +292,17 @@
         (out-count : (_ptr o _uint64))
         -> (rc : _int)
         -> (values rc out-len out-count))
-  #:c-id xgb_booster_dump_model_with_features)
+  #:c-id xgb_booster_dump_model_with_features
+  #:wrap (lambda (raw)
+           (lambda (h names types fmt stats? capacity buf)
+             (call-with-strings
+              names
+              (lambda (names-block)
+                (call-with-strings
+                 types
+                 (lambda (types-block)
+                   (raw h names-block types-block (length names)
+                        fmt stats? capacity buf))))))))
 
 (define-xgb xgb-booster-feature-score/raw
   (_fun _Booster
@@ -314,11 +328,19 @@
   (_fun _Booster
         (iter : _int)
         (dmats : (_list i _DMatrix))
-        (names : (_list i _string/utf-8))
+        (names : _pointer)
         (_size = (length dmats))
         (capacity : _uint64)
         (buf : _bytes)
         (out-len : (_ptr o _uint64))
         -> (rc : _int)
         -> (values rc out-len))
-  #:c-id xgb_booster_eval_one_iter)
+  #:c-id xgb_booster_eval_one_iter
+  #:wrap (lambda (raw)
+           (lambda (h iter dmats names capacity buf)
+             (begin0
+               (call-with-strings
+                names
+                (lambda (block) (raw h iter dmats block capacity buf)))
+               ;; The C array of handles does not keep them alive.
+               (void/reference-sink dmats)))))

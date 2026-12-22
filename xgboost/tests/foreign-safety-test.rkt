@@ -14,6 +14,7 @@
            ffi/vector
            json
            (only-in polars dataframe series)
+           (only-in racket/generator generator yield)
            (only-in racket/list append-map splitf-at)
            rackunit
            (only-in "../core/dataframe.rkt" dataframe->dmatrix)
@@ -52,6 +53,19 @@
     (churn-collector!)
     (check-equal? (apply + (f32vector->list (array-interface->f32vector json))) (* 1.5 count))
     (void/reference-sink json))
+
+  ;; Encoding this many bytes takes several collections.
+  (test-case "a hundred thousand long feature names reach XGBoost intact"
+    (define count 100000)
+    (define padding (make-string 200 #\-))
+    (define names
+      (for/list ([i (in-range count)]) (string-append (number->string i) padding)))
+    (define dm (dmatrix-create-from-mat (make-f32vector count 1.0) 1 count))
+    (dmatrix-set-feature-info! dm "feature_name" names)
+    (check-true (equal? (dmatrix-get-feature-info dm "feature_name") names))
+    (define b (booster-create (list dm)))
+    (booster-set-feature-info! b "feature_name" names)
+    (check-true (equal? (booster-get-feature-info b "feature_name") names)))
 
   (define nrow 12)
   (define (features)
@@ -411,6 +425,23 @@
          (read))))
     (check-true mutated?)
     got)
+
+  (test-case "a log callback may yield between a prediction's size probe and its retry"
+    (define-values (b dm) (make-multiclass-booster))
+    (define expected (f32vector->list (booster-predict b dm)))
+    (define predict
+      (generator ()
+        (call-with-log-callback
+         (lambda (_line)
+           (yield 'suspended)
+           (void))
+         (lambda ()
+           (queue-unused-line!)
+           (f32vector->list (booster-predict-from-dense b (features) nrow 2))))))
+    (check-equal? (predict) 'suspended)
+    (for ([_ (in-range 200)])
+      (dmatrix-create-from-mat (make-f32vector (* 2 nrow) 9.0) nrow 2))
+    (check-equal? (predict) expected))
 
   (test-case "float info is copied before a log callback can change it"
     (define dm (dmatrix-create-from-mat (features) nrow 2))

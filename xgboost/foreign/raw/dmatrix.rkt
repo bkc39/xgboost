@@ -12,7 +12,8 @@
 (require ffi/unsafe
          ffi/unsafe/alloc
          ffi/vector
-         "library.rkt")
+         "library.rkt"
+         "strings.rkt")
 
 (provide _DMatrix
          _DMatrix/null ;; noqa
@@ -122,10 +123,13 @@
 (define-xgb xgb-dmatrix-set-str-feature-info/raw
   (_fun _DMatrix
         _string/utf-8
-        (vals : (_list i _string/utf-8))
-        (_uint64 = (length vals))
+        _pointer
+        _uint64
         -> _int)
-  #:c-id xgb_dmatrix_set_str_feature_info)
+  #:c-id xgb_dmatrix_set_str_feature_info
+  #:wrap (lambda (raw)
+           (lambda (h field vals)
+             (call-with-strings vals (lambda (block) (raw h field block (length vals)))))))
 
 (define-xgb xgb-dmatrix-get-str-feature-info/raw
   (_fun _DMatrix
