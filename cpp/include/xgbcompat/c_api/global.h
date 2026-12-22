@@ -9,7 +9,7 @@ extern "C" {
 
 /* Bump with every change to the exported functions, together with
  * `abi-version` in xgboost/private/native-library.rkt. */
-#define XGB_ABI_VERSION 1
+#define XGB_ABI_VERSION 2
 
 int xgb_abi_version(void);
 

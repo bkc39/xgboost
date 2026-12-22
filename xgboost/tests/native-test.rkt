@@ -45,7 +45,7 @@
                     packaged?
                     staged
                     staged?)
-           (only-in "fixtures.rkt" call-with-temporary-directory))
+           (only-in "fixtures.rkt" call-with-temporary-directory compile-stub! stubs?))
 
   (define-runtime-path xgboost-dir "..")
 
@@ -259,6 +259,17 @@
     (check-exn (regexp (format "has ABI version ~a, but this xgboost needs ABI version 99.*found in"
                                abi-version))
                (lambda () (load-native-library installed-library xgboost-dir #:abi 99))))
+
+  ;; ABI 1 has the same free functions, but they return no status.
+  (when stubs?
+    (test-case "a staged library of ABI version 1 is refused"
+      (call-with-temporary-directory
+       (lambda (dir)
+         (compile-stub! (build-path dir library-file) "-DABI=1")
+         (check-exn (regexp (format "has ABI version 1, but this xgboost needs ABI version ~a.*~a"
+                                    abi-version
+                                    "delete it to use the native package"))
+                    (lambda () (load-native-library (staged dir) xgboost-dir)))))))
 
   (test-case "a file that is no library says what the loader said"
     (call-with-environment

@@ -21,7 +21,7 @@
       # builds the C++ library alone (as glmnet does).
       hasPolars = system: builtins.elem system [ "x86_64-linux" "aarch64-darwin" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
-      version = "0.2.0";
+      version = "0.3.0";
 
       # On a busy builder, XGBoost's threads, one per core, mostly spin.
       capOpenMP = "export OMP_NUM_THREADS=4 OMP_WAIT_POLICY=passive";

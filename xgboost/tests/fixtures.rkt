@@ -14,6 +14,7 @@
 (provide call-with-temporary-directory
          compile-stub!
          put!
+         stubs?
          write-program!)
 
 (define-runtime-path stub-source "stub.c")
@@ -33,6 +34,8 @@
                     ,@body)
                  file
                  #:exists 'truncate))
+
+(define stubs? (and (eq? (system-type 'os*) 'linux) (find-executable-path "cc") #t))
 
 (define (compile-stub! file . flags)
   (make-parent-directory* file)

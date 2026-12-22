@@ -3,9 +3,9 @@
 #|review: ignore|#
 
 (define collection "xgboost")
-(define version "0.2")
-(define native-version "0.2")
-(define native-abi-versions '((1 "0.2")))
+(define version "0.3")
+(define native-version "0.3")
+(define native-abi-versions '((1 "0.2") (2 "0.3")))
 (define deps
   `(("base" #:version "9.0")
     "net-lib"
@@ -32,5 +32,6 @@
     ("tests/cuda-test.rkt" 300)
     ("tests/foreign-booster-test.rkt" 300)
     ("tests/foreign-dmatrix-test.rkt" 300)
+    ("tests/foreign-safety-test.rkt" 300)
     ("tests/native-test.rkt" 300)
     ("private/lifetime-test.rkt" 300)))

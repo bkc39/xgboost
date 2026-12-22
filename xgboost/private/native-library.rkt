@@ -22,7 +22,7 @@
          staged-library-problems)
 
 ;; XGB_ABI_VERSION in cpp/include/xgbcompat/c_api/global.h.
-(define abi-version 1)
+(define abi-version 2)
 
 (define (raise-native message)
   (error 'xgboost "~a" message))
