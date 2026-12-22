@@ -13,8 +13,10 @@
            (only-in ffi/unsafe/atomic in-atomic-mode?)
            ffi/vector
            json
-           (only-in racket/list splitf-at)
+           (only-in polars dataframe series)
+           (only-in racket/list append-map splitf-at)
            rackunit
+           (only-in "../core/dataframe.rkt" dataframe->dmatrix)
            "../foreign.rkt"
            (only-in (submod "../foreign.rkt" unsafe) booster-free! dmatrix-free!)
            (only-in "../foreign/array-interface.rkt"
@@ -66,14 +68,103 @@
   (define (make-multiclass-booster)
     (make-booster '(("objective" "multi:softprob") ("num_class" "3"))))
 
-  (test-case "in-place multiclass prediction survives a collection before the call"
-    (define-values (b dm) (make-multiclass-booster))
-    (define expected (f32vector->list (booster-predict b dm)))
-    (check-equal? (length expected) (* 3 nrow))
-    (define got
-      (parameterize ([current-pointer-window-hook churn-collector!])
-        (booster-predict-from-dense b (features) nrow 2)))
-    (check-equal? (f32vector->list got) expected))
+  (define (make-regression-booster)
+    (make-booster '(("objective" "reg:squarederror"))))
+
+  (define csr-indptr (for/list ([r (in-inclusive-range 0 nrow)]) (* 2 r)))
+  (define csr-indices (for*/list ([_r (in-range nrow)] [c (in-range 2)]) c))
+  (define csc-indptr (list 0 nrow (* 2 nrow)))
+  (define csc-indices (for*/list ([_c (in-range 2)] [r (in-range nrow)]) r))
+
+  (define (columns)
+    (define cells (features))
+    (for/list ([c (in-range 2)])
+      (list->f32vector (for/list ([r (in-range nrow)])
+                         (f32vector-ref cells (+ (* 2 r) c))))))
+
+  (define (columns-end-to-end)
+    (list->f32vector (append-map f32vector->list (columns))))
+
+  ;; Collects in one window: 0 is between building the JSON and the native
+  ;; call, 1 between a prediction's size probe and its retry.
+  (define (call-with-collection-in window thunk)
+    (define fired 0)
+    (begin0
+      (parameterize ([current-pointer-window-hook
+                      (lambda ()
+                        (when (= fired window)
+                          (churn-collector!))
+                        (set! fired (add1 fired)))])
+        (thunk))
+      (check-true (> fired window))))
+
+  (define in-place-predictions
+    (hash "dense" (lambda (b) (booster-predict-from-dense b (features) nrow 2))
+          "CSR" (lambda (b)
+                  (booster-predict-from-csr b
+                                            (list->u64vector csr-indptr)
+                                            (list->u32vector csr-indices)
+                                            (features)
+                                            2))
+          "columnar" (lambda (b) (booster-predict-from-columnar b (columns)))))
+
+  (for* ([(layout predict-in-place) (in-hash in-place-predictions)]
+         [(where window outputs make)
+          (in-parallel '("the call" "the call" "the rc=2 retry")
+                       '(0 0 1)
+                       '(1 3 3)
+                       (list make-regression-booster
+                             make-multiclass-booster
+                             make-multiclass-booster))])
+    (test-case (format "in-place ~a prediction of ~a outputs survives a collection before ~a"
+                       layout outputs where)
+      (define-values (b dm) (make))
+      (define expected (f32vector->list (booster-predict b dm)))
+      (check-equal? (length expected) (* outputs nrow))
+      (define got (call-with-collection-in window (lambda () (predict-in-place b))))
+      (check-equal? (f32vector->list got) expected)))
+
+  (define dmatrix-constructors
+    (hash "dense" (lambda () (dmatrix-create-from-dense (features) nrow 2))
+          "CSR" (lambda ()
+                  (dmatrix-create-from-csr (list->u64vector csr-indptr)
+                                           (list->u32vector csr-indices)
+                                           (features)
+                                           2))
+          "CSC" (lambda ()
+                  (dmatrix-create-from-csc (list->u64vector csc-indptr)
+                                           (list->u32vector csc-indices)
+                                           (columns-end-to-end)
+                                           nrow))
+          "columnar" (lambda () (dmatrix-create-from-columnar (columns)))
+          "DataFrame" (lambda ()
+                        (dataframe->dmatrix
+                         (dataframe (for/list ([column (in-list (columns))]
+                                               [name (in-list '("a" "b"))])
+                                      (series (f32vector->list column) #:name name)))))))
+
+  (for ([(source make) (in-hash dmatrix-constructors)])
+    (test-case (format "a DMatrix from ~a data survives a collection before the call" source)
+      (define expected (dmatrix->list (dmatrix-create-from-mat (features) nrow 2)))
+      (check-equal? (dmatrix->list (call-with-collection-in 0 make)) expected)))
+
+  (test-case "setting uint info survives a collection before the call"
+    (define dm (dmatrix-create-from-mat (features) nrow 2))
+    (call-with-collection-in 0 (lambda () (dmatrix-set-uint-info! dm "group" (u32vector 3 4 5))))
+    (check-equal? (u32vector->list (dmatrix-get-uint-info dm "group_ptr")) '(0 3 7 12)))
+
+  (define (predictions-after-custom-gradients train!)
+    (define-values (b dm) (make-regression-booster))
+    (train! (lambda ()
+              (booster-train-one-iter! b 5 dm
+                                       (list->f32vector (map - labels))
+                                       (make-f32vector nrow 1.0))))
+    (f32vector->list (booster-predict b dm)))
+
+  (test-case "training on custom gradients survives a collection before the call"
+    (check-equal? (predictions-after-custom-gradients
+                   (lambda (train) (call-with-collection-in 0 train)))
+                  (predictions-after-custom-gradients (lambda (train) (train)))))
 
   ;; A stand-in handle that owns `n` floats and poisons them when finalized,
   ;; as XGDMatrixFree does to a DMatrix's info vectors.
@@ -235,7 +326,7 @@
     (check-equal? (booster-boosted-rounds b) 6))
 
   (test-case "a line logged during an rc=0 prediction is delivered before it returns"
-    (define-values (b dm) (make-booster '(("objective" "reg:squarederror"))))
+    (define-values (b dm) (make-regression-booster))
     (set-unused-parameter! b)
     (define seen '())
     (call-with-log-callback
@@ -253,7 +344,7 @@
 
   (test-case "a nested call's lines reach the callback after the outer call's"
     (define-values (b dm) (make-multiclass-booster))
-    (define-values (nested-b nested-dm) (make-booster '(("objective" "reg:squarederror"))))
+    (define-values (nested-b nested-dm) (make-regression-booster))
     (set-unused-parameter! b)
     (booster-set-param! b "verbosity" "3")
     (booster-set-param! nested-b "validate_parameters" "1")
@@ -276,8 +367,8 @@
                    (and (pair? outer) (pair? nested) (andmap mentions-nested? nested)))))
 
   (test-case "a callback whose every nested call logs terminates"
-    (define-values (b dm) (make-booster '(("objective" "reg:squarederror"))))
-    (define-values (nested-b nested-dm) (make-booster '(("objective" "reg:squarederror"))))
+    (define-values (b dm) (make-regression-booster))
+    (define-values (nested-b nested-dm) (make-regression-booster))
     (set-unused-parameter! b)
     (define calls 0)
     (define worker
@@ -295,7 +386,7 @@
     (check-true (> calls 1)))
 
   (define (queue-unused-line!)
-    (define-values (b dm) (make-booster '(("objective" "reg:squarederror"))))
+    (define-values (b dm) (make-regression-booster))
     (set-unused-parameter! b)
     (check-equal? (xgb-booster-update-one-iter/raw b 5 dm) 0))
 
