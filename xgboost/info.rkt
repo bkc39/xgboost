@@ -3,8 +3,18 @@
 #|review: ignore|#
 
 (define collection "xgboost")
-(define version "0.1")
-(define deps '(("base" #:version "9.0") "net-lib" "scribble-lib" "polars"))
+(define version "0.2")
+(define native-version "0.2")
+(define deps
+  `(("base" #:version "9.0")
+    "net-lib"
+    "polars"
+    "scribble-lib"
+    ("xgboost-x86_64-linux" #:platform "x86_64-linux" #:version ,native-version)
+    ("xgboost-x86_64-linux" #:platform "x86_64-linux-natipkg" #:version ,native-version)
+    ("xgboost-aarch64-linux" #:platform "aarch64-linux" #:version ,native-version)
+    ("xgboost-aarch64-linux" #:platform "aarch64-linux-natipkg" #:version ,native-version)
+    ("xgboost-aarch64-macosx" #:platform "aarch64-macosx" #:version ,native-version)))
 (define build-deps '("rackunit-lib" "racket-doc"))
 (define scribblings '(("scribblings/xgboost.scrbl" (multi-page))))
 (define pkg-desc "Racket bindings for XGBoost")

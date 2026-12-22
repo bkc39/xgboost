@@ -1,0 +1,17 @@
+This package holds unmodified files of the XGBoost wheel that manifest.rktd
+names, and libxgbcompat.so, built from https://github.com/bkc39/xgboost at the
+commit that manifest.rktd names.
+
+native-libs/libxgbcompat.so
+  Apache License 2.0, licenses/LICENSE.
+
+native-libs/xgboost/lib/libxgboost.so
+  XGBoost, by the XGBoost contributors, https://github.com/dmlc/xgboost.
+  Apache License 2.0, licenses/XGBoost-LICENSE.
+
+native-libs/xgboost.libs/libgomp-*.so.1.0.0
+  The GNU OpenMP library of GCC, by the Free Software Foundation, as CentOS 7
+  ships it and the XGBoost wheel carries it.
+  GNU General Public License 3.0 or later, licenses/GPL-3.0.txt, with the GCC
+  Runtime Library Exception 3.1, licenses/GCC-exception-3.1.txt.
+  Source: https://vault.centos.org/7.9.2009/os/Source/SPackages/gcc-4.8.5-44.el7.src.rpm

@@ -1,18 +1,23 @@
 #lang racket/base
 
 ;; Native library handle and FFI definer shared by every raw module.
-;;
-;; `native-libs-dir` is resolved relative to this file, which lives at
-;; xgboost/foreign/raw/ — two directories below the collection root — so the
-;; path to xgboost/native-libs/ climbs two levels.
 
-(require ffi/unsafe
-         ffi/unsafe/define
-         racket/runtime-path)
+(require (only-in ffi/unsafe/define define-ffi-definer)
+         (only-in racket/path path-only)
+         ;; whole-module: define-runtime-path needs bindings only-in strips
+         racket/runtime-path
+         (only-in "../../private/native-library.rkt" load-native-library missing-export)
+         (only-in "../../private/native-location.rkt"
+                  locate-native-library
+                  required-native-version))
 
 (provide define-xgb)
 
-(define-runtime-path native-libs-dir "../../native-libs")
+(define-runtime-path staged-dir "../../native-libs")
+(define-runtime-path xgboost-info "../../info.rkt")
+
+(define location (locate-native-library staged-dir))
 
 (define-ffi-definer define-xgb
-  (ffi-lib (build-path native-libs-dir "libxgbcompat")))
+                    (load-native-library location (required-native-version (path-only xgboost-info)))
+                    #:default-make-fail (missing-export location))

@@ -21,7 +21,7 @@
       # builds the C++ library alone (as glmnet does).
       hasPolars = system: builtins.elem system [ "x86_64-linux" "aarch64-darwin" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
-      version = "0.1.0";
+      version = "0.2.0";
 
       # Branch `fast` of bkc39/resyntax: upstream, faster, with --jobs, --cache and --make.
       resyntaxRev = "f6f1c61a90ca472bc95f2ffedf4d8a1f5477f951";
@@ -227,6 +227,9 @@
               mkdir -p ./xgboost/native-libs
               cp ${cpp}/lib/libxgbcompat.* ./xgboost/native-libs/
 
+              # The native packages are this checkout's, without binaries: the
+              # tests load XGBOOST_NATIVE_LIB_PATH's.
+              raco pkg install --batch --no-setup --copy --scope user ./native/xgboost-*
               raco pkg install --batch --deps fail --no-setup --copy --scope user \
                 --name xgboost ./xgboost
 
@@ -451,12 +454,14 @@
               export XGBOOST_NATIVE_LIB_PATH="${cpp}"
               export PLTUSERHOME="$PWD/.racket-user"
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-docs"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-docs-native"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
                 mkdir -p ./xgboost/native-libs
                 cp ${cpp}/lib/libxgbcompat.* ./xgboost/native-libs/ 2>/dev/null || true
+                raco pkg install --batch --no-setup --link --scope user --skip-installed \
+                  "$PWD"/native/xgboost-*
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 raco setup --no-docs --pkgs xgboost
@@ -503,12 +508,14 @@
                 unset _nvidia_stub
               fi
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-native"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, CUDA build, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
                 mkdir -p ./xgboost/native-libs
                 cp ${cpp-cuda}/lib/libxgbcompat.* ./xgboost/native-libs/ 2>/dev/null || true
+                raco pkg install --batch --no-setup --link --scope user --skip-installed \
+                  "$PWD"/native/xgboost-*
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 raco setup --no-docs --pkgs xgboost

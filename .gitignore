@@ -1,6 +1,7 @@
 result
 result-*
 .racket-user/
+.scratch/
 cpp/build/
 xgboost/native-libs/libxgbcompat.*
 xgboost/native-libs/libxgboost.*
