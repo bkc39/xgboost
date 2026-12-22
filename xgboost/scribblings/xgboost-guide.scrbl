@@ -25,11 +25,15 @@ own CPU build, so no XGBoost installation of your own is required. On Linux it
 needs glibc 2.17 or later. It uses the system's @tt{libstdc++}, or its own copy
 where there is none to find.
 
+On x86_64 Linux with an NVIDIA GPU, the install also downloads a CUDA build of
+XGBoost; see @secref["gpu-training"].
+
 To use another build of the native library, set the environment variable
 @envvar{XGBOOST_NATIVE_LIB_PATH} to a directory whose @filepath{lib} holds
 @tt{libxgbcompat}. A program made with @exec{raco exe} and
-@exec{raco distribute} carries the library, and obeys the variable too; it does
-not carry that of @tt{polars}, whose manual says how to supply it.
+@exec{raco distribute} carries the CPU build, never uses a downloaded CUDA build,
+and obeys the variable too; it does not carry the library of @tt{polars}, whose
+manual says how to supply it.
 
 Everything in this guide uses the default high-level module:
 

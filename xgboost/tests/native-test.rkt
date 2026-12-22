@@ -20,6 +20,12 @@
                     check-regexp-match
                     check-true
                     test-case)
+           (only-in "../private/cuda-library.rkt"
+                    cuda-dir
+                    cuda-wheel-members
+                    current-cuda-wheel
+                    wheel-member-path
+                    wheel-member-size)
            (only-in "../private/install-xgboost-native.rkt" pre-installer)
            (only-in "../private/native-library.rkt"
                     abi-version
@@ -28,10 +34,10 @@
                     staged-library-problems)
            (only-in "../private/native-location.rkt"
                     current-native-platform
+                    library-dir
                     library-file
                     locate-native-library
                     native-library-problem
-                    native-location-dir
                     override?
                     packaged?
                     staged
@@ -106,7 +112,10 @@
 
   (define (pre-install-warnings xgboost)
     (define err (open-output-string))
-    (parameterize ([current-error-port err])
+    (parameterize ([current-error-port err]
+                   [current-environment-variables
+                    (environment-variables-copy (current-environment-variables))])
+      (putenv "XGBOOST_DEVICE" "cpu")
       (pre-installer #f xgboost #f))
     (get-output-string err))
 
@@ -211,7 +220,7 @@
        (check-regexp-match #rx"found but would not load" warnings))))
 
   (test-case "installing over a staged library warns of its ABI version, and only of that"
-    (define location (staged (native-location-dir installed-library)))
+    (define location (staged (library-dir installed-library)))
     (parameterize ([current-native-platform "ppc64-linux"])
       (check-equal? (staged-library-problems location xgboost-dir) '())
       (check-regexp-match #rx"needs ABI version 99.*delete it to use the native package"
@@ -243,9 +252,18 @@
     (copy-source! "info.rkt")
     (for* ([dir (in-list '("foreign/raw" "private"))]
            [file (in-list (directory-list (build-path xgboost-dir dir)))]
-           #:when (regexp-match? #rx"[.]rkt$" (path->string file)))
+           #:when (regexp-match? #rx"[.]rktd?$" (path->string file)))
       (copy-source! dir file))
     (copy-source! "foreign" "raw.rkt"))
+
+  ;; Files of the pinned sizes that the loader refuses.
+  (define (put-false-cuda-library! addon-dir)
+    (for ([member (in-list (cuda-wheel-members (current-cuda-wheel)))])
+      (define file (build-path (cuda-dir addon-dir) (wheel-member-path member)))
+      (put! "" file)
+      (call-with-output-file* file
+                              #:exists 'update
+                              (lambda (out) (file-truncate out (wheel-member-size member))))))
 
   (define (run program)
     (define out (open-output-string))
@@ -254,14 +272,14 @@
       (system* program))
     (get-output-string out))
 
-  (test-case "a distributed program carries the package's library, and obeys the override"
+  (test-case "a distributed program loads the library it carries, or the override's"
     (call-with-environment
      #f
      (lambda (dir)
        (define collects (build-path dir "collects"))
        (define package
          (build-path collects (string-append "xgboost-" (current-native-platform))))
-       (define libs (native-location-dir installed-library))
+       (define libs (library-dir installed-library))
        (copy-raw-layer! collects)
        (put-package! package "99.0" package-main)
        (copy-directory/files libs (build-path package "native-libs"))
@@ -281,6 +299,8 @@
        (raco "distribute" (build-path dir "bundle") exe)
        (for ([gone (in-list (list collects exe))])
          (delete-directory/files gone))
+       (put-false-cuda-library! (build-path dir "addon"))
+       (putenv "PLTADDONDIR" (path->string (build-path dir "addon")))
        (define program (build-path dir "bundle" "bin" "program"))
        (check-regexp-match #px"^\\d+[.]\\d+[.]\\d+$" (run program))
        (putenv override-variable (path->string (build-path dir "elsewhere")))

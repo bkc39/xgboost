@@ -2,11 +2,13 @@
 
 (require (only-in ffi/unsafe _fun _int ffi-lib get-ffi-obj)
          (only-in racket/match match)
+         (only-in "cuda-library.rkt" load-cuda-library warn-of-bad-device)
          (only-in "native-location.rkt"
+                  fetched
+                  library-dir
                   library-file
                   missing-export-message
                   native-library-problem
-                  native-location-dir
                   shadowed-package-message
                   unloadable-message
                   wrong-abi-message))
@@ -42,8 +44,11 @@
 
 (define (open-library location)
   (with-handlers ([exn:fail? (lambda (e) (unloadable-message location (exn-message e)))])
-    (define dir (native-location-dir location))
+    (define dir (library-dir location))
     (load-libstdc++-fallback! dir)
+    (match location
+      [(fetched cuda-dir _) (load-cuda-library cuda-dir)]
+      [_ (void)])
     (ffi-lib (build-path dir library-file))))
 
 (define (library-or-problem location xgboost-dir abi)
@@ -56,6 +61,7 @@
          (wrong-abi-message location found abi))]))
 
 (define (load-native-library location xgboost-dir #:abi [abi abi-version])
+  (warn-of-bad-device)
   (match (library-or-problem location xgboost-dir abi)
     [(? string? problem) (raise-native problem)]
     [library library]))

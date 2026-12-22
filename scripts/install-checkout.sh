@@ -12,7 +12,7 @@ trap 'rm -rf "$dist"' EXIT
 
 echo "--- cleaning compiled bytecode, staged libraries and previous installs ---"
 find xgboost -name compiled -type d -prune -exec rm -rf {} +
-rm -rf xgboost/native-libs/lib* xgboost/native-libs/xgboost*
+rm -rf xgboost/native-libs/lib* xgboost/native-libs/xgboost* xgboost/native-libs/fallback
 for package in xgboost native/xgboost-*; do
   raco pkg remove --no-setup "${package##*/}" 2>/dev/null || true
 done

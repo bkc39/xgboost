@@ -323,19 +323,6 @@
               runHook postCheck
             '';
           };
-          copy-native-libs-cuda = pkgs-cuda.writeShellApplication {
-            name = "copy-native-libs-cuda";
-            runtimeInputs = [ pkgs-cuda.patchelf ];
-            text = ''
-              DEST="$(pwd)/xgboost/native-libs"
-              mkdir -p "$DEST"
-              cp -v --no-preserve=mode ${cpp-cuda}/lib/libxgbcompat.* "$DEST/"
-              cp -v --no-preserve=mode ${pkgs-cuda.xgboost}/lib/libxgboost.so "$DEST/"
-              patchelf --set-rpath "\$ORIGIN" "$DEST/libxgbcompat.so"
-              echo "CUDA native libraries copied to $DEST"
-              ls -la "$DEST"
-            '';
-          };
         in
         {
           default = if hasPolars system then racket else cpp;
@@ -344,18 +331,13 @@
         } // nixpkgs.lib.optionalAttrs (hasPolars system) {
           inherit docs racket;
         } // nixpkgs.lib.optionalAttrs hasCuda {
-          inherit cpp-cuda copy-native-libs-cuda;
+          inherit cpp-cuda;
         });
 
       apps = forAllSystems (system: {
         copy-native-libs = {
           type = "app";
           program = "${self.packages.${system}.copy-native-libs}/bin/copy-native-libs";
-        };
-      } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
-        copy-native-libs-cuda = {
-          type = "app";
-          program = "${self.packages.${system}.copy-native-libs-cuda}/bin/copy-native-libs-cuda";
         };
       });
 

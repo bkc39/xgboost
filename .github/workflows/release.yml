@@ -10,6 +10,10 @@ on:
       - scripts/release/**
       - xgboost/foreign/raw/**
       - xgboost/info.rkt
+      - xgboost/fetch-cuda.rkt
+      - xgboost/private/cuda-*
+      - xgboost/private/custodian.rkt
+      - xgboost/private/file-sha256.rkt
       - xgboost/private/install-xgboost-native.rkt
       - xgboost/private/native-*.rkt
       - .github/workflows/release.yml

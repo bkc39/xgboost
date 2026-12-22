@@ -5,6 +5,7 @@
          (only-in setup/getinfo get-info/full)
          (only-in threading ~>)
          (only-in version/utils version<?)
+         (only-in "../../xgboost/private/cuda-library.rkt" cuda-wheel-version current-cuda-wheel)
          (only-in "../../xgboost/private/native-library.rkt" abi-version))
 
 (provide (struct-out download)
@@ -97,6 +98,12 @@
     (abi-problem (info-ref xgboost 'native-abi-versions) (header-abi-version) abi-version wanted))
   (when problem
     (raise-user-error 'release "~a" problem))
+  (define cuda-version (cuda-wheel-version (current-cuda-wheel)))
+  (unless (equal? cuda-version upstream-version)
+    (raise-user-error 'release
+                      "xgboost/private/cuda-wheel.rktd is for XGBoost ~a, but the shim is built for ~a"
+                      cuda-version
+                      upstream-version))
   (values wanted (info-ref xgboost 'version)))
 
 (define (check-tag tag native version)

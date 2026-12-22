@@ -2,14 +2,16 @@
 #   scripts/release/test-install.sh DIST
 # Installs xgboost and this platform's DIST/xgboost-*.zip from a file://
 # catalog, trains a model, there and in a distributed program, and checks what
-# a missing native package says. Needs racket and threading-lib; no nix.
+# a missing native package says. On x86_64 Linux it also downloads the CUDA
+# library, which trains on the CPU where there is no GPU. Needs racket and
+# threading-lib; no nix.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 dist=$(cd "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-unset LD_LIBRARY_PATH XGBOOST_NATIVE_LIB_PATH
+unset LD_LIBRARY_PATH XGBOOST_NATIVE_LIB_PATH XGBOOST_DEVICE
 export OMP_NUM_THREADS=2
 
 native=xgboost-$(racket -e '(display (regexp-replace #rx"-natipkg$" (path->string (system-library-subpath #f)) ""))')
@@ -40,6 +42,28 @@ raco pkg install --batch --auto --no-docs --scope user xgboost
 raco pkg show --all --scope user | grep -E '^ *xgboost'
 racket "$here/train.rkt"
 
+if [ "$native" = xgboost-x86_64-linux ]; then
+  echo "--- a CUDA library that does not load"
+  racket -l racket/base -l racket/file -l xgboost/private/cuda-library -e '
+    (define dir (cuda-dir (cuda-root #t)))
+    (for ([member (in-list (cuda-wheel-members (current-cuda-wheel)))])
+      (define file (build-path dir (wheel-member-path member)))
+      (make-parent-directory* file)
+      (call-with-output-file* file
+                              #:exists (quote truncate)
+                              (lambda (out) (file-truncate out (wheel-member-size member)))))'
+  racket "$here/train.rkt" cpu 2>"$work/fallback.log"
+  grep "^xgboost: using the CPU library, because the CUDA one would not load" "$work/fallback.log"
+
+  echo "--- the CUDA library, downloaded in its place"
+  XGBOOST_DEVICE=cuda raco setup --no-docs --pkgs xgboost >"$work/setup.log"
+  grep "^xgboost: downloading" "$work/setup.log"
+  racket -l- xgboost/fetch-cuda | tee "$work/fetch.log"
+  if grep "downloading" "$work/fetch.log"; then exit 1; fi
+  racket "$here/train.rkt" cuda
+  XGBOOST_DEVICE=cpu racket "$here/train.rkt" cpu
+fi
+
 echo "--- a distributed program"
 raco exe -o "$work/train" "$here/train.rkt"
 raco distribute "$work/bundle" "$work/train"
@@ -54,7 +78,7 @@ raco pkg remove --batch --force --no-setup --scope user "$native"
 raco setup --no-docs --pkgs xgboost >"$work/setup.log" 2>&1 || { cat "$work/setup.log"; exit 1; }
 grep -F "the package $native is missing" "$work/setup.log"
 expect_failure "the package $native is missing" racket "$here/train.rkt"
-"$work/bundle/bin/train"
+"$work/bundle/bin/train" cpu
 XGBOOST_NATIVE_LIB_PATH=$work/elsewhere expect_failure "not where XGBOOST_NATIVE_LIB_PATH points" \
   "$work/bundle/bin/train"
 echo "test-install: passed"

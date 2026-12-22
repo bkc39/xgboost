@@ -63,22 +63,33 @@ reconstructs it:
 A booster restored from a snapshot has an empty DMatrix cache, so pass the
 training data explicitly when you resume with @racket[booster-update-one-iter!].
 
-@section{GPU training}
+@section[#:tag "gpu-training"]{GPU training}
 
-When the native library is built with CUDA, training runs on the GPU by setting
-@racket["device"] to @racket["cuda"] (with @racket["tree_method"] @racket["hist"]).
-Check availability first with @racket[cuda-available?] so code degrades
-gracefully on CPU-only builds:
+With the CUDA build of XGBoost, setting @racket["device"] to @racket["cuda"]
+trains on the GPU:
 
 @racketblock[
-(when (cuda-available?)
-  (train dtrain
-         #:params '((device      . "cuda")
-                    (tree-method . "hist"))
-         #:objective "reg:squarederror"
-         #:rounds 50))
+(train dtrain
+       #:params '((device . "cuda"))
+       #:objective "reg:squarederror"
+       #:rounds 50)
 ]
 
-The native packages that @exec{raco pkg install xgboost} brings are CPU builds,
-where @racket[cuda-available?] is @racket[#f]. To train on a GPU, point
-@envvar{XGBOOST_NATIVE_LIB_PATH} at a CUDA build of the native library.
+On x86_64 Linux, @exec{raco pkg install xgboost} asks the NVIDIA driver for a
+GPU, and if there is one it downloads the CUDA build (95 MB, and 183 MB on disk)
+from PyPI. That needs a driver that supports CUDA 12.0 or later (525.60.13), glibc
+2.27 or later, and no CUDA toolkit. If the download fails, the install says why
+and leaves the CPU build in use. For a GPU or a driver added later, run
+
+@commandline{racket -l- xgboost/fetch-cuda}
+
+The environment variable @envvar{XGBOOST_DEVICE} overrides the choice:
+
+@itemlist[
+ @item{@litchar{cpu}: the install looks for no GPU and downloads nothing, and a
+       CUDA build that is already there is not loaded.}
+ @item{@litchar{cuda}: the install downloads the CUDA build without looking for a
+       GPU, as when it prepares an image for another machine.}]
+
+@racket[cuda-available?] says which build is loaded, not whether the machine has
+a GPU. Without one, both builds warn about @racket["cuda"] and train on the CPU.

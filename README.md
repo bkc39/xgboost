@@ -45,6 +45,18 @@ CUDA toolkit. On Linux it needs glibc 2.17 or later. It uses the
 system's `libstdc++`, or its own copy where Racket finds none, as a Racket from
 Nix does not.
 
+On x86_64 Linux with an NVIDIA GPU, whose driver supports CUDA 12.0 or later,
+the install also downloads the XGBoost project's CUDA build (95 MB, and 183 MB on
+disk) from PyPI; `#:params '((device . "cuda"))` then trains on the GPU. If it fails,
+it says why, and the CPU build works. For a GPU added later:
+
+```bash
+racket -l- xgboost/fetch-cuda
+```
+
+Set `XGBOOST_DEVICE=cpu` to download nothing and use the CPU build, or
+`XGBOOST_DEVICE=cuda` during the install to download without looking for a GPU.
+
 To use another build, set `XGBOOST_NATIVE_LIB_PATH` to a directory whose `lib/`
 holds `libxgbcompat`.
 

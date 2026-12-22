@@ -1,7 +1,6 @@
 #lang racket/base
 
-(require (only-in file/sha1 bytes->hex-string)
-         (only-in racket/cmdline command-line)
+(require (only-in racket/cmdline command-line)
          (only-in racket/file
                   delete-directory/files
                   make-directory*
@@ -13,7 +12,8 @@
          (only-in racket/pretty pretty-write)
          (only-in racket/string string-join string-suffix? string-trim)
          (only-in racket/system system*)
-         (only-in "../../xgboost/private/native-location.rkt" current-native-platform)
+         (only-in "../../xgboost/private/file-sha256.rkt" file-sha256)
+         (only-in "../../xgboost/private/native-platform.rkt" current-native-platform)
          (only-in "gates.rkt" binary-problems inspect-binary)
          (only-in "pins.rkt"
                   check-versions
@@ -42,9 +42,6 @@
 (define (call-with-temporary-directory proc)
   (define dir (simplify-path (make-temporary-directory "xgboost-native-~a")))
   (dynamic-wind void (lambda () (proc dir)) (lambda () (delete-directory/files dir))))
-
-(define (file-sha256 path)
-  (bytes->hex-string (call-with-input-file* path sha256-bytes)))
 
 (define (fetch! d dir)
   (define file (build-path dir (file-name-from-path (download-url d))))

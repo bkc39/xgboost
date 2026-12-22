@@ -19,6 +19,7 @@
                     check-regexp-match
                     check-true
                     test-case)
+           (only-in "../../xgboost/private/cuda-library.rkt" cuda-wheel current-cuda-wheel)
            (only-in "gates.rkt" binary binary-problems leaked-paths needed-versions version<=?)
            (only-in "pins.rkt" abi-problem check-tag check-versions repository))
 
@@ -158,4 +159,9 @@
 
   (test-case "a published release, and a tag with two drafts, are left alone"
     (check-equal? (draft "false") '(#f))
-    (check-equal? (draft "true\ntrue") '(#f))))
+    (check-equal? (draft "true\ntrue") '(#f)))
+
+  (test-case "the CUDA library is of the XGBoost the shim is built for"
+    (parameterize ([current-cuda-wheel (cuda-wheel "9.9.9" "" "" 0 '())])
+      (check-exn #rx"cuda-wheel.rktd is for XGBoost 9.9.9, but the shim is built for"
+                 check-versions))))

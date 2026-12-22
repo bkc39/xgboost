@@ -576,10 +576,23 @@ Returns XGBoost build information as a JSON string.
 }
 
 @defproc[(cuda-available?) boolean?]{
-Returns @racket[#t] when the linked XGBoost build was compiled with CUDA
-support (the @racket["USE_CUDA"] key of @racket[xgboost-build-info] is set).
-Use it to guard GPU code paths so they degrade gracefully on CPU-only builds.
+Returns @racket[#t] when the loaded XGBoost was compiled with CUDA support (the
+@racket["USE_CUDA"] key of @racket[xgboost-build-info] is set). It does not say
+whether the machine has a GPU: where there is none, a build with CUDA support
+warns and trains on the CPU.
 }
+
+@section{The CUDA Build}
+
+@commandline{racket -l- xgboost/fetch-cuda}
+
+Downloads the CUDA build of XGBoost from PyPI, checks its SHA-256, and installs it
+in @filepath{xgboost-cuda} under @racket[(find-system-path 'addon-dir)], for every
+later @racket[(require xgboost)] of the same user. It does nothing if an intact
+copy is there. It exits with status 1, and leaves the CPU build in use, if it
+fails or the platform is not x86_64 Linux. @secref["gpu-training"] says when
+@exec{raco pkg install xgboost} does the same by itself, and what
+@envvar{XGBOOST_DEVICE} changes. To free the space, delete the directory.
 
 @section{Process Configuration}
 

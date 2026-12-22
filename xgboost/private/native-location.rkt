@@ -4,16 +4,20 @@
          (only-in racket/path path-only)
          (only-in setup/getinfo get-info/full)
          (only-in threading ~>)
-         (only-in version/utils valid-version? version<?))
+         (only-in version/utils valid-version? version<?)
+         (only-in "cuda-library.rkt" locate-cuda-library)
+         (only-in "native-platform.rkt" current-native-platform))
 
 (provide (struct-out broken)
          (struct-out embedded)
+         (struct-out fetched)
          (struct-out missing)
          (struct-out native-location)
          (struct-out override)
          (struct-out packaged)
          (struct-out staged)
-         current-native-platform
+         current-native-platform ;; noqa
+         library-dir
          library-file
          locate-native-library
          missing-export-message
@@ -27,6 +31,7 @@
 (struct override native-location () #:transparent)
 (struct staged native-location () #:transparent)
 (struct packaged native-location (root version) #:transparent)
+(struct fetched native-location (package) #:transparent)
 (struct embedded native-location () #:transparent)
 (struct broken native-location (cause) #:transparent)
 (struct missing native-location () #:transparent)
@@ -35,16 +40,18 @@
 
 (define native-platforms '("x86_64-linux" "aarch64-linux" "aarch64-macosx"))
 
-(define current-native-platform
-  (make-parameter
-   (~> (system-library-subpath #f) path->string (regexp-replace #rx"-natipkg$" _ ""))))
-
 (define (native-package)
   (define platform (current-native-platform))
   (and (member platform native-platforms) (string-append "xgboost-" platform)))
 
 (define library-file
   (string-append "libxgbcompat" (bytes->string/utf-8 (system-type 'so-suffix))))
+
+;; A fetched location's own directory holds upstream's CUDA files alone.
+(define (library-dir location)
+  (match location
+    [(fetched _ package) (native-location-dir package)]
+    [_ (native-location-dir location)]))
 
 (define (holds-library? dir)
   (file-exists? (build-path dir library-file)))
@@ -76,6 +83,14 @@
                  root
                  (info-field root 'version)))]))
 
+(define (installed-location)
+  (match (package-location)
+    [(? packaged? package)
+     (match (locate-cuda-library)
+       [#f package]
+       [cuda-dir (fetched cuda-dir package)])]
+    [broken-or-missing broken-or-missing]))
+
 (define (native-package-modules #:installed? installed?)
   (match (native-package)
     [(? string? package)
@@ -94,8 +109,7 @@
   (define staged-libs (~> staged-dir path->complete-path simplify-path))
   (or (override-location)
       (staged-location staged-libs)
-      ;; A fetched CUDA library goes here, ahead of the CPU one in the package.
-      (package-location)
+      (installed-location)
       (embedded-location embedded-modules)
       (missing staged-libs)))
 
@@ -131,6 +145,7 @@
 (define (native-library-problem location xgboost-dir)
   (define package (native-package))
   (match location
+    [(fetched _ its-package) (native-library-problem its-package xgboost-dir)]
     [(missing dir) (missing-message dir)]
     [(broken root cause)
      (format "the package ~a is installed but would not load\n  found in: ~a\n  it said: ~a\n  ~a"
@@ -176,7 +191,7 @@
 
 (define (rebuild-advice location)
   (match location
-    [(? packaged?) (update-advice (native-package))]
+    [(or (? packaged?) (? fetched?)) (update-advice (native-package))]
     [(? embedded?) "build the executable again, with matching versions of the packages"]
     [(? override?) (format "rebuild the library ~a names, or unset it" override-variable)]
     [(? staged?) "rebuild it, or delete it to use the native package"]))
@@ -187,7 +202,7 @@
 
 (define (unloadable-message location reason)
   (format "libxgbcompat was found but would not load\n  found in: ~a\n  the loader said: ~a\n  ~a"
-          (native-location-dir location)
+          (library-dir location)
           reason
           (if (regexp-match? #rx"libstdc[+][+].*No such file" reason)
               libstdc++-advice
@@ -199,11 +214,11 @@
               (format "ABI version ~a" found)
               "no ABI version")
           wanted
-          (native-location-dir location)
+          (library-dir location)
           (rebuild-advice location)))
 
 (define (missing-export-message location name)
   (format "libxgbcompat lacks the export for ~a\n  found in: ~a\n  ~a"
           name
-          (native-location-dir location)
+          (library-dir location)
           (rebuild-advice location)))
