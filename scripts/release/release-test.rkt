@@ -19,7 +19,7 @@
                     check-regexp-match
                     check-true
                     test-case)
-           (only-in "gates.rkt" binary binary-problems leaked-paths version<=?)
+           (only-in "gates.rkt" binary binary-problems leaked-paths needed-versions version<=?)
            (only-in "pins.rkt" abi-problem check-tag check-versions repository))
 
   (define shipped '("libxgbcompat.so" "libxgboost.so" "libgomp-a34b3233.so.1.0.0"))
@@ -60,6 +60,14 @@
     (check-true (version<=? "12.0" "12"))
     (check-false (version<=? "2.17.1" "2.17"))
     (check-false (version<=? "2.100" "2.17")))
+
+  (test-case "the versions a library defines are not versions it needs"
+    (check-equal? (needed-versions (string-append "Version definition section '.gnu.version_d'\n"
+                                                  "  Name: GLIBCXX_3.4.36\n"
+                                                  "Version needs section '.gnu.version_r'\n"
+                                                  "  Name: GLIBC_2.17  Name: GCC_4.3.0\n"))
+                  '(("GLIBC" . "2.17") ("GCC" . "4.3.0")))
+    (check-equal? (needed-versions "No version information found in this file.") '()))
 
   (test-case "build paths are found in a binary's bytes"
     (check-equal? (leaked-paths #"\0/nix/store/abc-gcc/lib\0/home/builder/x\0/usr/lib\0")

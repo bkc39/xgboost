@@ -196,8 +196,12 @@ makes the real ones:
 
 - XGBoost is not compiled. `scripts/release/pins.rktd` pins upstream's PyPI
   wheels (CPU, manylinux2014 and macOS 12), the sdist whose headers the shim is
-  built against, and conda-forge's `libomp` for macOS, each by url, sha256 and
-  size. Their files are packaged byte for byte, in the layout their rpaths expect.
+  built against, and conda-forge's `libomp` for macOS and `libstdc++` for Linux,
+  each by url, sha256 and size. Their files are packaged byte for byte, in the
+  layout their rpaths expect; only `libstdc++` is stripped.
+- `native-libs/fallback/libstdc++.so.6` is loaded only where the loader finds no
+  other, as in a Racket from Nix. Keep it at least as new as any the wheels need:
+  once loaded it serves every library in the process.
 - `libxgbcompat` is built by `build-shim.sh`, in the pinned manylinux image on Linux.
 - `gates.rkt` checks each binary's glibc, libstdc++ and macOS floor, needed
   libraries, rpaths and size, and the shim for build paths; loading

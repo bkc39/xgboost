@@ -41,9 +41,9 @@ raco pkg install xgboost
 This also installs the native package for your platform, `xgboost-x86_64-linux`,
 `xgboost-aarch64-linux` or `xgboost-aarch64-macosx` (macOS 12 or later). It
 holds the XGBoost project's own CPU build, so you need no XGBoost, compiler or
-CUDA toolkit. On Linux it needs glibc 2.17 or later and the system's
-`libstdc++`; a Racket from Nix does not look for that one, and needs
-`LD_LIBRARY_PATH` to name a directory that holds it.
+CUDA toolkit. On Linux it needs glibc 2.17 or later. It uses the
+system's `libstdc++`, or its own copy where Racket finds none, as a Racket from
+Nix does not.
 
 To use another build, set `XGBOOST_NATIVE_LIB_PATH` to a directory whose `lib/`
 holds `libxgbcompat`.

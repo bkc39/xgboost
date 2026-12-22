@@ -23,6 +23,7 @@
            (only-in "../private/install-xgboost-native.rkt" pre-installer)
            (only-in "../private/native-library.rkt"
                     abi-version
+                    libstdc++-fallback
                     load-native-library
                     staged-library-problems)
            (only-in "../private/native-location.rkt"
@@ -185,6 +186,17 @@
        (check-equal? (file->string (build-path installed library-file)) "new")
        (check-equal? (file->string (build-path installed "xgboost" "lib" "libxgboost")) "upstream")
        (check-false (directory-exists? (build-path installed "cmake"))))))
+
+  (test-case "the bundled libstdc++ is for a system without one"
+    (call-with-environment
+     #f
+     (lambda (dir)
+       (define (fallback system?)
+         (libstdc++-fallback dir #:system? (lambda () system?)))
+       (check-false (fallback #f))
+       (put! "bundled" dir "fallback" "libstdc++.so.6")
+       (check-equal? (fallback #f) (build-path dir "fallback" "libstdc++.so.6"))
+       (check-false (fallback #t)))))
 
   (define installed-library (locate xgboost-dir))
 

@@ -12,6 +12,7 @@
                   wrong-abi-message))
 
 (provide abi-version
+         libstdc++-fallback
          load-native-library
          missing-export
          staged-library-problems)
@@ -26,9 +27,24 @@
   (define query (get-ffi-obj "xgb_abi_version" library (_fun -> _int) (lambda () #f)))
   (and query (query)))
 
+(define (system-libstdc++?)
+  (and (ffi-lib "libstdc++" '("6") #:fail (lambda () #f)) #t))
+
+(define (libstdc++-fallback dir #:system? [system? system-libstdc++?])
+  (define bundled (build-path dir "fallback" "libstdc++.so.6"))
+  (and (file-exists? bundled) (not (system?)) bundled))
+
+;; Loaded by path, it satisfies every later library that needs a libstdc++.
+(define (load-libstdc++-fallback! dir)
+  (define bundled (libstdc++-fallback dir))
+  (when bundled
+    (ffi-lib bundled #:fail void)))
+
 (define (open-library location)
   (with-handlers ([exn:fail? (lambda (e) (unloadable-message location (exn-message e)))])
-    (ffi-lib (build-path (native-location-dir location) library-file))))
+    (define dir (native-location-dir location))
+    (load-libstdc++-fallback! dir)
+    (ffi-lib (build-path dir library-file))))
 
 (define (library-or-problem location xgboost-dir abi)
   (match (or (native-library-problem location xgboost-dir) (open-library location))

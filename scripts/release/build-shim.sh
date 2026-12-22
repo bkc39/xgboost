@@ -12,6 +12,7 @@ flags=(-std=c++20 -O2 -fPIC -Wall "-I$cpp/include" "-I$cpp/src" "-I$headers"
 
 case $(uname -s) in
   Linux)
+    strip --strip-unneeded "$libs/fallback/libstdc++.so.6"
     # An RPATH, not a RUNPATH: LD_LIBRARY_PATH must not swap in another libxgboost.
     c++ -shared "${flags[@]}" -s -Wl,-z,defs -Wl,-soname,libxgbcompat.so \
       -Wl,--disable-new-dtags -Wl,-rpath,'$ORIGIN/xgboost/lib' \

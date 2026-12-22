@@ -1,6 +1,7 @@
 This package holds unmodified files of the XGBoost wheel that manifest.rktd
-names, and libxgbcompat.so, built from https://github.com/bkc39/xgboost at the
-commit that manifest.rktd names.
+names, a libstdc++.so.6 from which the debugging symbols were stripped, and
+libxgbcompat.so, built from https://github.com/bkc39/xgboost at the commit that
+manifest.rktd names.
 
 native-libs/libxgbcompat.so
   Apache License 2.0, licenses/LICENSE.
@@ -15,3 +16,12 @@ native-libs/xgboost.libs/libgomp-*.so.1.0.0
   GNU General Public License 3.0 or later, licenses/GPL-3.0.txt, with the GCC
   Runtime Library Exception 3.1, licenses/GCC-exception-3.1.txt.
   Source: https://vault.centos.org/7.9.2009/os/Source/SPackages/gcc-4.8.5-44.el7.src.rpm
+
+native-libs/fallback/libstdc++.so.6
+  The GNU C++ library of GCC 16.2.0, by the Free Software Foundation, as
+  conda-forge builds it, without its debugging symbols. It is loaded only where
+  the system's libstdc++ cannot be found.
+  GNU General Public License 3.0 or later, licenses/GPL-3.0.txt, with the GCC
+  Runtime Library Exception 3.1, licenses/GCC-exception-3.1.txt.
+  Source: https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz, built by
+  https://github.com/conda-forge/ctng-compilers-feedstock
