@@ -46,6 +46,13 @@
     (check-equal? (f32vector->list (array-interface->f32vector json)) expected)
     (void/reference-sink json))
 
+  (test-case "a buffer of several megabytes stays where its JSON says"
+    (define count (expt 2 20))
+    (define json (f32-array-interface (make-f32vector count 1.5) (list count)))
+    (churn-collector!)
+    (check-equal? (apply + (f32vector->list (array-interface->f32vector json))) (* 1.5 count))
+    (void/reference-sink json))
+
   (define nrow 12)
   (define (features)
     (list->f32vector
