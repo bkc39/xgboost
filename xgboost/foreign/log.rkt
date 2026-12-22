@@ -5,6 +5,7 @@
 ;; no Racket code runs inside XGBoost.
 
 (require (only-in racket/list append-map)
+         (only-in racket/match == match)
          "raw/global.rkt")
 
 (provide deliver-log-lines!
@@ -47,11 +48,18 @@
 ;; A sink's own XGBoost calls drain into the delivering call's queue
 ;; (`collecting`) so lines reach the sink in the order they were logged; the
 ;; lines those calls queue while their own lines are being delivered are
-;; dropped (`'drop`), which ends a sink that logs on every line.
+;; dropped (`'drop`), which ends a sink that logs on every line.  A thread the
+;; sink starts inherits the parameter but is no part of the delivery, so the
+;; value names the delivering thread.
 (define current-nested-lines (make-parameter #f))
 
+(define (nested-lines)
+  (match (current-nested-lines)
+    [(cons (== (current-thread)) nested) nested]
+    [_ #f]))
+
 (define (deliver-lines sink lines nested)
-  (parameterize ([current-nested-lines nested])
+  (parameterize ([current-nested-lines (cons (current-thread) nested)])
     (append-map (lambda (line) (call-sink sink line)) lines)))
 
 (define (deliver-batches sink lines)
@@ -63,7 +71,7 @@
 ;; oldest first, instead of raising them.
 (define (deliver-log-lines! [drain xgb-log-drain/raw])
   (define sink current-sink)
-  (define nested (current-nested-lines))
+  (define nested (nested-lines))
   (with-handlers ([not-break? list])
     (cond
       [(not sink) '()]
@@ -134,6 +142,34 @@
     (kill-thread worker)
     (check-not-false finished)
     (check-equal? (reverse seen) '("a" "b" "a+" "b+")))
+
+  (test-case "a thread the sink starts delivers its own lines"
+    (define (seen-after sink-lines)
+      (define seen '())
+      (define (logging-sink line)
+        (set! seen (cons line seen))
+        (unless (regexp-match? #rx"worker" line)
+          (define worker
+            (thread (lambda () (deliver-log-lines! (drain-once '(#"worker"))))))
+          (check-not-false (sync/timeout 5 worker))))
+      (with-sink logging-sink
+        (lambda () (deliver-log-lines! (drain-once sink-lines))))
+      (reverse seen))
+    (check-equal? (seen-after '(#"a" #"b")) '("a" "worker" "b" "worker")))
+
+  (test-case "a thread the sink starts for a nested line delivers its own lines"
+    (define seen '())
+    (define (logging-sink line)
+      (set! seen (cons line seen))
+      (match line
+        ["a" (deliver-log-lines! (drain-once '(#"nested")))]
+        ["nested"
+         (check-not-false
+          (sync/timeout 5 (thread (lambda () (deliver-log-lines! (drain-once '(#"worker")))))))]
+        [_ (void)]))
+    (with-sink logging-sink
+      (lambda () (deliver-log-lines! (drain-once '(#"a")))))
+    (check-equal? (reverse seen) '("a" "nested" "worker")))
 
   (test-case "a failed drain is returned, not dropped"
     (define raised

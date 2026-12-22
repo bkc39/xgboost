@@ -91,6 +91,10 @@ DMatrix lifetimes are managed by Racket's GC: the underlying XGBoost handle
 is reclaimed once the wrapper is unreachable. There is no public free
 operation; if you need deterministic release for a long-lived workload,
 import @racket[(submod xgboost/foreign unsafe)].
+
+Do not change a DMatrix while another thread reads it: reading a field takes a
+native call and then a copy, and a change between the two can free the memory
+being copied.
 }
 
 @defproc[(make-dmatrix-from-csr [indptr u64vector?]
@@ -627,7 +631,8 @@ A callback may call @racketmodname[xgboost] itself. The lines those calls log
 are delivered after the batch being delivered, in the order they were logged,
 never from inside the callback's own invocation. Lines logged while those
 lines are being delivered are dropped, so a callback that logs on every line
-still returns.
+still returns. A thread that the callback starts is not part of this: its calls
+deliver their own lines.
 
 The queue is process-global: capture assumes one place calls XGBoost at a
 time, and a line logged by another place's call may be delivered with this

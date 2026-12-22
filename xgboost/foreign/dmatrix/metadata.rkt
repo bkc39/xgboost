@@ -34,14 +34,14 @@
              (xgb-dmatrix-set-str-feature-info/raw h field vals)))
 
 (define (dmatrix-get-float-info h field)
-  (with-borrowed h ([(len ptr) (xgb-check 'dmatrix-get-float-info
-                                          (xgb-dmatrix-get-float-info/raw h field))])
-    (cblock->f32vector ptr len)))
+  (xgb-check 'dmatrix-get-float-info
+             (with-borrowed h ([(rc len ptr) (xgb-dmatrix-get-float-info/raw h field)])
+               (values rc (and (= rc xgb-ok) (cblock->f32vector ptr len))))))
 
 (define (dmatrix-get-uint-info h field)
-  (with-borrowed h ([(len ptr) (xgb-check 'dmatrix-get-uint-info
-                                          (xgb-dmatrix-get-uint-info/raw h field))])
-    (cblock->u32vector ptr len)))
+  (xgb-check 'dmatrix-get-uint-info
+             (with-borrowed h ([(rc len ptr) (xgb-dmatrix-get-uint-info/raw h field)])
+               (values rc (and (= rc xgb-ok) (cblock->u32vector ptr len))))))
 
 (define (dmatrix-get-feature-info h field)
   (copy-nul-separated-result

@@ -259,13 +259,17 @@ decides whether a newer one fits.
 
 ### Releasing
 
+0. For the first native release only: on pkgs.racket-lang.org, point `xgboost` at
+   `https://github.com/bkc39/xgboost.git?path=xgboost#v0.1` before merging. It
+   serves `#master`, which would need native packages the catalog does not have.
 1. Set the same new version in `native-version` (`xgboost/info.rkt`) and in the
    three `native/*/info.rkt`; merge.
 2. Tag that commit `v<native-version>` and push the tag. `release.yml` builds,
    gates and installs the three packages and drafts a GitHub Release. Running it
    again replaces the draft's files; it refuses to touch a published release.
 3. The owner publishes the draft.
-4. On pkgs.racket-lang.org, point each `xgboost-<platform>` at
+4. On pkgs.racket-lang.org, point each `xgboost-<platform>` (the first time,
+   create the three) at
    `https://github.com/bkc39/xgboost/releases/download/v<native-version>/xgboost-<platform>.zip`,
    and only then `xgboost` at the tag
    (`https://github.com/bkc39/xgboost.git?path=xgboost#v<native-version>`).

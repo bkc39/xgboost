@@ -17,7 +17,8 @@
 (define current-pointer-window-hook (make-parameter void))
 
 ;; `call` returns pointers into memory that `owner`'s finalizer frees; `owner`
-;; stays reachable until `body` has copied out of them.
+;; stays reachable until `body` has copied out of them.  Inside `xgb-check`, so
+;; that a log callback cannot change that memory before the copy.
 (define-syntax-parse-rule (with-borrowed owner:expr ([(name:id ...) call:expr])
                             body:expr ...+)
   (let ([kept owner])

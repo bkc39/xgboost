@@ -40,6 +40,17 @@
                                      (parameterize ([probe-timeout 1])
                                        (check-equal? (probe-with dir '(sync never-evt)) 'timeout)))))
 
+  (test-case "the time limit covers reading an answer whose end never comes"
+    (define sleep-program (find-executable-path "sleep"))
+    (call-with-temporary-directory
+     (lambda (dir)
+       (parameterize ([probe-timeout 5])
+         (check-equal? (probe-with dir
+                                   `(let ([sleeper ,(path->string sleep-program)])
+                                      (subprocess (current-output-port) #f #f sleeper "20")
+                                      (write 'none)))
+                       'timeout)))))
+
   (unless stubs?
     (displayln "cuda-driver-test: skipping the stub libraries, which need Linux and cc"))
 

@@ -390,6 +390,64 @@
     (set-unused-parameter! b)
     (check-equal? (xgb-booster-update-one-iter/raw b 5 dm) 0))
 
+  ;; What `read` returns when a log callback runs `mutate!` before it returns.
+  (define (read-under-callback read mutate!)
+    (define mutated? #f)
+    (define got
+      (call-with-log-callback
+       (lambda (_line)
+         (unless mutated?
+           (set! mutated? #t)
+           (mutate!)))
+       (lambda ()
+         (queue-unused-line!)
+         (read))))
+    (check-true mutated?)
+    got)
+
+  (test-case "float info is copied before a log callback can change it"
+    (define dm (dmatrix-create-from-mat (features) nrow 2))
+    (dmatrix-set-float-info! dm "label" (list->f32vector labels))
+    (define got
+      (read-under-callback
+       (lambda () (dmatrix-get-float-info dm "label"))
+       (lambda () (dmatrix-set-float-info! dm "label" (make-f32vector nrow 9.0)))))
+    (check-equal? (f32vector->list got) labels))
+
+  (test-case "uint info is copied before a log callback can change it"
+    (define dm (dmatrix-create-from-mat (features) nrow 2))
+    (dmatrix-set-uint-info! dm "group" (u32vector 3 3 3 3))
+    (define got
+      (read-under-callback
+       (lambda () (dmatrix-get-uint-info dm "group_ptr"))
+       (lambda () (dmatrix-set-uint-info! dm "group" (u32vector 1 1 5 5)))))
+    (check-equal? (u32vector->list got) '(0 3 6 9 12)))
+
+  (test-case "quantile cuts are copied before a log callback can change them"
+    (define dm (trained-dmatrix))
+    (define (cut)
+      (define-values (indptr data) (dmatrix-get-quantile-cut dm))
+      (list (u64vector->list indptr) (f32vector->list data)))
+    (define want (cut))
+    (define (overwrite-cut!)
+      (dmatrix-set-feature-info! dm "feature_type" '("c" "c"))
+      (cut))
+    ;; The size query delivers the first line, which queues one for the copy.
+    (define lines 0)
+    (define got
+      (call-with-log-callback
+       (lambda (_line)
+         (set! lines (add1 lines))
+         (case lines
+           [(1) (queue-unused-line!)]
+           [(2) (overwrite-cut!)]
+           [else (void)]))
+       (lambda ()
+         (queue-unused-line!)
+         (cut))))
+    (check-true (> lines 1))
+    (check-equal? got want))
+
   (define (dmatrix-releaser)
     (define dm (dmatrix-create-from-mat (features) nrow 2))
     (lambda () (dmatrix-free! dm)))

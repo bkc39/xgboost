@@ -56,38 +56,33 @@
   (xgb-check 'dmatrix-save-binary!
              (xgb-dmatrix-save-binary/raw h path (if silent? 1 0))))
 
-(define (quantile-cut-json h config)
-  (define-values (rc indptr-len data-len)
-    (xgb-probe 'dmatrix-get-quantile-cut
-               (xgb-dmatrix-get-quantile-cut/raw h config
-                                                 0 (make-bytes 0)
-                                                 0 (make-bytes 0))))
-  (cond
-    [(= rc xgb-ok) (values "" "")]
-    [else
-     (define indptr-buf (make-bytes indptr-len))
-     (define data-buf (make-bytes data-len))
-     (define-values (indptr-len2 data-len2)
-       (xgb-check 'dmatrix-get-quantile-cut
-                  (xgb-dmatrix-get-quantile-cut/raw h config
-                                                    indptr-len indptr-buf
-                                                    data-len data-buf)))
-     (unless (and (= indptr-len2 indptr-len)
-                  (= data-len2 data-len))
-       (error 'dmatrix-get-quantile-cut
-              "expected ~a/~a bytes, got ~a/~a"
-              indptr-len data-len indptr-len2 data-len2))
-     (values (bytes->string/utf-8 indptr-buf #f 0 indptr-len)
-             (bytes->string/utf-8 data-buf #f 0 data-len))]))
-
 (define (dmatrix-get-quantile-cut h [config "{}"])
-  (with-borrowed h ([(indptr-json data-json) (quantile-cut-json h config)])
-    (values (if (string=? indptr-json "")
-                (u64vector)
-                (array-interface->u64vector indptr-json))
-            (if (string=? data-json "")
-                (f32vector)
-                (array-interface->f32vector data-json)))))
+  (define who 'dmatrix-get-quantile-cut)
+  (define-values (rc indptr-len data-len)
+    (xgb-probe who (xgb-dmatrix-get-quantile-cut/raw h config 0 (make-bytes 0) 0 (make-bytes 0))))
+  (cond
+    [(= rc xgb-ok) (values (u64vector) (f32vector))]
+    [else (fill-quantile-cut who h config indptr-len data-len)]))
+
+(define (fill-quantile-cut who h config indptr-len data-len)
+  (define indptr-buf (make-bytes indptr-len))
+  (define data-buf (make-bytes data-len))
+  (define-values (indptr-len2 data-len2 indptr data)
+    (xgb-check who
+               (with-borrowed h ([(rc indptr-len2 data-len2)
+                                  (xgb-dmatrix-get-quantile-cut/raw h config
+                                                                    indptr-len indptr-buf
+                                                                    data-len data-buf)])
+                 (define filled?
+                   (and (= rc xgb-ok) (= indptr-len2 indptr-len) (= data-len2 data-len)))
+                 (values rc
+                         indptr-len2
+                         data-len2
+                         (and filled? (array-interface->u64vector (bytes->string/utf-8 indptr-buf)))
+                         (and filled? (array-interface->f32vector (bytes->string/utf-8 data-buf)))))))
+  (unless (and indptr data)
+    (error who "expected ~a/~a bytes, got ~a/~a" indptr-len data-len indptr-len2 data-len2))
+  (values indptr data))
 
 (define (dmatrix->list h)
   (define nrow (dmatrix-nrow h))
