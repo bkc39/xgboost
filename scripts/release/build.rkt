@@ -1,9 +1,7 @@
 #lang racket/base
 
-;; racket scripts/release/build.rkt [--platform PLATFORM] DIST
-;; writes xgboost-PLATFORM.zip, its .CHECKSUM and its manifest into DIST.
-
-(require (only-in racket/cmdline command-line)
+(require (only-in file/sha1 bytes->hex-string)
+         (only-in racket/cmdline command-line)
          (only-in racket/file
                   delete-directory/files
                   make-directory*
@@ -15,7 +13,7 @@
          (only-in racket/pretty pretty-write)
          (only-in racket/string string-join string-suffix? string-trim)
          (only-in racket/system system*)
-         (only-in "../../xgboost/private/native-location.rkt" current-native-platform file-sha256)
+         (only-in "../../xgboost/private/native-location.rkt" current-native-platform)
          (only-in "gates.rkt" binary-problems inspect-binary)
          (only-in "pins.rkt"
                   check-versions
@@ -40,6 +38,13 @@
 
 (define (output name . args)
   (string-trim (with-output-to-string (lambda () (apply run name args)))))
+
+(define (call-with-temporary-directory proc)
+  (define dir (simplify-path (make-temporary-directory "xgboost-native-~a")))
+  (dynamic-wind void (lambda () (proc dir)) (lambda () (delete-directory/files dir))))
+
+(define (file-sha256 path)
+  (bytes->hex-string (call-with-input-file* path sha256-bytes)))
 
 (define (fetch! d dir)
   (define file (build-path dir (file-name-from-path (download-url d))))
@@ -119,8 +124,10 @@
   (define override (build-path work "override"))
   (make-directory* override)
   (make-file-or-directory-link libs (build-path override "lib"))
-  (putenv "XGBOOST_NATIVE_LIB_PATH" (path->string override))
-  (run "racket" (build-path repository "xgboost" "foreign" "raw.rkt")))
+  (parameterize ([current-environment-variables
+                  (environment-variables-copy (current-environment-variables))])
+    (putenv "XGBOOST_NATIVE_LIB_PATH" (path->string override))
+    (run "racket" (build-path repository "xgboost" "foreign" "raw.rkt"))))
 
 (define (source-commit)
   (define (git . args)
@@ -192,7 +199,4 @@
                                   (set! platform name)]
                   #:args (dist)
                   (path->complete-path dist)))
-  (define work (simplify-path (make-temporary-directory "xgboost-native-~a")))
-  (dynamic-wind void
-                (lambda () (build! platform dist work))
-                (lambda () (delete-directory/files work))))
+  (call-with-temporary-directory (lambda (work) (build! platform dist work))))

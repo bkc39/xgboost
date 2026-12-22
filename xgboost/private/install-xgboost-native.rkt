@@ -2,38 +2,39 @@
 
 (require (only-in racket/file copy-directory/files delete-directory/files make-directory*)
          (only-in racket/match match)
+         (only-in "native-library.rkt" staged-library-problems)
          (only-in "native-location.rkt"
                   locate-native-library
-                  manifest-problem
+                  missing?
                   native-library-problem
-                  native-location
-                  required-native-version))
+                  override
+                  staged?))
 
 (provide pre-installer)
 
-;; The libraries themselves, and the two directories of a release build.
 (define native-entry #px"^lib(xgbcompat|xgboost|gomp|omp|stdc\\+\\+)\\.|^xgboost([.]libs)?$")
 
 (define (copy-native-libs! source-dir dest-dir)
-  (make-directory* dest-dir)
   (for ([entry (in-list (directory-list source-dir))]
         #:when (regexp-match? native-entry (path->string entry)))
     (define dest (build-path dest-dir entry))
     (delete-directory/files dest #:must-exist? #f)
     (copy-directory/files (build-path source-dir entry) dest)))
 
+(define (warn problem)
+  (eprintf "xgboost: ~a\n" problem))
+
 (define (pre-installer _collections-top-path this-collection-path _user-specific?)
   (define native-libs-dir (build-path this-collection-path "native-libs"))
+  ;; `raco distribute` copies it, even empty, and fails without it.
+  (make-directory* native-libs-dir)
   (define location (locate-native-library native-libs-dir))
-  (define problem
-    (or (native-library-problem location (required-native-version this-collection-path))
-        (match location
-          [(native-location 'package _ _ _ _) (manifest-problem location)]
-          [_ #f])))
+  (define problem (native-library-problem location this-collection-path))
   (match location
-    [(native-location 'missing _ _ _ _) (eprintf "xgboost: ~a\n" problem)]
+    [(? missing?) (warn problem)]
     [_
      #:when problem
      (error 'xgboost "~a" problem)]
-    [(native-location 'override dir _ _ _) (copy-native-libs! dir native-libs-dir)]
+    [(override dir) (copy-native-libs! dir native-libs-dir)]
+    [(? staged?) (for-each warn (staged-library-problems location this-collection-path))]
     [_ (void)]))

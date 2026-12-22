@@ -5,11 +5,13 @@
 (define collection "xgboost")
 (define version "0.2")
 (define native-version "0.2")
+(define native-abi-versions '((1 "0.2")))
 (define deps
   `(("base" #:version "9.0")
     "net-lib"
     "polars"
     "scribble-lib"
+    "threading-lib"
     ("xgboost-x86_64-linux" #:platform "x86_64-linux" #:version ,native-version)
     ("xgboost-x86_64-linux" #:platform "x86_64-linux-natipkg" #:version ,native-version)
     ("xgboost-aarch64-linux" #:platform "aarch64-linux" #:version ,native-version)
@@ -27,4 +29,5 @@
   '(("tests/core-test.rkt" 300)
     ("tests/foreign-booster-test.rkt" 300)
     ("tests/foreign-dmatrix-test.rkt" 300)
+    ("tests/native-test.rkt" 300)
     ("private/lifetime-test.rkt" 300)))

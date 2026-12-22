@@ -18,6 +18,7 @@ for package in xgboost native/xgboost-*; do
 done
 
 echo "--- building the native package ---"
+raco pkg install --batch --auto --skip-installed threading-lib
 racket scripts/release/build.rkt "$dist"
 
 echo "--- installing it, then xgboost ---"

@@ -5,7 +5,8 @@
          (only-in racket/match match match* match-define)
          (only-in racket/port with-output-to-string)
          (only-in racket/string string-prefix? string-split string-trim)
-         (only-in racket/system system*))
+         (only-in racket/system system*)
+         (only-in threading ~>))
 
 (provide (struct-out binary)
          binary-problems
@@ -47,12 +48,14 @@
              [bs (version->list b)])
     (match* (as bs)
       [('() _) #t]
-      [((cons a _) '()) (and (zero? a) (loop (cdr as) '()))]
+      [((cons a as) '()) (and (zero? a) (loop as '()))]
       [((cons a as) (cons b bs)) (or (< a b) (and (= a b) (loop as bs)))])))
 
 (define (leaked-paths bytes)
-  (remove-duplicates (map bytes->string/latin-1
-                          (regexp-match* #px#"/(?:nix/store|home|Users|root)/[A-Za-z0-9._+-]+" bytes))))
+  (~> #px#"/(?:nix/store|home|Users|root)/[A-Za-z0-9._+-]+"
+      (regexp-match* bytes)
+      (map bytes->string/latin-1 _)
+      remove-duplicates))
 
 (define (version-problems versions)
   (for/list ([entry (in-list versions)]
@@ -99,27 +102,29 @@
        (raise-user-error 'gates "~a failed on ~a" tool args)))))
 
 (define (matches rx text)
-  (map string-trim (remove-duplicates (regexp-match* rx text #:match-select cadr))))
+  (~> rx (regexp-match* text #:match-select cadr) remove-duplicates (map string-trim _)))
 
 (define (inspect-elf path)
+  (match-define (cons machine _) (matches #px"Machine:\\s*([^\n]+)" (run "readelf" "-hW" path)))
   (define dynamic (run "readelf" "-dW" path))
   (define versions
-    (for/list ([m (in-list (remove-duplicates
-                            (regexp-match* #px"\\b(GLIBC|GLIBCXX|CXXABI|GCC)_([0-9.]+)\\b"
-                                           (run "readelf" "-VW" path)
-                                           #:match-select cdr)))])
+    (for/list ([m (in-list (~> #px"\\b(GLIBC|GLIBCXX|CXXABI|GCC)_([0-9.]+)\\b"
+                               (regexp-match* (run "readelf" "-VW" path) #:match-select cdr)
+                               remove-duplicates))])
       (match-define (list family version) m)
       (cons family version)))
-  (values (car (matches #px"Machine:\\s*([^\n]+)" (run "readelf" "-hW" path)))
+  (values machine
           (matches #px"\\(NEEDED\\)[^\n]*\\[([^]]+)\\]" dynamic)
           (append-map (lambda (paths) (string-split paths ":"))
                       (matches #px"\\(R(?:UN)?PATH\\)[^\n]*\\[([^]]+)\\]" dynamic))
           versions))
 
 (define (inspect-macho path)
+  (match-define (cons machine _)
+    (matches #px"architecture: (\\S+)" (run "lipo" "-info" path)))
   (define commands (run "otool" "-l" path))
   (define id (matches #px"cmd LC_ID_DYLIB\n[^\n]*\n\\s*name (\\S+)" commands))
-  (values (car (matches #px"architecture: (\\S+)" (run "lipo" "-info" path)))
+  (values machine
           (filter (lambda (library) (not (member library id)))
                   (matches #px"(?m:^\\s+(\\S+) \\(compatibility)" (run "otool" "-L" path)))
           (matches #px"cmd LC_RPATH\n[^\n]*\n\\s*path (\\S+)" commands)

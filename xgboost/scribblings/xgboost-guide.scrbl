@@ -26,7 +26,9 @@ needs glibc 2.17 or later and the system's @tt{libstdc++}.
 
 To use another build of the native library, set the environment variable
 @envvar{XGBOOST_NATIVE_LIB_PATH} to a directory whose @filepath{lib} holds
-@tt{libxgbcompat}.
+@tt{libxgbcompat}. A program made with @exec{raco exe} and
+@exec{raco distribute} carries the library, and obeys the variable too; it does
+not carry that of @tt{polars}, whose manual says how to supply it.
 
 Everything in this guide uses the default high-level module:
 

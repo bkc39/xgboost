@@ -1,12 +1,10 @@
 #lang racket/base
 
-;; racket scripts/release/catalog.rkt CATALOG ZIP ...
-;; writes a package catalog directory that serves the zips by path.
-
 (require (only-in file/sha1 sha1)
          (only-in racket/file make-directory* write-to-file)
          (only-in racket/match match-define)
-         (only-in racket/path file-name-from-path))
+         (only-in racket/path file-name-from-path)
+         (only-in threading ~>))
 
 (define (entry name zip)
   (hash 'name name
@@ -21,5 +19,6 @@
   (define packages (build-path catalog "pkg"))
   (make-directory* packages)
   (for ([zip (in-list zips)])
-    (define name (path->string (path-replace-extension (file-name-from-path zip) #"")))
-    (write-to-file (entry name (simplify-path (path->complete-path zip))) (build-path packages name) #:exists 'truncate)))
+    (define name (~> (file-name-from-path zip) (path-replace-extension #"") path->string))
+    (define source (~> zip path->complete-path simplify-path))
+    (write-to-file (entry name source) (build-path packages name) #:exists 'truncate)))
