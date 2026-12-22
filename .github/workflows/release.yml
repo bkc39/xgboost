@@ -1,7 +1,7 @@
 name: Native packages
 
 # Builds and tests the three native packages. A tag v<native-version> drafts
-# their GitHub Release; AGENTS.md has the steps after it.
+# their GitHub Release; xgboost's own tag tests the published ones. AGENTS.md has the steps after it.
 on:
   pull_request:
     paths:
@@ -26,30 +26,13 @@ env:
   CHECKOUT_REF: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
-  plan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      tag: ${{ steps.plan.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.CHECKOUT_REF }}
-      - uses: Bogdanp/setup-racket@v1.15
-        with:
-          version: "9.0"
-          architecture: x64
-      - id: plan
-        name: The native release this run drafts, if any
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-        run: racket scripts/release/pins.rkt "$TAG" | tee -a "$GITHUB_OUTPUT"
-
   package:
     name: xgboost-${{ matrix.platform }}
-    needs: plan
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # Every platform plans the same.
+    outputs:
+      drafted: ${{ steps.plan.outputs.drafted }}
     strategy:
       fail-fast: false
       matrix:
@@ -58,32 +41,48 @@ jobs:
           - { os: ubuntu-24.04-arm, platform: aarch64-linux, arch: arm64 }
           - { os: macos-latest, platform: aarch64-macosx, arch: arm64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.CHECKOUT_REF }}
-      - uses: Bogdanp/setup-racket@v1.15
+      - uses: Bogdanp/setup-racket@2466913449df77df2bad149d1f2fc4e1ea4795dd # v1.15
         with:
           version: "9.0"
           architecture: ${{ matrix.arch }}
+      - name: Install what the release scripts require
+        run: raco pkg install --batch --auto --scope user threading-lib
+      - name: Test the release scripts
+        run: raco test scripts/release/release-test.rkt
+      - id: plan
+        name: The native release this tag drafts, or the published one it needs
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: racket scripts/release/pins.rkt "$TAG" >>"$GITHUB_OUTPUT"
       - name: Build and gate
+        if: steps.plan.outputs.published == ''
         run: racket scripts/release/build.rkt --platform ${{ matrix.platform }} dist
+      - name: Fetch the published package
+        if: steps.plan.outputs.published != ''
+        run: >-
+          curl -fsSL --retry 3 --create-dirs --output-dir dist --remote-name
+          "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/${{ steps.plan.outputs.published }}/xgboost-${{ matrix.platform }}.zip"
       - name: Install from a file:// catalog and train
         run: scripts/release/test-install.sh dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: xgboost-${{ matrix.platform }}
           path: dist
           if-no-files-found: error
 
   draft:
-    if: needs.plan.outputs.tag != ''
-    needs: [plan, package]
+    if: needs.package.outputs.drafted != ''
+    needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: true
@@ -91,8 +90,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: >-
-          gh release create "$TAG" --draft --verify-tag --title "$TAG"
-          --notes "The native packages of xgboost, with their checksums and manifests."
-          dist/*
+          TAG: ${{ needs.package.outputs.drafted }}
+        run: scripts/release/draft.sh "$TAG" dist

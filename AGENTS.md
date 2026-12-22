@@ -108,6 +108,7 @@ With a Racket that is not Nix's, and docker on Linux:
 ```bash
 scripts/test-local.sh       # install the checkout, raco test, the examples
 scripts/pkg-build-test.sh   # the same with pkg-build's `raco test --drdr`
+raco pkg install --auto --skip-installed threading-lib  # the release scripts use it
 racket scripts/release/build.rkt dist && scripts/release/test-install.sh dist
                             # install from a file:// catalog, as users do
 ```
@@ -151,12 +152,13 @@ in sub-collection modules (target ≤ 500 lines/file).
   tests live in `module+ test` submodules.
 - `xgboost/private/native-location.rkt` - finds the native library, in the order
   `$XGBOOST_NATIVE_LIB_PATH/lib`, `xgboost/native-libs/`, the platform package;
-  words every message about a missing, broken or mismatched one; checks a
-  package against its `manifest.rktd`.
+  words every message about a missing, broken or mismatched one. In an
+  executable of `raco exe`, the package is the one it was built with.
 - `xgboost/private/native-library.rkt` - loads it and checks `xgb_abi_version`.
 - `xgboost/private/install-xgboost-native.rkt` - the pre-installer: copies the
-  libraries of `$XGBOOST_NATIVE_LIB_PATH/lib` into `native-libs/`, or refuses a
-  platform package that does not match its manifest.
+  libraries of `$XGBOOST_NATIVE_LIB_PATH/lib` into `native-libs/`, refuses a
+  platform package older than `native-version`, and warns when a library staged
+  in `native-libs/` shadows the package or has another ABI version.
 - `xgboost/examples/NN-name.rkt` - literate `scribble/lp2` programs woven into
   the Examples chapter; each exports a `run-example` thunk and does no top-level
   work. The runner (`module+ main`) and RackUnit checks (`module+ test`) live in
@@ -200,25 +202,45 @@ makes the real ones:
 - `gates.rkt` checks each binary's glibc, libstdc++ and macOS floor, needed
   libraries, rpaths and size, and the shim for build paths; loading
   `xgboost/foreign/raw` then checks the ABI version and every export.
-- `manifest.rktd` records the source commit, the pins and every file's sha256.
+- `manifest.rktd` records the source commit, the pins and every file's sha256,
+  for the record: nothing reads it, as `raco pkg` checks the zip's checksum.
 
 To move to another XGBoost, change every pin together, and the `xgboost` that
-`flake.lock` gives the dev shell. Bump `XGB_ABI_VERSION` (`cpp/`) and
-`abi-version` (`native-library.rkt`) with every change to the exported functions.
+`flake.lock` gives the dev shell.
+
+### The ABI version
+
+Every change to the exported functions makes a new ABI version. In one commit:
+
+1. bump `XGB_ABI_VERSION` (`cpp/`) and `abi-version` (`native-library.rkt`);
+2. bump `native-version` (`xgboost/info.rkt`) and the three `native/*/info.rkt`;
+3. add `(<abi> "<native-version>")` to the end of `native-abi-versions`
+   (`xgboost/info.rkt`), which lists the first native version of each ABI.
+
+`release-test.rkt` and the build fail when these disagree. A native package may
+be newer than `native-version`, never older; the ABI version, checked at load,
+decides whether a newer one fits.
 
 ### Releasing
 
 1. Set the same new version in `native-version` (`xgboost/info.rkt`) and in the
    three `native/*/info.rkt`; merge.
 2. Tag that commit `v<native-version>` and push the tag. `release.yml` builds,
-   gates and installs the three packages and drafts a GitHub Release.
+   gates and installs the three packages and drafts a GitHub Release. Running it
+   again replaces the draft's files; it refuses to touch a published release.
 3. The owner publishes the draft.
 4. On pkgs.racket-lang.org, point each `xgboost-<platform>` at
    `https://github.com/bkc39/xgboost/releases/download/v<native-version>/xgboost-<platform>.zip`,
    and only then `xgboost` at the tag
    (`https://github.com/bkc39/xgboost.git?path=xgboost#v<native-version>`).
 
-A release of `xgboost` alone keeps `native-version`; its tag drafts nothing.
+With a new ABI version no order of step 4 is safe: the published `xgboost`
+refuses the new native packages at load, and the new `xgboost` does not install
+with the old ones. Make the four edits back to back, natives first; who installs
+or updates in between runs `raco pkg update` once more.
+
+A release of `xgboost` alone keeps `native-version`. Its tag drafts nothing:
+`release.yml` installs it with the published native packages instead.
 
 ## Nix Notes
 
