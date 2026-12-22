@@ -3,6 +3,7 @@
 (require (only-in ffi/unsafe _fun _int ffi-lib get-ffi-obj)
          (only-in racket/match match)
          (only-in "cuda-library.rkt" load-cuda-library warn-of-bad-device)
+         (only-in "loader.rkt" dlopen)
          (only-in "native-location.rkt"
                   fetched
                   library-dir
@@ -30,7 +31,7 @@
   (and query (query)))
 
 (define (system-libstdc++?)
-  (and (ffi-lib "libstdc++" '("6") #:fail (lambda () #f)) #t))
+  (and (dlopen "libstdc++.so.6") #t))
 
 (define (libstdc++-fallback dir #:system? [system? system-libstdc++?])
   (define bundled (build-path dir "fallback" "libstdc++.so.6"))
@@ -40,7 +41,7 @@
 (define (load-libstdc++-fallback! dir)
   (define bundled (libstdc++-fallback dir))
   (when bundled
-    (ffi-lib bundled #:fail void)))
+    (dlopen bundled)))
 
 (define (open-library location)
   (with-handlers ([exn:fail? (lambda (e) (unloadable-message location (exn-message e)))])
