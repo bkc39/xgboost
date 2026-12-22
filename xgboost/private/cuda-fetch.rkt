@@ -27,72 +27,75 @@
          (only-in "file-sha256.rkt" file-sha256))
 
 (provide connect-timeout
+         download-timeout
          fetch-cuda-library
          intact-cuda-dir
-         lock-timeout
          read-timeout)
 
 (define connect-timeout (make-parameter 30))
 
 (define read-timeout (make-parameter 60))
 
-(define lock-timeout (make-parameter 1800))
-
-(define (fail message . arguments)
-  (raise (exn:fail (apply format message arguments) (current-continuation-marks))))
-
-(define (call-with-deadline seconds thunk late)
-  (define results (make-channel))
-  (thread (lambda ()
-            (channel-put results
-                         (with-handlers ([exn:fail? values])
-                           (call-with-values thunk list)))))
-  (match (sync/timeout seconds results)
-    [#f (late)]
-    [(? exn:fail? e) (raise e)]
-    [opened (apply values opened)]))
+;; 95 MB in it takes 27 kB/s.
+(define download-timeout (make-parameter 3600))
 
 (define (open-wheel url host)
   (define-values (in headers)
-    (call-with-deadline
-     (connect-timeout)
-     (lambda ()
-       (parameterize ([current-https-protocol 'secure])
-         (get-pure-port/headers (string->url url) #:redirections 5 #:status? #t)))
-     (lambda () (fail "~a did not answer within ~a s" host (connect-timeout)))))
+    (parameterize ([current-https-protocol 'secure])
+      (get-pure-port/headers (string->url url) #:redirections 5 #:status? #t)))
   (match (regexp-match #rx"^HTTP/[0-9.]+ ([0-9]+)" headers)
     [(list _ "200") in]
-    [(list _ code) (fail "~a answered HTTP ~a" host code)]
-    [#f (fail "~a did not answer in HTTP" host)]))
+    [(list _ code) (error 'download "~a answered HTTP ~a" host code)]
+    [#f (error 'download "~a did not answer in HTTP" host)]))
+
+(define (open-wheel-in-time url host)
+  (define opened (make-channel))
+  (thread (lambda ()
+            (channel-put opened
+                         (with-handlers ([exn:fail? values])
+                           (open-wheel url host)))))
+  (match (sync/timeout (connect-timeout) opened)
+    [#f (error 'download "~a did not answer within ~a s" host (connect-timeout))]
+    [(? exn:fail? e) (raise e)]
+    [in in]))
 
 ;; Stops past the pinned size, for the sake of the disk.
 (define (copy-wheel in out host)
   (define buffer (make-bytes 65536))
+  (define deadline (alarm-evt (+ (current-inexact-milliseconds) (* 1000 (download-timeout)))))
   (let loop ([left (cuda-wheel-size (current-cuda-wheel))])
-    (match (and (sync/timeout (read-timeout) in) (read-bytes-avail! buffer in))
-      [#f (fail "~a sent nothing for ~a s" host (read-timeout))]
-      [(? eof-object?) (void)]
-      [count
-       (write-bytes buffer out 0 count)
-       (when (>= left count)
-         (loop (- left count)))])))
+    (match (sync/timeout (read-timeout) in deadline)
+      [#f (error 'download "~a sent nothing for ~a s" host (read-timeout))]
+      [ready
+       #:when (eq? ready deadline)
+       (error 'download "~a did not send the whole file within ~a s" host (download-timeout))]
+      [_
+       (match (read-bytes-avail! buffer in)
+         [(? eof-object?) (void)]
+         [count
+          (write-bytes buffer out 0 count)
+          (when (>= left count)
+            (loop (- left count)))])])))
 
 (define (download! url host file)
   (call-with-custodian
    (lambda ()
-     (define in (open-wheel url host))
+     (define in (open-wheel-in-time url host))
      (call-with-output-file* file (lambda (out) (copy-wheel in out host))))))
 
 (define (check-download file host)
   (define wheel (current-cuda-wheel))
   (define size (file-size file))
   (unless (= size (cuda-wheel-size wheel))
-    (fail "the download from ~a has ~a bytes, not ~a" host size (cuda-wheel-size wheel)))
+    (error 'download "the file from ~a has ~a bytes, not ~a" host size (cuda-wheel-size wheel)))
   (define sha256 (file-sha256 file))
   (unless (equal? sha256 (cuda-wheel-sha256 wheel))
-    (fail "the download from ~a has sha256 ~a, not ~a" host sha256 (cuda-wheel-sha256 wheel))))
+    (error 'download
+           "the file from ~a has sha256 ~a, not ~a"
+           host
+           sha256
+           (cuda-wheel-sha256 wheel))))
 
-;; Only the pinned members are written, to their pinned places.
 (define (unpack! file dir)
   (define directory (read-zip-directory file))
   (for ([member (in-list (cuda-wheel-members (current-cuda-wheel)))])
@@ -131,22 +134,18 @@
                     (rename-file-or-directory part dir)))
   (printf "xgboost: installed the CUDA library in ~a\n" dir))
 
+;; The holder's own limits, or its end, free the lock.
 (define (call-with-lock lock proc)
-  (define deadline (+ (current-inexact-milliseconds) (* 1000 (lock-timeout))))
-  (let retry ([announced? #f])
-    (call-with-file-lock/timeout
-     #f
-     'exclusive
-     proc
-     (lambda ()
-       (when (> (current-inexact-milliseconds) deadline)
-         (fail "another download still holds ~a after ~a s" lock (lock-timeout)))
-       (unless announced?
-         (displayln "xgboost: waiting for another download of the CUDA library")
-         (flush-output))
-       (retry #t))
-     #:lock-file lock
-     #:max-delay 1)))
+  (call-with-file-lock/timeout #f
+                               'exclusive
+                               proc
+                               (lambda ()
+                                 (displayln
+                                  "xgboost: waiting for another download of the CUDA library")
+                                 (flush-output)
+                                 (call-with-lock lock proc))
+                               #:lock-file lock
+                               #:max-delay 10))
 
 (define (intact-cuda-dir roots)
   (find-cuda-dir roots
