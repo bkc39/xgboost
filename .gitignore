@@ -23,4 +23,5 @@ plans/
 /scribble*.js
 /doc-site.*
 /doc/
+/dist/
 .racket-user-cuda/

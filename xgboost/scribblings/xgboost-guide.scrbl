@@ -18,10 +18,15 @@ Install from the Racket package catalog:
 
 @commandline{raco pkg install xgboost}
 
-The package ships a prebuilt native library and selects the right one for your
-platform at install time; on Linux it prefers a CUDA-enabled build when one is
-available and falls back to the CPU build otherwise. No XGBoost installation of
-your own is required.
+This also installs the native package for your platform:
+@tt{xgboost-x86_64-linux}, @tt{xgboost-aarch64-linux} or
+@tt{xgboost-aarch64-macosx} (macOS 12 or later). It holds the XGBoost project's
+own CPU build, so no XGBoost installation of your own is required. On Linux it
+needs glibc 2.17 or later and the system's @tt{libstdc++}.
+
+To use another build of the native library, set the environment variable
+@envvar{XGBOOST_NATIVE_LIB_PATH} to a directory whose @filepath{lib} holds
+@tt{libxgbcompat}.
 
 Everything in this guide uses the default high-level module:
 

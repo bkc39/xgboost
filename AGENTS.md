@@ -29,7 +29,7 @@ The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and 
   - `compile`: `raco make` of the package, tests and examples.
   - `resyntax`: `scripts/resyntax-gate.sh`, files changed since the merge-base with `origin/master`.
   - `review`: `scripts/review-gate.sh`, the pinned `raco-review`.
-  - `gate-scripts`: `scripts/test-gates.sh`, regression cases for the two gate scripts above.
+  - `gate-scripts`: `scripts/test-gates.sh`, regression cases for the two gate scripts above and for `scripts/release/`.
   - `test`: `raco test xgboost/`.
   - `docs`: `scripts/docs-gate.sh`, `raco setup` as the catalog runs it; fails on any Scribble warning.
   - `check`: `nix flake check` (manual, `raco review`, no email addresses).
@@ -82,21 +82,8 @@ The `Nix checks` workflow runs `resyntax analyze` as a CI gate (the
 `resyntax` job): a pull request fails if Resyntax reports any suggestion, so
 run `resyntax fix` before pushing.
 
-`scripts/build-so.sh` builds the native library and stages it under
-`xgboost/native-libs/candidates/<platform>/`. After running it, a plain
-`raco pkg install` works without Nix:
-
-```bash
-./scripts/build-so.sh linux          # → candidates/linux-cpu/
-./scripts/build-so.sh linux-cuda     # → candidates/linux-cuda/  (x86_64 only)
-./scripts/build-so.sh darwin         # → candidates/darwin/
-
-# Then install the Racket package (pre-installer picks the right candidate):
-raco pkg install --name xgboost ./xgboost
-```
-
-On Linux the pre-installer prefers a CUDA candidate if present, then falls back
-to the CPU one.
+`scripts/install-checkout.sh` installs the checkout without Nix, with a native
+package built from it (see "Native packages").
 
 The default `nix build` runs both `raco test ./xgboost/` and the example
 harnesses under `xgboost/examples/test/` (every `xgboost/examples/NN-name.rkt`
@@ -116,26 +103,14 @@ nix build          # builds cpp, installs pkg, runs raco test + examples
 
 ### raco catalog simulation (pre-submission check)
 
-This reproduces what the Racket package catalog does: fresh install from
-candidates, no Nix environment, no XGBOOST_NATIVE_LIB_PATH.
+With a Racket that is not Nix's, and docker on Linux:
 
 ```bash
-# Start from a clean slate inside nix develop (provides racket)
-nix develop --command bash -c "
-  raco pkg remove xgboost 2>/dev/null || true
-  rm -f xgboost/native-libs/libxgbcompat.* \
-        xgboost/native-libs/libxgboost.*   \
-        xgboost/native-libs/libgomp.so.1
-  raco pkg install --name xgboost ./xgboost
-  raco test xgboost/
-  raco test xgboost/examples/test/
-"
+scripts/test-local.sh       # install the checkout, raco test, the examples
+scripts/pkg-build-test.sh   # the same with pkg-build's `raco test --drdr`
+racket scripts/release/build.rkt dist && scripts/release/test-install.sh dist
+                            # install from a file:// catalog, as users do
 ```
-
-The pre-installer reads from `native-libs/candidates/<platform>/` and copies
-the `.so` files into `native-libs/` — this is the path that `raco pkg install`
-from the catalog would follow. Tests must pass with no Nix store paths on
-`LD_LIBRARY_PATH`.
 
 ### CUDA examples (requires physical NVIDIA GPU)
 
@@ -174,7 +149,14 @@ in sub-collection modules (target ≤ 500 lines/file).
   bindings).
 - `xgboost/tests/*.rkt` - cross-cutting integration tests; module-local unit
   tests live in `module+ test` submodules.
-- `xgboost/private/install-xgboost-native.rkt` - copies `libxgbcompat.*` from `$XGBOOST_NATIVE_LIB_PATH/lib` into `native-libs/`.
+- `xgboost/private/native-location.rkt` - finds the native library, in the order
+  `$XGBOOST_NATIVE_LIB_PATH/lib`, `xgboost/native-libs/`, the platform package;
+  words every message about a missing, broken or mismatched one; checks a
+  package against its `manifest.rktd`.
+- `xgboost/private/native-library.rkt` - loads it and checks `xgb_abi_version`.
+- `xgboost/private/install-xgboost-native.rkt` - the pre-installer: copies the
+  libraries of `$XGBOOST_NATIVE_LIB_PATH/lib` into `native-libs/`, or refuses a
+  platform package that does not match its manifest.
 - `xgboost/examples/NN-name.rkt` - literate `scribble/lp2` programs woven into
   the Examples chapter; each exports a `run-example` thunk and does no top-level
   work. The runner (`module+ main`) and RackUnit checks (`module+ test`) live in
@@ -189,9 +171,6 @@ example-backed E2E test in the same change set unless that is impractical.
 
 ```bash
 # Build CUDA-enabled .so and install to xgboost/native-libs/
-./scripts/build-so.sh linux-cuda
-# or equivalently:
-nix build .#cpp-cuda
 nix run .#copy-native-libs-cuda
 
 # Enter the CUDA dev shell
@@ -204,6 +183,42 @@ racket xgboost/examples/test/25-cuda-classification.rkt
 
 CUDA examples check availability via `xgboost-build-info` (JSON key `USE_CUDA`) and skip
 gracefully on CPU-only builds. They are NOT in the default `nix build` test suite.
+
+## Native packages
+
+`native/xgboost-{x86_64-linux,aarch64-linux,aarch64-macosx}` are the sources of
+the packages `xgboost/info.rkt` depends on by `#:platform`. A checkout's have no
+binaries: the dev shell and the Nix builds link or copy them to satisfy the
+dependency, and load `$XGBOOST_NATIVE_LIB_PATH`. `scripts/release/build.rkt`
+makes the real ones:
+
+- XGBoost is not compiled. `scripts/release/pins.rktd` pins upstream's PyPI
+  wheels (CPU, manylinux2014 and macOS 12), the sdist whose headers the shim is
+  built against, and conda-forge's `libomp` for macOS, each by url, sha256 and
+  size. Their files are packaged byte for byte, in the layout their rpaths expect.
+- `libxgbcompat` is built by `build-shim.sh`, in the pinned manylinux image on Linux.
+- `gates.rkt` checks each binary's glibc, libstdc++ and macOS floor, needed
+  libraries, rpaths and size, and the shim for build paths; loading
+  `xgboost/foreign/raw` then checks the ABI version and every export.
+- `manifest.rktd` records the source commit, the pins and every file's sha256.
+
+To move to another XGBoost, change every pin together, and the `xgboost` that
+`flake.lock` gives the dev shell. Bump `XGB_ABI_VERSION` (`cpp/`) and
+`abi-version` (`native-library.rkt`) with every change to the exported functions.
+
+### Releasing
+
+1. Set the same new version in `native-version` (`xgboost/info.rkt`) and in the
+   three `native/*/info.rkt`; merge.
+2. Tag that commit `v<native-version>` and push the tag. `release.yml` builds,
+   gates and installs the three packages and drafts a GitHub Release.
+3. The owner publishes the draft.
+4. On pkgs.racket-lang.org, point each `xgboost-<platform>` at
+   `https://github.com/bkc39/xgboost/releases/download/v<native-version>/xgboost-<platform>.zip`,
+   and only then `xgboost` at the tag
+   (`https://github.com/bkc39/xgboost.git?path=xgboost#v<native-version>`).
+
+A release of `xgboost` alone keeps `native-version`; its tag drafts nothing.
 
 ## Nix Notes
 
