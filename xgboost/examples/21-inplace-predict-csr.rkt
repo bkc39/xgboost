@@ -6,7 +6,7 @@
 
 @section[#:tag "ex-inplace-csr"]{In-place prediction (CSR)}
 
-@racket[predict-from-csr] serves predictions directly from a CSR sparse layout
+@racket[inplace-predict-csr] serves predictions directly from a CSR sparse layout
 --- an @racket[indptr] / @racket[indices] / @racket[values] triple --- without
 building a @tech{DMatrix}. Here the rows happen to be dense, so the result must
 match the DMatrix path exactly.
@@ -34,18 +34,18 @@ trained booster, and an approximate equality:
          (for/and ([i (in-range (f32vector-length a))])
            (< (abs (- (f32vector-ref a i) (f32vector-ref b i))) 1e-4))))
   (define (make-trained)
-    (define dtrain (make-dmatrix dense-features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
+    (define dtrain (dmatrix dense-features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
     (values (train dtrain #:objective "reg:squarederror"
                    #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 20)
             dtrain))]
 
 @chunk[<r21-run>
 (define (run-example)
-  (define-values (booster dtrain) (make-trained))
-  (define dmatrix-preds (predict booster dtrain #:as 'f32vector))
+  (define-values (model dtrain) (make-trained))
+  (define dmatrix-preds (predict model dtrain #:as 'f32vector))
   (define inplace-preds
-    (predict-from-csr booster csr-indptr csr-indices dense-features 3
-                      #:missing -1.0 #:as 'f32vector))
+    (inplace-predict-csr model csr-indptr csr-indices dense-features 3
+                         #:missing -1.0 #:as 'f32vector))
   (hash 'prediction-count (f32vector-length inplace-preds)
         'matches-dmatrix? (f32vector~= inplace-preds dmatrix-preds)))]
 

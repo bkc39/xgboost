@@ -60,7 +60,7 @@ bounds via the two info fields:
         (f32vector-set! features (+ (* i ncol) j) (exact->inexact v)))
       (f32vector-set! lower i (ex-lower x))
       (f32vector-set! upper i (ex-upper x)))
-    (define dm (make-dmatrix features #:nrow n #:ncol ncol))
+    (define dm (dmatrix features #:nrow n #:ncol ncol))
     (dmatrix-set-label-lower-bound! dm lower)
     (dmatrix-set-label-upper-bound! dm upper)
     dm)]
@@ -87,7 +87,7 @@ counts, and the per-row predictions:
   (define history
     (for/list ([iter (in-range 100)])
       (booster-update-one-iter! b iter dtrain)
-      (parse-eval-line (eval-one-iter b iter eval-set))))
+      (parse-eval-line (booster-eval-one-iter b iter eval-set))))
   (define preds (predict b dtest #:as 'f32vector))
   (define n-test (length test-set))
   (define rows

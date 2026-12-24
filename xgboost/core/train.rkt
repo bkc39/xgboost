@@ -16,7 +16,7 @@
          booster-set-param!
          booster-update-one-iter!
          booster-train-one-iter!
-         eval-one-iter)
+         booster-eval-one-iter)
 
 (define (param-key->string k)
   (cond
@@ -101,7 +101,7 @@
                                    (sequence->f32vector 'booster-train-one-iter! grad)
                                    (sequence->f32vector 'booster-train-one-iter! hess)))
 
-(define (eval-one-iter b iter evals)
+(define (booster-eval-one-iter b iter evals)
   (foreign:booster-eval-one-iter
    b
    iter

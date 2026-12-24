@@ -26,10 +26,10 @@
          ;; DataFrame predicates for the polars bridge contracts.
          (only-in polars dataframe? series?)
          "core/global.rkt"
-         ;; make-dmatrix/train/predict are wrapped below to accept a polars
+         ;; dmatrix/train/predict are wrapped below to accept a polars
          ;; DataFrame anywhere a DMatrix is expected; rename-in passes every
          ;; other identifier from these modules through unchanged.
-         (rename-in "core/dmatrix.rkt" [make-dmatrix core:make-dmatrix])
+         (rename-in "core/dmatrix.rkt" [dmatrix core:dmatrix])
          "core/dataframe.rkt"
          "core/booster.rkt"
          (rename-in "core/predict.rkt" [predict core:predict])
@@ -40,10 +40,10 @@
  (contract-out
   [xgboost-version (-> string?)]
   [xgboost-build-info (-> string?)]
-  [xgboost-get-global-config (-> string?)]
+  [xgboost-global-config (-> string?)]
   [xgboost-set-global-config! (-> string? void?)]
   [xgboost-register-log-callback! (-> (or/c #f (-> string? any/c)) void?)]
-  [make-dmatrix
+  [dmatrix
    (->* (any/c)
         (#:nrow (or/c #f exact-positive-integer?)
          #:ncol (or/c #f exact-positive-integer?)
@@ -51,19 +51,19 @@
          #:labels (or/c #f any/c)
          #:weights (or/c #f any/c))
         dmatrix?)]
-  [make-dmatrix-from-csr
+  [csr->dmatrix
    (->* (u64vector? u32vector? f32vector? exact-positive-integer?)
         (real?)
         dmatrix?)]
-  [make-dmatrix-from-csc
+  [csc->dmatrix
    (->* (u64vector? u32vector? f32vector? exact-positive-integer?)
         (real?)
         dmatrix?)]
-  [make-dmatrix-from-columnar
+  [columns->dmatrix
    (->* ((listof f32vector?))
         (real?)
         dmatrix?)]
-  [make-dmatrix-from-uri
+  [uri->dmatrix
    (->* ((or/c path-string? string?))
         (#:format (or/c #f "libsvm" "csv")
          #:silent? any/c)
@@ -135,7 +135,7 @@
          #:feature-names (or/c #f (listof string?))
          #:config (or/c #f string?))
         (hash/c symbol? any/c))]
-  [predict-from-dense
+  [inplace-predict
    (->* (booster? any/c)
         (#:nrow (or/c #f exact-positive-integer?)
          #:ncol (or/c #f exact-positive-integer?)
@@ -145,7 +145,7 @@
          #:iteration-end exact-nonnegative-integer?
          #:as (or/c 'list 'f32vector))
         (or/c (listof real?) f32vector?))]
-  [predict-from-csr
+  [inplace-predict-csr
    (->* (booster? u64vector? u32vector? f32vector? exact-positive-integer?)
         (#:missing real?
          #:output (or/c 'value 'margin 'contribs 'approx-contribs
@@ -153,7 +153,7 @@
          #:iteration-end exact-nonnegative-integer?
          #:as (or/c 'list 'f32vector))
         (or/c (listof real?) f32vector?))]
-  [predict-from-columnar
+  [inplace-predict-columns
    (->* (booster? (listof f32vector?))
         (#:missing real?
          #:output (or/c 'value 'margin 'contribs 'approx-contribs
@@ -191,12 +191,12 @@
         (or/c (listof real?) f32vector?))]
   [save-model (-> booster? path-string? void?)]
   [load-model (-> path-string? booster?)]
-  [make-booster (-> booster?)]
-  [save-model-to-bytes (->* (booster?) (#:format (or/c "json" "ubj")) bytes?)]
-  [load-model-from-bytes (-> bytes? booster?)]
-  [eval-one-iter (-> booster? exact-integer?
-                     (listof (cons/c string? dmatrix?))
-                     string?)]
+  [booster (-> booster?)]
+  [booster->model-bytes (->* (booster?) (#:format (or/c "json" "ubj")) bytes?)]
+  [model-bytes->booster (-> bytes? booster?)]
+  [booster-eval-one-iter (-> booster? exact-integer?
+                             (listof (cons/c string? dmatrix?))
+                             string?)]
   [booster-cache (-> booster? (listof dmatrix?))]
   [parse-eval-line (-> string? (hash/c string? real?))]
   [cuda-available? (-> boolean?)])
@@ -206,29 +206,29 @@
 ;; ---------------------------------------------------------------------------
 ;; DataFrame-aware facade wrappers
 ;;
-;; The public make-dmatrix/train/predict accept a polars DataFrame anywhere a
+;; The public dmatrix/train/predict accept a polars DataFrame anywhere a
 ;; DMatrix is expected, delegating to the core/dataframe.rkt bridge.  Dispatch
 ;; lives here at the facade (not in core/dmatrix.rkt) to keep the core require
 ;; graph one-directional: dataframe.rkt already requires dmatrix.rkt, so a
 ;; reverse dependency would form a cycle.
 
-(define (make-dmatrix data
-                      #:nrow [nrow #f]
-                      #:ncol [ncol #f]
-                      #:missing [missing +nan.0]
-                      #:labels [labels #f]
-                      #:weights [weights #f])
+(define (dmatrix data
+                 #:nrow [nrow #f]
+                 #:ncol [ncol #f]
+                 #:missing [missing +nan.0]
+                 #:labels [labels #f]
+                 #:weights [weights #f])
   (if (dataframe? data)
       (dataframe->dmatrix data
                           #:labels labels
                           #:weights weights
                           #:missing missing)
-      (core:make-dmatrix data
-                         #:nrow nrow
-                         #:ncol ncol
-                         #:missing missing
-                         #:labels labels
-                         #:weights weights)))
+      (core:dmatrix data
+                    #:nrow nrow
+                    #:ncol ncol
+                    #:missing missing
+                    #:labels labels
+                    #:weights weights)))
 
 ;; #:labels names the label column (or supplies a label sequence) when `data`
 ;; is a DataFrame; it is ignored on the DMatrix path, where labels already
@@ -277,11 +277,11 @@
 (module+ main
   (printf "xgboost version: ~a\n" (xgboost-version))
   (define dtrain
-    (make-dmatrix '((1.0 2.0 0.5)
-                    (2.0 1.0 1.5)
-                    (3.0 0.5 0.0)
-                    (0.5 3.0 2.0))
-                  #:labels '(3.5 3.5 6.5 2.0)))
+    (dmatrix '((1.0 2.0 0.5)
+               (2.0 1.0 1.5)
+               (3.0 0.5 0.0)
+               (0.5 3.0 2.0))
+             #:labels '(3.5 3.5 6.5 2.0)))
   (define b
     (train dtrain
            #:objective "reg:squarederror"
@@ -321,16 +321,16 @@
            #:verbosity 0
            #:rounds 5))
 
-  (test-case "make-dmatrix dispatches on DataFrame"
-    (define dm (make-dmatrix df #:labels "y"))
+  (test-case "dmatrix dispatches on DataFrame"
+    (define dm (dmatrix df #:labels "y"))
     (check-equal? (dmatrix-rows dm) 4)
     (check-equal? (dmatrix-cols dm) 3 "label column excluded from features")
     (check-equal? (dmatrix-label dm) ys))
 
   (test-case "train/predict on a DataFrame match the explicit DMatrix path"
-    (define dm (make-dmatrix rows #:labels ys))
+    (define dm (dmatrix rows #:labels ys))
     (define b-dm (fit dm))
-    (define b-df (fit (make-dmatrix df #:labels "y")))
+    (define b-df (fit (dmatrix df #:labels "y")))
     ;; The two boosters are trained on identical data, so predictions agree
     ;; whether the input is a DMatrix or a (label-free) DataFrame.
     (define p-dm (predict b-dm dm))
@@ -346,5 +346,5 @@
                             #:eta 0.2
                             #:verbosity 0
                             #:rounds 5))
-    (define b-explicit (fit (make-dmatrix df #:labels "y")))
+    (define b-explicit (fit (dmatrix df #:labels "y")))
     (check-equal? (predict b-direct feat-df) (predict b-explicit feat-df))))

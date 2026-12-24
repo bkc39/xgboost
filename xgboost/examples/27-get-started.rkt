@@ -56,19 +56,19 @@ for reproducibility:
   (define-values (X-train X-test y-train y-test)
     (train-test-split X y #:test-size 0.2 #:seed 42))]
 
-@bold{Fit and predict.} @racket[make-dmatrix] accepts the row lists directly;
+@bold{Fit and predict.} @racket[dmatrix] accepts the row lists directly;
 two shallow rounds with @racket[#:eta] @racket[1.0] are plenty for iris:
 
 @chunk[<r27-fit>
   (define bst
-    (train (make-dmatrix X-train #:labels y-train)
+    (train (dmatrix X-train #:labels y-train)
            #:num-class 3
            #:objective "multi:softmax"
            #:max-depth 2
            #:eta 1.0
            #:verbosity 0
            #:rounds 2))
-  (define preds (predict bst (make-dmatrix X-test)))]
+  (define preds (predict bst (dmatrix X-test)))]
 
 @racket[run-example] returns the training size, the predictions, and the test
 accuracy. The harness @filepath{test/27-get-started.rkt} prints a one-line

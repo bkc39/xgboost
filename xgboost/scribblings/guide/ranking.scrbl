@@ -26,8 +26,8 @@ per query (the rows must already be laid out query-by-query):
 
 (code:comment "12 rows = three queries of four documents each")
 (define dranking
-  (make-dmatrix features #:nrow 12 #:ncol 3
-                #:labels '(0 1 2 3   0 1 2 3   0 1 2 3)))
+  (dmatrix features #:nrow 12 #:ncol 3
+           #:labels '(0 1 2 3   0 1 2 3   0 1 2 3)))
 
 (dmatrix-set-group! dranking '(4 4 4))
 ]

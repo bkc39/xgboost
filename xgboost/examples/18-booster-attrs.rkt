@@ -19,7 +19,7 @@ keys with @racket[booster-attr-names], then removes one with
 
 @chunk[<r18-run>
 (define (run-example)
-  (define b (make-booster))
+  (define b (booster))
   (booster-set-attr! b "owner" "racket")
   (booster-set-attr! b "purpose" "example")
   (define before-delete

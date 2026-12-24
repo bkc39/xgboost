@@ -28,13 +28,13 @@ CPU-only builds.
 (define labels (f32vector 0.0 1.0 0.0 1.0 0.0 1.0 0.0 1.0 0.0 1.0))
 
 (define (run-example)
-  (define dtrain (make-dmatrix features #:nrow 10 #:ncol 4 #:labels labels))
-  (define booster
+  (define dtrain (dmatrix features #:nrow 10 #:ncol 4 #:labels labels))
+  (define model
     (train dtrain
            #:objective "binary:logistic"
            #:params '((device . "cuda") (tree_method . "hist"))
            #:max-depth 3 #:eta 0.3 #:verbosity 0 #:rounds 30))
-  (define probs (predict booster dtrain #:as 'f32vector))
+  (define probs (predict model dtrain #:as 'f32vector))
   (define n (f32vector-length labels))
   (define correct
     (for/sum ([i (in-range n)])

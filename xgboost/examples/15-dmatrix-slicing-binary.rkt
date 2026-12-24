@@ -9,7 +9,7 @@
 
 @racket[dmatrix-slice] selects a subset of rows (by index, in the order given),
 and @racket[dmatrix-save-binary!] writes a DMatrix to XGBoost's fast binary
-format that @racket[make-dmatrix-from-uri] reads back. This example slices rows
+format that @racket[uri->dmatrix] reads back. This example slices rows
 @racket['(2 0)] from a @tt{3×2} matrix --- reordering them --- then saves and
 reloads the slice.
 
@@ -24,8 +24,8 @@ reloads the slice.
 @chunk[<r15-run>
 (define (run-example)
   (define dm
-    (make-dmatrix (f32vector 1.0 2.0  3.0 4.0  5.0 6.0)
-                  #:nrow 3 #:ncol 2 #:missing -1.0))
+    (dmatrix (f32vector 1.0 2.0  3.0 4.0  5.0 6.0)
+             #:nrow 3 #:ncol 2 #:missing -1.0))
   (define sliced (dmatrix-slice dm '(2 0)))
   (define sliced-values (dmatrix->list sliced))
   (define tmp (make-temporary-file "xgboost-dmatrix-~a.buffer"))
@@ -35,7 +35,7 @@ reloads the slice.
       void
       (lambda ()
         (dmatrix-save-binary! sliced tmp)
-        (define loaded (make-dmatrix-from-uri tmp))
+        (define loaded (uri->dmatrix tmp))
         (hash 'rows (dmatrix-rows loaded) 'cols (dmatrix-cols loaded)
               'values (dmatrix->list loaded)))
       (lambda () (when (file-exists? tmp) (delete-file tmp)))))

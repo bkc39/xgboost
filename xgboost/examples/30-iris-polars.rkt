@@ -11,7 +11,7 @@
 This mirrors XGBoost's
 @hyperlink["https://xgboost.readthedocs.io/en/release_3.2.0/get_started.html"]{Python
 Getting Started}, but reads the data with @racketmodname[polars] and trains
-straight off the @tech{DataFrame}: @racket[make-dmatrix], @racket[train], and
+straight off the @tech{DataFrame}: @racket[dmatrix], @racket[train], and
 @racket[predict] all accept a Polars @racket[dataframe?] anywhere a
 @tech{DMatrix} is expected (see @racket[dataframe->dmatrix]).
 

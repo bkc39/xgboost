@@ -68,7 +68,7 @@ species) goes to test --- a deterministic, class-balanced 120/30 split:
       (for ([v (in-list (car row))] [j (in-naturals)])
         (f32vector-set! features (+ (* i ncol) j) (exact->inexact v)))
       (f32vector-set! labels i (exact->inexact (cdr row))))
-    (values (make-dmatrix features #:nrow n #:ncol ncol #:labels labels) labels))]
+    (values (dmatrix features #:nrow n #:ncol ncol #:labels labels) labels))]
 
 @bold{The run.} Set up the booster with both matrices watched, iterate while
 collecting @racket["mlogloss"] history, then predict on the test set, take the
@@ -81,7 +81,7 @@ argmax class per row, and tally accuracy and a 3×3 confusion matrix (indexed
   (define-values (train-rows test-rows) (split-rows rows))
   (define-values (dtrain _train-labels) (rows->dmatrix train-rows))
   (define-values (dtest  test-labels)  (rows->dmatrix test-rows))
-  (define booster
+  (define model
     (train dtrain
            #:evals (list (cons "test" dtest))
            #:objective "multi:softprob"
@@ -94,10 +94,10 @@ argmax class per row, and tally accuracy and a 3×3 confusion matrix (indexed
   (define eval-set (list (cons "train" dtrain) (cons "test" dtest)))
   (define history
     (for/list ([iter (in-range 50)])
-      (booster-update-one-iter! booster iter dtrain)
-      (parse-eval-line (eval-one-iter booster iter eval-set))))
+      (booster-update-one-iter! model iter dtrain)
+      (parse-eval-line (booster-eval-one-iter model iter eval-set))))
   (define n-test (length test-rows))
-  (define probs (predict booster dtest #:as 'f32vector))
+  (define probs (predict model dtest #:as 'f32vector))
   (define preds
     (for/list ([i (in-range n-test)])
       (define p0 (f32vector-ref probs (+ (* i 3) 0)))

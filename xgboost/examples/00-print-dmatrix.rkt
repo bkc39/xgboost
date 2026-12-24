@@ -11,7 +11,7 @@ The smallest interesting thing you can do with the bindings is build a
 per-row metadata --- and read it back. Everything else (training, prediction)
 takes a DMatrix as input, so this is the foundation.
 
-We hand @racket[make-dmatrix] a flat @racket[f32vector] of feature values in
+We hand @racket[dmatrix] a flat @racket[f32vector] of feature values in
 row-major order, tell it the shape with @racket[#:nrow]/@racket[#:ncol], and
 attach a @racket[#:labels] vector (the regression target) and an optional
 @racket[#:weights] vector (per-row importance). The underlying native handle is
@@ -41,14 +41,14 @@ labels are the regression target; the weights up-weight the third row:
   (define labels  (f32vector 3.5 3.5 6.5 2.0))
   (define weights (f32vector 1.0 1.0 2.0 0.5))]
 
-@bold{The matrix.} @racket[make-dmatrix] copies the data into a native DMatrix:
+@bold{The matrix.} @racket[dmatrix] copies the data into a native DMatrix:
 
 @chunk[<r00-build>
-  (make-dmatrix features
-                #:nrow 4
-                #:ncol 3
-                #:labels labels
-                #:weights weights)]
+  (dmatrix features
+           #:nrow 4
+           #:ncol 3
+           #:labels labels
+           #:weights weights)]
 
 @racket[run-example] returns that DMatrix. The companion harness
 @filepath{test/00-print-dmatrix.rkt} renders it with @racket[dmatrix-show] and

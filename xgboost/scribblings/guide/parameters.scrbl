@@ -69,5 +69,5 @@ A parameter can also be set on an existing booster with
 @racket[#:params]:
 
 @racketblock[
-(booster-set-param! booster "tree_method" "hist")
+(booster-set-param! model "tree_method" "hist")
 ]

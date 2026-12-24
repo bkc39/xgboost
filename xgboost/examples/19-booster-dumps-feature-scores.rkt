@@ -34,23 +34,23 @@ JSON, and name-annotated) and @racket[booster-feature-score] (importance by
 
 @chunk[<r19-run>
 (define (run-example)
-  (define dm (make-dmatrix features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
+  (define dm (dmatrix features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
   (dmatrix-set-feature-names! dm feature-names)
   (dmatrix-set-feature-types! dm feature-types)
-  (define booster
+  (define model
     (train dm #:objective "reg:squarederror"
            #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 20))
-  (booster-set-feature-names! booster feature-names)
-  (booster-set-feature-types! booster feature-types)
-  (define json-dumps (booster-dump booster #:format "json"))
+  (booster-set-feature-names! model feature-names)
+  (booster-set-feature-types! model feature-types)
+  (define json-dumps (booster-dump model #:format "json"))
   (define named-dumps
-    (booster-dump booster #:format "text"
+    (booster-dump model #:format "text"
                   #:feature-names feature-names #:feature-types feature-types))
   (define scores
-    (booster-feature-score booster #:importance-type "weight"
+    (booster-feature-score model #:importance-type "weight"
                            #:feature-names feature-names))
-  (hash 'feature-info (booster-feature-names booster)
-        'text-dump-count (length (booster-dump booster #:format "text"))
+  (hash 'feature-info (booster-feature-names model)
+        'text-dump-count (length (booster-dump model #:format "text"))
         'json-dump-has-object? (regexp-match? #rx"\\{" (car json-dumps))
         'named-dump-mentions-feature?
         (ormap (lambda (d) (regexp-match? #rx"x[0-2]" d)) named-dumps)

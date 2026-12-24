@@ -37,13 +37,13 @@ at a time.
 (require xgboost)
 
 (define dtrain
-  (make-dmatrix '((1.0 2.0 0.5)
-                  (2.0 1.0 1.5)
-                  (3.0 0.5 0.0)
-                  (0.5 3.0 2.0))
-                #:labels '(3.5 3.5 6.5 2.0)))
+  (dmatrix '((1.0 2.0 0.5)
+             (2.0 1.0 1.5)
+             (3.0 0.5 0.0)
+             (0.5 3.0 2.0))
+           #:labels '(3.5 3.5 6.5 2.0)))
 
-(define booster
+(define model
   (train dtrain
          #:objective "reg:squarederror"
          #:max-depth 2
@@ -51,22 +51,22 @@ at a time.
          #:verbosity 0
          #:rounds 10))
 
-(predict booster dtrain)
+(predict model dtrain)
 ]
 
 @section{Data}
 
 @defproc[(dmatrix? [v any/c]) boolean?]{
 Returns @racket[#t] when @racket[v] is a high-level DMatrix value produced by
-@racket[make-dmatrix].
+@racket[dmatrix].
 }
 
-@defproc[(make-dmatrix [data any/c]
-                       [#:nrow nrow (or/c #f exact-positive-integer?) #f]
-                       [#:ncol ncol (or/c #f exact-positive-integer?) #f]
-                       [#:missing missing real? +nan.0]
-                       [#:labels labels (or/c #f any/c) #f]
-                       [#:weights weights (or/c #f any/c) #f])
+@defproc[(dmatrix [data any/c]
+                  [#:nrow nrow (or/c #f exact-positive-integer?) #f]
+                  [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+                  [#:missing missing real? +nan.0]
+                  [#:labels labels (or/c #f any/c) #f]
+                  [#:weights weights (or/c #f any/c) #f])
          dmatrix?]{
 Creates an XGBoost DMatrix.
 
@@ -84,7 +84,7 @@ Rows must be rectangular. Labels and weights may be lists, vectors, or
 count.
 
 @racket[data] may also be a Polars @racket[dataframe?], in which case
-@racket[make-dmatrix] delegates to @racket[dataframe->dmatrix]: every column is
+@racket[dmatrix] delegates to @racket[dataframe->dmatrix]: every column is
 treated as a feature unless named by @racket[#:labels] or @racket[#:weights]
 (which then accept a column-name string).
 
@@ -98,11 +98,11 @@ native call and then a copy, and a change between the two can free the memory
 being copied.
 }
 
-@defproc[(make-dmatrix-from-csr [indptr u64vector?]
-                                [indices u32vector?]
-                                [data f32vector?]
-                                [ncol exact-positive-integer?]
-                                [missing real? +nan.0])
+@defproc[(csr->dmatrix [indptr u64vector?]
+                       [indices u32vector?]
+                       [data f32vector?]
+                       [ncol exact-positive-integer?]
+                       [missing real? +nan.0])
          dmatrix?]{
 Creates a DMatrix from CSR storage: @racket[indptr] holds row offsets,
 @racket[indices] holds column indices, and @racket[data] holds the
@@ -114,27 +114,27 @@ below @racket[ncol]; otherwise @racket[exn:fail:contract] is raised. A row may b
 empty, and @racket[(u64vector 0)] describes a matrix without rows.
 }
 
-@defproc[(make-dmatrix-from-csc [indptr u64vector?]
-                                [indices u32vector?]
-                                [data f32vector?]
-                                [nrow exact-positive-integer?]
-                                [missing real? +nan.0])
+@defproc[(csc->dmatrix [indptr u64vector?]
+                       [indices u32vector?]
+                       [data f32vector?]
+                       [nrow exact-positive-integer?]
+                       [missing real? +nan.0])
          dmatrix?]{
 Creates a DMatrix from CSC storage: @racket[indptr] holds column offsets,
 @racket[indices] holds row indices, and @racket[data] holds values. They are
-checked as in @racket[make-dmatrix-from-csr], each index against @racket[nrow].
+checked as in @racket[csr->dmatrix], each index against @racket[nrow].
 }
 
-@defproc[(make-dmatrix-from-columnar [columns (listof f32vector?)]
-                                     [missing real? +nan.0])
+@defproc[(columns->dmatrix [columns (listof f32vector?)]
+                           [missing real? +nan.0])
          dmatrix?]{
 Creates a DMatrix from column-major @racket[f32vector?] columns. All columns
 must have the same length.
 }
 
-@defproc[(make-dmatrix-from-uri [uri-or-path (or/c path-string? string?)]
-                                [#:format format (or/c #f "libsvm" "csv") #f]
-                                [#:silent? silent? any/c #t])
+@defproc[(uri->dmatrix [uri-or-path (or/c path-string? string?)]
+                       [#:format format (or/c #f "libsvm" "csv") #f]
+                       [#:silent? silent? any/c #t])
          dmatrix?]{
 Loads a DMatrix from a file path or XGBoost URI. When @racket[#:format] is a
 string, it is appended as a query parameter (for example, libsvm-format
@@ -144,7 +144,7 @@ files load as @racket[#:format "libsvm"]).
 @subsection[#:tag "reference-polars"]{Polars DataFrames}
 
 A Polars @racket[dataframe?] can stand in for a DMatrix anywhere feature data is
-expected: @racket[make-dmatrix], @racket[train], and @racket[predict] all accept
+expected: @racket[dmatrix], @racket[train], and @racket[predict] all accept
 one directly (auto-detecting it and routing through @racket[dataframe->dmatrix]).
 These conversion procedures are also exported for explicit use. The
 @racketmodname[polars] package must be installed; it is a dependency of
@@ -214,7 +214,7 @@ carries ranking group information. An index outside @racket[dm]'s rows raises
                                [#:silent? silent? any/c #t])
          void?]{
 Writes @racket[dm] to @racket[path] in XGBoost's binary buffer format.
-Reload with @racket[make-dmatrix-from-uri].
+Reload with @racket[uri->dmatrix].
 }
 
 @section{DMatrix Metadata}
@@ -281,7 +281,7 @@ results.
 
 @defproc[(booster? [v any/c]) boolean?]{
 Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
-@racket[train], @racket[load-model], or @racket[load-model-from-bytes].
+@racket[train], @racket[load-model], or @racket[model-bytes->booster].
 }
 
 @defproc[(train [dtrain (or/c dmatrix? dataframe?)]
@@ -327,7 +327,7 @@ The returned Booster retains references to @racket[dtrain] and all evaluation
 DMatrices so native cache inputs remain live while the Booster is live.
 }
 
-@defproc[(make-booster) booster?]{
+@defproc[(booster) booster?]{
 Creates an empty Booster with no DMatrix cache. Useful for setting attributes
 ahead of training, loading a JSON config, or preparing a target for
 @racket[bytes->booster].
@@ -456,53 +456,53 @@ These variants run prediction directly against ordinary Racket data without
 constructing a DMatrix. They share the same @racket[#:output],
 @racket[#:iteration-end], and @racket[#:as] keywords as @racket[predict].
 
-@defproc[(predict-from-dense [booster booster?]
-                             [data any/c]
-                             [#:nrow nrow (or/c #f exact-positive-integer?) #f]
-                             [#:ncol ncol (or/c #f exact-positive-integer?) #f]
-                             [#:missing missing real? +nan.0]
-                             [#:output output (or/c 'value 'margin 'contribs
-                                                    'approx-contribs
-                                                    'interactions
-                                                    'approx-interactions
-                                                    'leaf) 'value]
-                             [#:iteration-end iteration-end
-                                              exact-nonnegative-integer? 0]
-                             [#:as as (or/c 'list 'f32vector) 'list])
+@defproc[(inplace-predict [booster booster?]
+                          [data any/c]
+                          [#:nrow nrow (or/c #f exact-positive-integer?) #f]
+                          [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+                          [#:missing missing real? +nan.0]
+                          [#:output output (or/c 'value 'margin 'contribs
+                                                 'approx-contribs
+                                                 'interactions
+                                                 'approx-interactions
+                                                 'leaf) 'value]
+                          [#:iteration-end iteration-end
+                                           exact-nonnegative-integer? 0]
+                          [#:as as (or/c 'list 'f32vector) 'list])
          (or/c (listof real?) f32vector?)]{
-Predicts on a dense input shaped like @racket[make-dmatrix]'s @racket[data]
+Predicts on a dense input shaped like @racket[dmatrix]'s @racket[data]
 argument.
 }
 
-@defproc[(predict-from-csr [booster booster?]
-                           [indptr u64vector?]
-                           [indices u32vector?]
-                           [data f32vector?]
-                           [ncol exact-positive-integer?]
-                           [#:missing missing real? +nan.0]
-                           [#:output output (or/c 'value 'margin 'contribs
-                                                  'approx-contribs
-                                                  'interactions
-                                                  'approx-interactions
-                                                  'leaf) 'value]
-                           [#:iteration-end iteration-end
-                                            exact-nonnegative-integer? 0]
-                           [#:as as (or/c 'list 'f32vector) 'list])
+@defproc[(inplace-predict-csr [booster booster?]
+                              [indptr u64vector?]
+                              [indices u32vector?]
+                              [data f32vector?]
+                              [ncol exact-positive-integer?]
+                              [#:missing missing real? +nan.0]
+                              [#:output output (or/c 'value 'margin 'contribs
+                                                     'approx-contribs
+                                                     'interactions
+                                                     'approx-interactions
+                                                     'leaf) 'value]
+                              [#:iteration-end iteration-end
+                                               exact-nonnegative-integer? 0]
+                              [#:as as (or/c 'list 'f32vector) 'list])
          (or/c (listof real?) f32vector?)]{
-Predicts on CSR-encoded input, checked as in @racket[make-dmatrix-from-csr].
+Predicts on CSR-encoded input, checked as in @racket[csr->dmatrix].
 }
 
-@defproc[(predict-from-columnar [booster booster?]
-                                [columns (listof f32vector?)]
-                                [#:missing missing real? +nan.0]
-                                [#:output output (or/c 'value 'margin 'contribs
-                                                       'approx-contribs
-                                                       'interactions
-                                                       'approx-interactions
-                                                       'leaf) 'value]
-                                [#:iteration-end iteration-end
-                                                 exact-nonnegative-integer? 0]
-                                [#:as as (or/c 'list 'f32vector) 'list])
+@defproc[(inplace-predict-columns [booster booster?]
+                                  [columns (listof f32vector?)]
+                                  [#:missing missing real? +nan.0]
+                                  [#:output output (or/c 'value 'margin 'contribs
+                                                         'approx-contribs
+                                                         'interactions
+                                                         'approx-interactions
+                                                         'leaf) 'value]
+                                  [#:iteration-end iteration-end
+                                                   exact-nonnegative-integer? 0]
+                                  [#:as as (or/c 'list 'f32vector) 'list])
          (or/c (listof real?) f32vector?)]{
 Predicts on column-major @racket[f32vector?] columns.
 }
@@ -529,9 +529,9 @@ to receive the Racket @racket[f32vector?] copied from XGBoost output.
 
 @section{Evaluation}
 
-@defproc[(eval-one-iter [booster booster?]
-                        [iter exact-integer?]
-                        [evals (listof (cons/c string? dmatrix?))])
+@defproc[(booster-eval-one-iter [booster booster?]
+                                [iter exact-integer?]
+                                [evals (listof (cons/c string? dmatrix?))])
          string?]{
 Evaluates @racket[booster] at @racket[iter] for the named DMatrices in
 @racket[evals], returning XGBoost's metric line.
@@ -553,14 +553,14 @@ the file extension.
 Loads a Booster from @racket[path].
 }
 
-@defproc[(save-model-to-bytes [booster booster?]
-                              [#:format format (or/c "json" "ubj") "ubj"])
+@defproc[(booster->model-bytes [booster booster?]
+                               [#:format format (or/c "json" "ubj") "ubj"])
          bytes?]{
 Serializes @racket[booster] to bytes in JSON or UBJSON format.
 }
 
-@defproc[(load-model-from-bytes [data bytes?]) booster?]{
-Loads a Booster from bytes produced by @racket[save-model-to-bytes].
+@defproc[(model-bytes->booster [data bytes?]) booster?]{
+Loads a Booster from bytes produced by @racket[booster->model-bytes].
 }
 
 @section{Booster Snapshots}
@@ -611,7 +611,7 @@ fails or the platform is not x86_64 Linux. @secref["gpu-training"] says when
 
 @section{Process Configuration}
 
-@defproc[(xgboost-get-global-config) string?]{
+@defproc[(xgboost-global-config) string?]{
 Returns XGBoost's process-global configuration as a JSON string.
 }
 

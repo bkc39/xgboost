@@ -49,7 +49,7 @@
 ;; Snapshot the full booster state (including training caches and iteration
 ;; counters), so an unserialized handle can keep calling
 ;; `booster-update-one-iter!` and produce the same trajectory as the
-;; original.  Same size-then-fill probe as save-model-to-bytes.
+;; original.  Same size-then-fill probe as booster-save-model-to-bytes.
 (define (booster-serialize-to-bytes h)
   (copy-bytes-result 'booster-serialize-to-bytes
                      (lambda (capacity buf)

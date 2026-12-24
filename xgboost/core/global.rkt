@@ -8,7 +8,7 @@
 
 (provide xgboost-version
          xgboost-build-info
-         xgboost-get-global-config
+         xgboost-global-config
          xgboost-set-global-config!
          xgboost-register-log-callback!
          parse-eval-line
@@ -16,7 +16,7 @@
 
 (define xgboost-version foreign:xgboost-version)
 (define xgboost-build-info foreign:xgboost-build-info)
-(define xgboost-get-global-config foreign:xgboost-get-global-config)
+(define xgboost-global-config foreign:xgboost-get-global-config)
 (define xgboost-set-global-config! foreign:xgboost-set-global-config!)
 (define xgboost-register-log-callback! foreign:xgboost-register-log-callback!)
 (define parse-eval-line foreign:parse-eval-line)

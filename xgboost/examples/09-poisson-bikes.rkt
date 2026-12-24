@@ -37,7 +37,7 @@ future).
       (for ([v (in-list (take row ncol))] [j (in-naturals)])
         (f32vector-set! features (+ (* i ncol) j) (exact->inexact v)))
       (f32vector-set! labels i (exact->inexact (last row))))
-    (make-dmatrix features #:nrow n #:ncol ncol #:labels labels))]
+    (dmatrix features #:nrow n #:ncol ncol #:labels labels))]
 
 @bold{The run.} Hold out the chronologically last 20% of days, train both
 objectives, then compare error and --- the headline --- how many predictions go
@@ -69,8 +69,8 @@ negative. @racket[run-example] returns the comparison:
   (define poisson-preds (predict poisson dtest #:as 'f32vector))
   (define gaussian-preds (predict gaussian dtest #:as 'f32vector))
   (hash 'n-test (length test-rows)
-        'final-line (eval-one-iter poisson 199
-                                   (list (cons "train" dtrain) (cons "test" dtest)))
+        'final-line (booster-eval-one-iter poisson 199
+                                           (list (cons "train" dtrain) (cons "test" dtest)))
         'poisson (scores poisson-preds)
         'gaussian (scores gaussian-preds)
         'sample (for/list ([i (in-range (min 12 (length actuals)))] [y (in-list actuals)])

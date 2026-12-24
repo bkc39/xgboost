@@ -36,9 +36,9 @@ feature 0, depends mildly on feature 1, and feature 2 is noise:
     (values xs (for/list ([x (in-list xs)])
                  (+ (* 2.0 (first x)) (* 0.5 (second x)) (* 0.2 (rnd))))))
   (define (rows->dmatrix xs ys)
-    (make-dmatrix (list->f32vector (map exact->inexact (append* xs)))
-                  #:nrow (length xs) #:ncol ncol
-                  #:labels (list->f32vector (map exact->inexact ys))))]
+    (dmatrix (list->f32vector (map exact->inexact (append* xs)))
+             #:nrow (length xs) #:ncol ncol
+             #:labels (list->f32vector (map exact->inexact ys))))]
 
 @bold{The recipes.} Each is a thin wrapper over @racket[train] with a different
 @racket[#:params]:
@@ -67,8 +67,8 @@ any decrease in the prediction:
   (define (monotone-violations bst)
     (define probe (for/list ([k (in-range 21)]) (list (+ -1.0 (* 0.1 k)) 0.0 0.0)))
     (define preds
-      (predict-from-dense bst (list->f32vector (map exact->inexact (append* probe)))
-                          #:nrow (length probe) #:ncol ncol))
+      (inplace-predict bst (list->f32vector (map exact->inexact (append* probe)))
+                       #:nrow (length probe) #:ncol ncol))
     (for/sum ([a (in-list preds)] [b (in-list (cdr preds))])
       (if (< b (- a 1e-6)) 1 0)))]
 

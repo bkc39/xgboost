@@ -7,11 +7,11 @@
 
 @section[#:tag "ex-dmatrix-constructors"]{DMatrix constructors}
 
-Beyond the dense @racket[make-dmatrix], the bindings offer constructors for the
-common sparse and external layouts: CSR (@racket[make-dmatrix-from-csr]), CSC
-(@racket[make-dmatrix-from-csc]), columnar struct-of-arrays
-(@racket[make-dmatrix-from-columnar]), and libsvm/CSV files
-(@racket[make-dmatrix-from-uri]). This example builds the same little @tt{2×3}
+Beyond the dense @racket[dmatrix], the bindings offer constructors for the
+common sparse and external layouts: CSR (@racket[csr->dmatrix]), CSC
+(@racket[csc->dmatrix]), columnar struct-of-arrays
+(@racket[columns->dmatrix]), and libsvm/CSV files
+(@racket[uri->dmatrix]). This example builds the same little @tt{2×3}
 matrix five different ways and reads each back with @racket[dmatrix->list].
 
 @chunk[<r12-require>
@@ -39,7 +39,7 @@ then loaded by URI:
             (displayln "0 0:1 1:2 2:3" out)
             (displayln "1 0:4 1:5 2:6" out))
           #:exists 'truncate)
-        (make-dmatrix-from-uri tmp #:format "libsvm"))
+        (uri->dmatrix tmp #:format "libsvm"))
       (lambda () (when (file-exists? tmp) (delete-file tmp)))))]
 
 @bold{The run.} The dense and libsvm forms carry all six values; the CSR/CSC
@@ -49,16 +49,16 @@ forms omit the two zero entries (which read back as @racket[+nan.0]).
 @chunk[<r12-run>
 (define (run-example)
   (define dense
-    (make-dmatrix (f32vector 1.0 2.0 3.0  4.0 5.0 6.0)
-                  #:nrow 2 #:ncol 3 #:missing -1.0))
+    (dmatrix (f32vector 1.0 2.0 3.0  4.0 5.0 6.0)
+             #:nrow 2 #:ncol 3 #:missing -1.0))
   (define csr
-    (make-dmatrix-from-csr (u64vector 0 2 4) (u32vector 0 2 1 2)
-                           (f32vector 1.0 3.0 5.0 6.0) 3 -1.0))
+    (csr->dmatrix (u64vector 0 2 4) (u32vector 0 2 1 2)
+                  (f32vector 1.0 3.0 5.0 6.0) 3 -1.0))
   (define csc
-    (make-dmatrix-from-csc (u64vector 0 1 2 4) (u32vector 0 1 0 1)
-                           (f32vector 1.0 5.0 3.0 6.0) 2 -1.0))
+    (csc->dmatrix (u64vector 0 1 2 4) (u32vector 0 1 0 1)
+                  (f32vector 1.0 5.0 3.0 6.0) 2 -1.0))
   (define columnar
-    (make-dmatrix-from-columnar
+    (columns->dmatrix
      (list (f32vector 1.0 4.0) (f32vector 2.0 5.0) (f32vector 3.0 6.0)) -1.0))
   (hash 'dense (matrix-summary dense)
         'csr (matrix-summary csr)

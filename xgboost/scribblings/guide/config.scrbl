@@ -22,11 +22,11 @@ flags, CUDA support, and so on):
 @section{Process-global configuration}
 
 XGBoost keeps some settings at process scope. Read and write them as JSON with
-@racket[xgboost-get-global-config] and @racket[xgboost-set-global-config!]. A
+@racket[xgboost-global-config] and @racket[xgboost-set-global-config!]. A
 common pattern is to save, change, then restore around a region of code:
 
 @racketblock[
-(define saved (xgboost-get-global-config))
+(define saved (xgboost-global-config))
 (dynamic-wind
   void
   (lambda ()
@@ -50,13 +50,13 @@ can resume per-iteration updates in lockstep with the original.
 reconstructs it:
 
 @racketblock[
-(train-rounds! booster dtrain 0 5)            (code:comment "train 5 rounds")
+(train-rounds! model dtrain 0 5)              (code:comment "train 5 rounds")
 
-(define snapshot (booster->bytes booster))
+(define snapshot (booster->bytes model))
 (define restored (bytes->booster snapshot))
 
 (code:comment "both continue identically from round 5")
-(train-rounds! booster  dtrain 5 5)
+(train-rounds! model    dtrain 5 5)
 (train-rounds! restored dtrain 5 5)
 ]
 

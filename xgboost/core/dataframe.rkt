@@ -5,7 +5,7 @@
 ;; This is the conversion layer that lets a Polars `dataframe?` stand in for
 ;; ordinary Racket data.  It extracts numeric columns into `f32vector`s and
 ;; reuses the existing columnar DMatrix constructor, so a DataFrame "just
-;; works" wherever feature data is expected.  Wiring this into `make-dmatrix`
+;; works" wherever feature data is expected.  Wiring this into `dmatrix`
 ;; / `train` / `predict` (auto-detecting a DataFrame) is handled separately.
 ;;
 ;; We import only the polars bindings we use. A blanket `(require polars)` would
@@ -68,7 +68,7 @@
            "no feature columns remain after excluding label/weight columns"))
   (define columns
     (map (lambda (c) (dataframe-column->f32vector df c)) feat-cols))
-  (define dm (make-dmatrix-from-columnar columns missing))
+  (define dm (columns->dmatrix columns missing))
   (dmatrix-set-feature-names! dm feat-cols)
   (define (resolve who spec)
     (cond
