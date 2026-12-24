@@ -339,6 +339,9 @@ derivation` for `racket-deps`. To recover:
    `rkt-polars.packages.${system}.racket-deps.overrideAttrs (_: { outputHash =
    "<got>"; })` in the `racket` build, and drop the override at 1.
 
+It installs `datasets-core` from the `datasets` input, bkc39/datasets pinned to a
+revision, whose version must satisfy `deps` in `xgboost/info.rkt`.
+
 ## Future Work
 
 - **Native plotting.** The user guide's "Inspecting a Model" section is the

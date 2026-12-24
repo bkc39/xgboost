@@ -8,6 +8,7 @@
 (define native-abi-versions '((1 "0.2") (2 "0.3")))
 (define deps
   `(("base" #:version "9.0")
+    ("datasets-core" #:version "0.4")
     "net-lib"
     "polars"
     "scribble-lib"
