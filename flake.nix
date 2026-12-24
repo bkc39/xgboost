@@ -295,6 +295,17 @@
             touch $out
           '';
 
+          python-fixtures = pkgs.writeShellApplication {
+            name = "python-fixtures";
+            runtimeInputs = [
+              (pkgs.python3.withPackages (_: [ (pkgs.callPackage ./nix/python-xgboost.nix { }) ]))
+            ];
+            text = ''
+              export OMP_NUM_THREADS=1
+              exec python3 scripts/fixtures/generate.py "$@"
+            '';
+          };
+
           copy-native-libs = pkgs.writeShellApplication {
             name = "copy-native-libs";
             runtimeInputs = [ pkgs.patchelf ];
@@ -338,6 +349,8 @@
           inherit docs racket;
         } // nixpkgs.lib.optionalAttrs hasCuda {
           inherit cpp-cuda;
+        } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          inherit python-fixtures;
         });
 
       apps = forAllSystems (system: {
