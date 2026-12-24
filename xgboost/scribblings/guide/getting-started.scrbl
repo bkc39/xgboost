@@ -13,18 +13,16 @@ mirroring XGBoost's
 @hyperlink["https://xgboost.readthedocs.io/en/release_3.2.0/get_started.html"]{Python
 Getting Started}. We read the data with @racketmodname[polars] and train
 straight off the @tech{DataFrame}: @racket[dmatrix], @racket[train], and
-@racket[predict] accept a Polars @racket[dataframe?] anywhere a @tech{DMatrix} is
-expected (see @racket[dataframe->dmatrix]).
+@racket[predict] all accept a Polars @racket[dataframe?].
 
 @racketblock[
 (require xgboost
-         (only-in polars read-csv ref len select series (filter df-filter)))
+         (only-in polars read-csv ref len))
 
-(code:comment "read data with polars; keep the four numeric feature columns")
+(code:comment "read data with polars")
 (define features
   '("sepal_length" "sepal_width" "petal_length" "petal_width"))
 (define df (read-csv "iris.csv"))
-(define feature-df (select df features))
 
 (code:comment "encode the string species column as integer classes 0/1/2")
 (define species->class
@@ -33,9 +31,10 @@ expected (see @racket[dataframe->dmatrix]).
   (for/list ([i (in-range (len df))])
     (hash-ref species->class (ref (ref df "species") i))))
 
-(code:comment "train directly on the DataFrame; #:labels supplies the targets")
+(code:comment "train directly on the DataFrame; #:labels gives the targets")
 (define bst
-  (train feature-df
+  (train df
+         #:columns features
          #:labels labels
          #:num-class 3
          #:objective "multi:softprob"
@@ -43,8 +42,8 @@ expected (see @racket[dataframe->dmatrix]).
          #:eta 0.3
          #:rounds 20))
 
-(code:comment "predict on a (label-free) feature DataFrame")
-(define probs (predict bst feature-df))
+(code:comment "the model keeps the names of its features")
+(define probs (predict bst df #:columns (booster-feature-names bst)))
 ]
 
 The upstream Python snippet passes @racket["binary:logistic"] to an

@@ -6,15 +6,15 @@
 
 @title[#:tag "training"]{Training}
 
-With a DMatrix and parameters in hand, @racket[train] fits a booster. The
-@racket[#:rounds] keyword sets the number of boosting iterations; the result is
+@racket[train] fits a booster to a DMatrix, or to any data that @racket[dmatrix]
+accepts, with its @racket[#:labels]. The @racket[#:rounds] keyword sets the number of boosting iterations; the result is
 an opaque booster value:
 
 @racketblock[
 (require xgboost)
 
 (define dtrain
-  (dmatrix features #:nrow 8 #:ncol 3 #:labels labels))
+  (dmatrix rows #:labels labels))
 
 (define model
   (train dtrain
@@ -23,7 +23,25 @@ an opaque booster value:
          #:eta 0.1
          #:verbosity 0
          #:rounds 50))
+
+(train rows #:labels labels #:rounds 50)
 ]
+
+With a table or DataFrame, name the label column. The evaluation sets can then be
+tables or DataFrames too:
+
+@racketblock[
+(define priced
+  (train houses
+         #:labels "price"
+         #:evals (list (cons "valid" valid-houses))
+         #:rounds 50))
+
+(booster-feature-names priced)  (code:comment "the columns of houses, but \"price\"")
+]
+
+The booster keeps these names, in saved models too, and refuses later data whose
+names differ: see @secref["prediction"].
 
 The returned booster keeps the training DMatrix (and any @racket[#:evals]
 DMatrices) reachable, so their native buffers stay alive for as long as the

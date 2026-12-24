@@ -1,8 +1,10 @@
 #lang scribble/manual
 
-@(require (for-label ffi/vector
+@(require (for-label (only-in datasets/core dataset-missing dataset-table? load-dataset-table)
+                     ffi/vector
                      racket/base
                      racket/contract
+                     (only-in racket/flonum flvector flvector?)
                      (only-in polars dataframe? series?)
                      "../main.rkt"))
 
@@ -61,37 +63,87 @@ Returns @racket[#t] when @racket[v] is a high-level DMatrix value produced by
 @racket[dmatrix].
 }
 
-@defproc[(dmatrix [data any/c]
-                  [#:nrow nrow (or/c #f exact-positive-integer?) #f]
-                  [#:ncol ncol (or/c #f exact-positive-integer?) #f]
-                  [#:missing missing real? +nan.0]
-                  [#:labels labels (or/c #f any/c) #f]
-                  [#:weights weights (or/c #f any/c) #f])
-         dmatrix?]{
-Creates an XGBoost DMatrix.
+@subsection[#:tag "reference-input"]{Input}
 
-@racket[data] may be one of:
+@racket[dmatrix], @racket[train], @racket[predict] and @racket[inplace-predict]
+read the same data. The contracts of this chapter use these names, which
+@racketmodname[xgboost] does not export:
 
 @itemlist[
- @item{a list of row lists}
- @item{a vector of row vectors}
- @item{a flat row-major list, vector, or @racket[f32vector?], when both
-       @racket[#:nrow] and @racket[#:ncol] are supplied}
-]
+ @item{@racketidfont{data/c}: a non-empty list or vector of rows, which are lists,
+  vectors, @racket[f32vector]s or @racket[flvector]s of one length; a
+  @racketmodname[datasets/core] table; a Polars DataFrame; or a row-major
+  @racket[f32vector] or @racket[flvector], which needs @racket[#:ncol].}
+ @item{@racketidfont{sequence/c}: a list, vector, @racket[f32vector],
+  @racket[flvector] or Polars series.}
+ @item{@racketidfont{row-values/c}: @racket[#f]; a @racketidfont{sequence/c} with one
+  entry per row; or, for a table or DataFrame, the name of a column, as a string or
+  symbol.}]
 
-Rows must be rectangular. Labels and weights may be lists, vectors, or
-@racket[f32vector?] values, and their lengths must match the inferred row
-count.
+Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
+null and the value of @racket[#:missing] are missing. A number that is infinite as
+a 32-bit float is an error, unless @racket[#:missing] is infinite. So is a cell
+that is not a number, @racket[#t] and @racket[#f] among them; a Polars boolean
+column is 1 and 0. A string column is an error unless @racket[#:columns] leaves it
+out.
 
-@racket[data] may also be a Polars @racket[dataframe?], in which case
-@racket[dmatrix] delegates to @racket[dataframe->dmatrix]: every column is
-treated as a feature unless named by @racket[#:labels] or @racket[#:weights]
-(which then accept a column-name string).
+@subsection[#:tag "reference-feature-names"]{Feature Names}
 
-DMatrix lifetimes are managed by Racket's GC: the underlying XGBoost handle
-is reclaimed once the wrapper is unreachable. There is no public free
-operation; if you need deterministic release for a long-lived workload,
-import @racket[(submod xgboost/foreign unsafe)].
+A table or DataFrame gives a DMatrix the names of its columns, and the types
+@racket["int"], @racket["i"] (for booleans) or @racket["float"]. A name with
+@litchar{[}, @litchar{]} or @litchar{<} is an error, unless
+@racket[#:feature-names] gives others.
+
+A booster takes the names and types of the first DMatrix with names that it is
+trained or evaluated on, and keeps them when it is saved. From then on, as in Python:
+
+@itemlist[
+ @item{a DMatrix for training, evaluation or prediction must have the same names in
+  the same order; one without names is an error;}
+ @item{other data given to @racket[predict] or @racket[inplace-predict] must have
+  the same names in the same order, or no names;}
+ @item{such data must have the model's number of features; a DMatrix may have
+  fewer.}]
+
+Nothing is reordered: @racket[(predict model df #:columns (booster-feature-names model))]
+selects and orders the columns. @racket[#:validate-features? #f] skips the check of
+the names, not that of their number.
+
+@subsection{Constructors}
+
+@defproc[(dmatrix [X data/c]
+                  [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+                  [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
+                  [#:missing missing real? +nan.0]
+                  [#:labels labels row-values/c #f]
+                  [#:weights weights row-values/c #f]
+                  [#:base-margin base-margin row-values/c #f]
+                  [#:group group (or/c #f sequence/c) #f]
+                  [#:qid qid row-values/c #f]
+                  [#:label-lower-bound lower row-values/c #f]
+                  [#:label-upper-bound upper row-values/c #f]
+                  [#:feature-names names (or/c #f (listof string?)) #f]
+                  [#:feature-types types (or/c #f (listof string?)) #f]
+                  [#:feature-weights feature-weights (or/c #f sequence/c) #f])
+         dmatrix?]{
+Creates a DMatrix from @racket[X], read as @secref["reference-input"] says.
+
+Per-row arguments are sequences or, for a table or DataFrame, column names. A
+named column is not a feature; @racket[columns] selects and orders the features.
+
+Ranking data has @racket[group], the number of rows of each query, or
+@racket[qid], a non-decreasing query id per row, and then one weight per query.
+@racket[base-margin] may have several values per row, one per class.
+@racket[upper] is @racket[+inf.0] for a right-censored row.
+
+@racketblock[
+(dmatrix '((1.0 2.0) (3.0 +nan.0)) #:labels '(0 1))
+(dmatrix (f32vector 1.0 2.0 3.0 4.0) #:ncol 2)
+(dmatrix (load-dataset-table 'mtcars) #:labels "mpg" #:columns '("wt" "hp"))
+(dmatrix '((1.0) (2.0) (3.0)) #:labels '(1 0 2) #:group '(1 2))]
+
+Racket's garbage collector frees a DMatrix that is unreachable; to free one
+earlier, require @racket[(submod xgboost/foreign unsafe)].
 
 Do not change a DMatrix while another thread reads it: reading a field takes a
 native call and then a copy, and a change between the two can free the memory
@@ -100,36 +152,70 @@ being copied.
 
 @defproc[(csr->dmatrix [indptr u64vector?]
                        [indices u32vector?]
-                       [data f32vector?]
+                       [values f32vector?]
                        [ncol exact-positive-integer?]
-                       [missing real? +nan.0])
+                       [#:missing missing real? +nan.0]
+                       [#:labels labels row-values/c #f]
+                       [#:weights weights row-values/c #f]
+                       [#:base-margin base-margin row-values/c #f]
+                       [#:group group (or/c #f sequence/c) #f]
+                       [#:qid qid row-values/c #f]
+                       [#:label-lower-bound lower row-values/c #f]
+                       [#:label-upper-bound upper row-values/c #f]
+                       [#:feature-names names (or/c #f (listof string?)) #f]
+                       [#:feature-types types (or/c #f (listof string?)) #f]
+                       [#:feature-weights feature-weights (or/c #f sequence/c) #f])
          dmatrix?]{
-Creates a DMatrix from CSR storage: @racket[indptr] holds row offsets,
-@racket[indices] holds column indices, and @racket[data] holds the
-corresponding values. Missing entries materialize as @racket[missing].
+Creates a DMatrix from compressed sparse rows: row @racket[_i] has the entries
+from @racket[indptr][@racket[_i]] to @racket[indptr][@racket[_i]+1]. Absent
+entries are missing. The other keywords are those of @racket[dmatrix], from
+@racket[#:labels] on, without column names.
+
+@racketblock[
+(csr->dmatrix (u64vector 0 2 3) (u32vector 0 2 1) (f32vector 1.0 3.0 5.0) 3
+              #:labels '(0 1))]
 
 @racket[indptr] must start at @racket[0], never decrease and end at the length
-of @racket[data], which is also that of @racket[indices], and each index must be
+of @racket[values], which is also that of @racket[indices], and each index must be
 below @racket[ncol]; otherwise @racket[exn:fail:contract] is raised. A row may be
 empty, and @racket[(u64vector 0)] describes a matrix without rows.
 }
 
 @defproc[(csc->dmatrix [indptr u64vector?]
                        [indices u32vector?]
-                       [data f32vector?]
-                       [nrow exact-positive-integer?]
-                       [missing real? +nan.0])
+                       [values f32vector?]
+                       [nrow exact-nonnegative-integer?]
+                       [#:missing missing real? +nan.0]
+                       [#:labels labels row-values/c #f]
+                       [#:weights weights row-values/c #f]
+                       [#:base-margin base-margin row-values/c #f]
+                       [#:group group (or/c #f sequence/c) #f]
+                       [#:qid qid row-values/c #f]
+                       [#:label-lower-bound lower row-values/c #f]
+                       [#:label-upper-bound upper row-values/c #f]
+                       [#:feature-names names (or/c #f (listof string?)) #f]
+                       [#:feature-types types (or/c #f (listof string?)) #f]
+                       [#:feature-weights feature-weights (or/c #f sequence/c) #f])
          dmatrix?]{
-Creates a DMatrix from CSC storage: @racket[indptr] holds column offsets,
-@racket[indices] holds row indices, and @racket[data] holds values. They are
-checked as in @racket[csr->dmatrix], each index against @racket[nrow].
+Creates a DMatrix from compressed sparse columns: as @racket[csr->dmatrix], with
+the row of each entry in @racket[indices], below @racket[nrow].
 }
 
-@defproc[(columns->dmatrix [columns (listof f32vector?)]
-                           [missing real? +nan.0])
+@defproc[(columns->dmatrix [columns (non-empty-listof f32vector?)]
+                           [#:missing missing real? +nan.0]
+                           [#:labels labels row-values/c #f]
+                           [#:weights weights row-values/c #f]
+                           [#:base-margin base-margin row-values/c #f]
+                           [#:group group (or/c #f sequence/c) #f]
+                           [#:qid qid row-values/c #f]
+                           [#:label-lower-bound lower row-values/c #f]
+                           [#:label-upper-bound upper row-values/c #f]
+                           [#:feature-names names (or/c #f (listof string?)) #f]
+                           [#:feature-types types (or/c #f (listof string?)) #f]
+                           [#:feature-weights feature-weights (or/c #f sequence/c) #f])
          dmatrix?]{
-Creates a DMatrix from column-major @racket[f32vector?] columns. All columns
-must have the same length.
+Creates a DMatrix from one @racket[f32vector] per column, all of one length, with
+the keywords of @racket[csr->dmatrix].
 }
 
 @defproc[(uri->dmatrix [uri-or-path (or/c path-string? string?)]
@@ -141,45 +227,20 @@ string, it is appended as a query parameter (for example, libsvm-format
 files load as @racket[#:format "libsvm"]).
 }
 
-@subsection[#:tag "reference-polars"]{Polars DataFrames}
-
-A Polars @racket[dataframe?] can stand in for a DMatrix anywhere feature data is
-expected: @racket[dmatrix], @racket[train], and @racket[predict] all accept
-one directly (auto-detecting it and routing through @racket[dataframe->dmatrix]).
-These conversion procedures are also exported for explicit use. The
-@racketmodname[polars] package must be installed; it is a dependency of
-@racketmodname[xgboost].
-
-@defproc[(dataframe->dmatrix [df dataframe?]
-                             [#:labels labels any/c #f]
-                             [#:weights weights any/c #f]
-                             [#:feature-columns feature-columns
-                                                (or/c #f (listof string?)) #f]
-                             [#:missing missing real? +nan.0])
-         dmatrix?]{
-Converts a Polars DataFrame to a DMatrix, building it column-major (no transpose)
-and carrying the source column names through as feature names.
-
-@racket[#:labels] and @racket[#:weights] each accept either a column-name string
---- in which case that column is pulled out of @racket[df] and excluded from the
-features --- or an ordinary sequence (list, vector, or @racket[f32vector?])
-supplied alongside the frame. @racket[#:feature-columns], when given, pins the
-feature set to exactly those columns; otherwise every column except the
-label/weight columns is used. Non-numeric (or null) cells in a chosen column
-raise rather than coercing silently.
-}
+@subsection[#:tag "reference-polars"]{Polars Conversions}
 
 @defproc[(series->f32vector [s series?]) f32vector?]{
-Reads a numeric Polars series into an @racket[f32vector?]. Raises if any cell is
-non-numeric or null.
+Reads a numeric Polars series. A null becomes @racket[+nan.0].
 }
 
 @defproc[(dataframe-column->f32vector [df dataframe?]
-                                      [col (or/c string? exact-nonnegative-integer?)])
+                                      [column (or/c string? exact-nonnegative-integer?)])
          f32vector?]{
-Extracts one column of @racket[df] (by name or position) as an
-@racket[f32vector?].
+Reads one column of @racket[df], by name or position, as
+@racket[series->f32vector].
 }
+
+@subsection{Contents}
 
 @defproc[(dmatrix-rows [dm dmatrix?]) exact-nonnegative-integer?]{
 Returns the row count of @racket[dm].
@@ -219,39 +280,29 @@ Reload with @racket[uri->dmatrix].
 
 @section{DMatrix Metadata}
 
-These helpers attach and retrieve the well-known XGBoost label/weight
-fields, ranking groups, and feature info. Label/weight/group setters accept
-lists, vectors, or typed vectors and coerce internally.
+The setters do what the keywords of @racket[dmatrix] do, for a DMatrix that
+exists. They take a sequence, not a column name.
 
-@defproc[(dmatrix-set-label! [dm dmatrix?] [xs any/c]) void?]{
-Sets the @racket["label"] float info field.
+@deftogether[(@defproc[(dmatrix-set-label! [dm dmatrix?] [xs sequence/c]) void?]
+              @defproc[(dmatrix-set-weight! [dm dmatrix?] [xs sequence/c]) void?]
+              @defproc[(dmatrix-set-base-margin! [dm dmatrix?] [xs sequence/c]) void?]
+              @defproc[(dmatrix-set-label-lower-bound! [dm dmatrix?] [xs sequence/c]) void?]
+              @defproc[(dmatrix-set-label-upper-bound! [dm dmatrix?] [xs sequence/c]) void?])]{
+Set one value per row, except that the weights of ranking data are one per
+query, and that a margin may have several values per row. Labels, weights and
+margins must be finite, weights not negative, and bounds not NaN.
 }
 
-@defproc[(dmatrix-set-weight! [dm dmatrix?] [xs any/c]) void?]{
-Sets the @racket["weight"] float info field.
+@defproc[(dmatrix-set-group! [dm dmatrix?] [sizes sequence/c]) void?]{
+Sets the number of rows of each query. The sizes must sum to the number of rows.
+@racket[dmatrix-group-ptr] returns their running sums.
 }
 
-@defproc[(dmatrix-set-base-margin! [dm dmatrix?] [xs any/c]) void?]{
-Sets the @racket["base_margin"] float info field.
-}
-
-@defproc[(dmatrix-set-label-lower-bound! [dm dmatrix?] [xs any/c]) void?]{
-Sets the @racket["label_lower_bound"] field used by AFT survival objectives.
-}
-
-@defproc[(dmatrix-set-label-upper-bound! [dm dmatrix?] [xs any/c]) void?]{
-Sets the @racket["label_upper_bound"] field used by AFT survival objectives.
-Use @racket[+inf.0] for right-censored observations.
-}
-
-@defproc[(dmatrix-set-group! [dm dmatrix?] [sizes any/c]) void?]{
-Sets the ranking group sizes. The cumulative @racket["group_ptr"] is
-maintained by XGBoost and read back via @racket[dmatrix-group-ptr].
-}
-
-@defproc[(dmatrix-set-feature-names! [dm dmatrix?] [names (listof string?)]) void?]
-@defproc[(dmatrix-set-feature-types! [dm dmatrix?] [types (listof string?)]) void?]{
-Set the feature-name and feature-type metadata.
+@deftogether[(@defproc[(dmatrix-set-feature-names! [dm dmatrix?] [names (listof string?)]) void?]
+              @defproc[(dmatrix-set-feature-types! [dm dmatrix?] [types (listof string?)]) void?])]{
+Set one name or type per feature; @racket['()] clears them. Names must be
+distinct, without @litchar{[}, @litchar{]} or @litchar{<}. A type is
+@racket["int"], @racket["float"], @racket["i"], @racket["q"] or @racket["c"].
 }
 
 @deftogether[(@defproc[(dmatrix-label [dm dmatrix?]) (listof real?)]
@@ -284,10 +335,15 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
 @racket[train], @racket[load-model], or @racket[model-bytes->booster].
 }
 
-@defproc[(train [dtrain (or/c dmatrix? dataframe?)]
-                [#:params params any/c '()]
+@defproc[(train [X (or/c dmatrix? data/c)]
+                [#:labels labels row-values/c #f]
+                [#:weights weights row-values/c #f]
+                [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
+                [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+                [#:missing missing real? +nan.0]
+                [#:params params (or/c hash? (listof pair?)) '()]
                 [#:rounds rounds exact-nonnegative-integer? 10]
-                [#:evals evals (listof (cons/c string? dmatrix?)) '()]
+                [#:evals evals (listof (cons/c string? any/c)) '()]
                 [#:objective objective (or/c #f any/c) #f]
                 [#:objective-fn objective-fn
                                 (or/c #f (-> f32vector? dmatrix? any)) #f]
@@ -295,20 +351,36 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
                 [#:max-depth max-depth (or/c #f any/c) #f]
                 [#:num-class num-class (or/c #f any/c) #f]
                 [#:eval-metric eval-metric (or/c #f any/c) #f]
-                [#:verbosity verbosity (or/c #f any/c) #f]
-                [#:labels labels (or/c #f any/c) #f])
+                [#:verbosity verbosity (or/c #f any/c) #f])
          booster?]{
 Trains a Booster for @racket[rounds] boosting rounds.
 
-@racket[dtrain] may be a Polars @racket[dataframe?] instead of a DMatrix; it is
-converted with @racket[dataframe->dmatrix], with @racket[#:labels] naming the
-label column (or supplying a label sequence). @racket[#:labels] is ignored when
-@racket[dtrain] is already a DMatrix, where labels ride on the matrix.
+@racket[X] is a DMatrix or anything @racket[dmatrix] accepts, with its labels in
+@racket[labels]; only an @racket[objective-fn] does without them. The model keeps
+the data's feature names. The keywords from @racket[#:labels] to
+@racket[#:missing] are those of @racket[dmatrix], and an error for a DMatrix, which
+has its data already. Ranking data, bounds and margins need a DMatrix.
 
-@racket[params] may be a hash or association list. Parameter keys may be
-strings, symbols, or keywords. Symbol and keyword keys are converted to
-XGBoost-style names by replacing hyphens with underscores. Parameter values
-are converted to strings before reaching the FFI layer.
+An evaluation set in @racket[evals] is a name paired with a DMatrix. It may be a
+table or DataFrame when @racket[X] is one and @racket[labels] names a column; it is
+then read as @racket[X] is.
+
+@racketblock[
+(train '((1.0) (2.0) (3.0)) #:labels '(1 2 3))
+(train df #:labels "price" #:weights "w" #:evals (list (cons "valid" valid-df)))]
+
+@racket[params] is a hash, or an association list, where a parameter may be
+repeated. A name is a string, symbol or keyword; the last two have underscores for
+hyphens. A value is a string, symbol, keyword, real number or boolean; write a
+parameter that is a list as XGBoost's string.
+
+@racketblock[
+(train dtrain
+       #:params '((eta . 0.1)
+                  (eval_metric . "rmse")
+                  (eval_metric . "mae")
+                  (monotone_constraints . "(1,0,-1)")
+                  (interaction_constraints . "[[0,1],[2]]")))]
 
 Keyword conveniences such as @racket[#:objective] and @racket[#:max-depth] are
 merged after @racket[params], so they override entries with the same XGBoost
@@ -316,21 +388,18 @@ parameter name.
 
 When @racket[#:objective-fn] is supplied, each round runs a Racket-side
 custom objective: @racket[train] computes margin predictions, calls
-@racket[(objective-fn preds dtrain)] which must return
-@racket[(values grad hess)] (lists, vectors, or @racket[f32vector?] values),
-and feeds those gradients into one boosting iteration. Use @racket[#:rounds 0]
-to construct an untrained Booster bound to @racket[dtrain] (and any
+@racket[(objective-fn preds dtrain)] with the DMatrix, which must return
+@racket[(values grad hess)], each a @racketidfont{sequence/c}, and feeds those gradients into one boosting iteration. Use @racket[#:rounds 0]
+to construct an untrained Booster bound to the DMatrix (and any
 @racket[#:evals] entries) for manual stepping with
 @racket[booster-update-one-iter!] or @racket[booster-train-one-iter!].
 
-The returned Booster retains references to @racket[dtrain] and all evaluation
-DMatrices so native cache inputs remain live while the Booster is live.
+The Booster keeps its DMatrices, those made from other data too, alive;
+@racket[booster-cache] returns them.
 }
 
 @defproc[(booster) booster?]{
-Creates an empty Booster with no DMatrix cache. Useful for setting attributes
-ahead of training, loading a JSON config, or preparing a target for
-@racket[bytes->booster].
+Creates a booster with no trees and no training data.
 }
 
 @defproc[(booster-cache [booster booster?]) (listof dmatrix?)]{
@@ -379,8 +448,8 @@ Runs one XGBoost-built-in objective boosting round on @racket[dtrain].
 @defproc[(booster-train-one-iter! [booster booster?]
                                   [iter exact-integer?]
                                   [dtrain dmatrix?]
-                                  [grad any/c]
-                                  [hess any/c])
+                                  [gradient sequence/c]
+                                  [hessian sequence/c])
          void?]{
 Runs one custom-objective boosting round using user-supplied gradient and
 Hessian vectors. Both vectors must have one entry per row of
@@ -450,65 +519,14 @@ Returns a hash with keys @racket['features], @racket['shape], and
 similar XGBoost importance modes.
 }
 
-@section{Inplace Prediction}
-
-These variants run prediction directly against ordinary Racket data without
-constructing a DMatrix. They share the same @racket[#:output],
-@racket[#:iteration-end], and @racket[#:as] keywords as @racket[predict].
-
-@defproc[(inplace-predict [booster booster?]
-                          [data any/c]
-                          [#:nrow nrow (or/c #f exact-positive-integer?) #f]
-                          [#:ncol ncol (or/c #f exact-positive-integer?) #f]
-                          [#:missing missing real? +nan.0]
-                          [#:output output (or/c 'value 'margin 'contribs
-                                                 'approx-contribs
-                                                 'interactions
-                                                 'approx-interactions
-                                                 'leaf) 'value]
-                          [#:iteration-end iteration-end
-                                           exact-nonnegative-integer? 0]
-                          [#:as as (or/c 'list 'f32vector) 'list])
-         (or/c (listof real?) f32vector?)]{
-Predicts on a dense input shaped like @racket[dmatrix]'s @racket[data]
-argument.
-}
-
-@defproc[(inplace-predict-csr [booster booster?]
-                              [indptr u64vector?]
-                              [indices u32vector?]
-                              [data f32vector?]
-                              [ncol exact-positive-integer?]
-                              [#:missing missing real? +nan.0]
-                              [#:output output (or/c 'value 'margin 'contribs
-                                                     'approx-contribs
-                                                     'interactions
-                                                     'approx-interactions
-                                                     'leaf) 'value]
-                              [#:iteration-end iteration-end
-                                               exact-nonnegative-integer? 0]
-                              [#:as as (or/c 'list 'f32vector) 'list])
-         (or/c (listof real?) f32vector?)]{
-Predicts on CSR-encoded input, checked as in @racket[csr->dmatrix].
-}
-
-@defproc[(inplace-predict-columns [booster booster?]
-                                  [columns (listof f32vector?)]
-                                  [#:missing missing real? +nan.0]
-                                  [#:output output (or/c 'value 'margin 'contribs
-                                                         'approx-contribs
-                                                         'interactions
-                                                         'approx-interactions
-                                                         'leaf) 'value]
-                                  [#:iteration-end iteration-end
-                                                   exact-nonnegative-integer? 0]
-                                  [#:as as (or/c 'list 'f32vector) 'list])
-         (or/c (listof real?) f32vector?)]{
-Predicts on column-major @racket[f32vector?] columns.
-}
+@section{Prediction}
 
 @defproc[(predict [booster booster?]
-                  [dmat (or/c dmatrix? dataframe?)]
+                  [X (or/c dmatrix? data/c)]
+                  [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+                  [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
+                  [#:missing missing real? +nan.0]
+                  [#:validate-features? validate-features? any/c #t]
                   [#:output output (or/c 'value 'margin 'contribs
                                           'approx-contribs 'interactions
                                           'approx-interactions 'leaf)
@@ -516,15 +534,59 @@ Predicts on column-major @racket[f32vector?] columns.
                   [#:iteration-end iteration-end exact-nonnegative-integer? 0]
                   [#:as as (or/c 'list 'f32vector) 'list])
          (or/c (listof real?) f32vector?)]{
-Runs prediction for @racket[dmat], which may be a DMatrix or a Polars
-@racket[dataframe?] (converted with @racket[dataframe->dmatrix], every column
-used as a feature --- pass a label-free frame).
+Predicts for each row of @racket[X], a DMatrix or anything @racket[dmatrix]
+accepts. @racket[ncol], @racket[columns] and @racket[missing] are as in
+@racket[dmatrix], and an error for a DMatrix.
+
+@racket[X] must have the model's feature names in the model's order, if both have
+names. @racket[columns] selects them; @racket[#:validate-features? #f] skips the
+check. See @secref["reference-feature-names"].
+
+@racketblock[
+(predict model df #:columns (booster-feature-names model))]
 
 By default, predictions are returned as a list. Pass @racket[#:as 'f32vector]
 to receive the Racket @racket[f32vector?] copied from XGBoost output.
 
 @racket[#:iteration-end] limits prediction to the first N boosting rounds;
 @racket[0] means all available rounds.
+}
+
+@defproc[(inplace-predict [booster booster?]
+                          [X data/c]
+                          [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+                          [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
+                          [#:missing missing real? +nan.0]
+                          [#:validate-features? validate-features? any/c #t]
+                          [#:output output (or/c 'value 'margin) 'value]
+                          [#:iteration-end iteration-end
+                                           exact-nonnegative-integer? 0]
+                          [#:as as (or/c 'list 'f32vector) 'list])
+         (or/c (listof real?) f32vector?)]{
+As @racket[predict], without building a DMatrix; only values and margins.
+}
+
+@deftogether[(@defproc[(inplace-predict-csr [booster booster?]
+                                            [indptr u64vector?]
+                                            [indices u32vector?]
+                                            [values f32vector?]
+                                            [ncol exact-positive-integer?]
+                                            [#:missing missing real? +nan.0]
+                                            [#:output output (or/c 'value 'margin) 'value]
+                                            [#:iteration-end iteration-end
+                                                             exact-nonnegative-integer? 0]
+                                            [#:as as (or/c 'list 'f32vector) 'list])
+                       (or/c (listof real?) f32vector?)]
+              @defproc[(inplace-predict-columns [booster booster?]
+                                                [columns (non-empty-listof f32vector?)]
+                                                [#:missing missing real? +nan.0]
+                                                [#:output output (or/c 'value 'margin) 'value]
+                                                [#:iteration-end iteration-end
+                                                                 exact-nonnegative-integer? 0]
+                                                [#:as as (or/c 'list 'f32vector) 'list])
+                       (or/c (listof real?) f32vector?)])]{
+As @racket[inplace-predict], for the data of @racket[csr->dmatrix] or
+@racket[columns->dmatrix].
 }
 
 @section{Evaluation}
@@ -556,7 +618,8 @@ Loads a Booster from @racket[path].
 @defproc[(booster->model-bytes [booster booster?]
                                [#:format format (or/c "json" "ubj") "ubj"])
          bytes?]{
-Serializes @racket[booster] to bytes in JSON or UBJSON format.
+Serializes @racket[booster] to bytes in JSON or UBJSON format. For the full
+training state, see @racket[booster->bytes].
 }
 
 @defproc[(model-bytes->booster [data bytes?]) booster?]{
@@ -646,6 +709,49 @@ The queue is process-global: capture assumes one place calls XGBoost at a
 time, and a line logged by another place's call may be delivered with this
 one's.
 }
+
+@section[#:tag "reference-changes"]{Changes since 0.3}
+
+These functions have new names, and the old ones are gone:
+
+@tabular[#:sep @hspace[2] #:style 'boxed #:row-properties '(bottom-border ())
+ (list (list @bold{0.3} @bold{Now})
+       (list @racketidfont{make-dmatrix} @racket[dmatrix])
+       (list @racketidfont{make-dmatrix-from-csr} @racket[csr->dmatrix])
+       (list @racketidfont{make-dmatrix-from-csc} @racket[csc->dmatrix])
+       (list @racketidfont{make-dmatrix-from-columnar} @racket[columns->dmatrix])
+       (list @racketidfont{make-dmatrix-from-uri} @racket[uri->dmatrix])
+       (list @racketidfont{dataframe->dmatrix} @racket[dmatrix])
+       (list @racketidfont{make-booster} @racket[booster])
+       (list @racketidfont{predict-from-dense} @racket[inplace-predict])
+       (list @racketidfont{predict-from-csr} @racket[inplace-predict-csr])
+       (list @racketidfont{predict-from-columnar} @racket[inplace-predict-columns])
+       (list @racketidfont{save-model-to-bytes} @racket[booster->model-bytes])
+       (list @racketidfont{load-model-from-bytes} @racket[model-bytes->booster])
+       (list @racketidfont{eval-one-iter} @racket[booster-eval-one-iter])
+       (list @racketidfont{xgboost-get-global-config} @racket[xgboost-global-config]))]
+
+These programs need a change:
+
+@itemlist[
+ @item{@racket[#:nrow] is gone; a flat @racket[X] needs @racket[#:ncol] only.}
+ @item{A flat list or vector is no longer a matrix: give rows, an
+  @racket[f32vector] or an @racket[flvector].}
+ @item{The missing value of @racket[csr->dmatrix], @racket[csc->dmatrix] and
+  @racket[columns->dmatrix] is @racket[#:missing], not the last argument.}
+ @item{@racketidfont{dataframe->dmatrix}'s @racketidfont{#:feature-columns} is
+  @racket[#:columns].}
+ @item{@racket[#:params] refuses @racket['((eta 0.1))]; write
+  @racket['((eta . 0.1))].}
+ @item{@racket[train] refuses @racket[#:labels] with a DMatrix, which ignored them.}
+ @item{Lengths, infinities, NaN labels and negative weights are checked, and errors
+  name the argument.}
+ @item{A Polars null is missing in a feature, and NaN from
+  @racket[series->f32vector]; it was an error.}
+ @item{Boosters keep feature names, and prediction checks them: see
+  @secref["reference-feature-names"].}
+ @item{In-place prediction refuses the outputs it cannot give, such as
+  @racket['leaf].}]
 
 @section{Demo Helpers}
 

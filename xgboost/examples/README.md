@@ -53,6 +53,7 @@ Racket counterpart of XGBoost's
 | `02-train-classifier.rkt` | End-to-end binary-classification training run | `demo/guide-python` |
 | `04-train-multiclass.rkt` | Three-class classification on a synthetic dataset | `demo/multiclass_classification` |
 | `05-train-with-eval.rkt` | Training while watching loss on a held-out eval set | `demo/guide-python` (eval watchlist) |
+| `30-iris-polars.rkt` | Iris from a Polars DataFrame: labels, evaluation set and features by column name | [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) |
 | `06-iris.rkt` | Batteries-included Iris classification (embedded CSV) | `demo/multiclass_classification` |
 
 ### Objectives (built-in and custom)
@@ -88,7 +89,7 @@ Racket counterpart of XGBoost's
 
 | File | Shows | Upstream analogue |
 | --- | --- | --- |
-| `12-dmatrix-constructors.rkt` | Every high-level DMatrix constructor (dense/CSR/CSC/columnar/URI) | [Text Input Format](https://xgboost.readthedocs.io/en/stable/tutorials/input_format.html) |
+| `12-dmatrix-constructors.rkt` | Every high-level DMatrix constructor (rows, table, DataFrame, flat, CSR, CSC, columnar, URI) | [Text Input Format](https://xgboost.readthedocs.io/en/stable/tutorials/input_format.html) |
 | `14-dmatrix-metadata.rkt` | Label/weight/group/feature-info round-trips | — |
 | `15-dmatrix-slicing-binary.rkt` | Row slicing and binary DMatrix serialization | — |
 | `16-quantile-cuts.rkt` | Quantile-cut inspection (`hist` tree method) | — |
