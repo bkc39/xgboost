@@ -114,6 +114,26 @@ racket scripts/release/build.rkt dist && scripts/release/test-install.sh dist
                             # install from a file:// catalog, as users do
 ```
 
+### Results of Python XGBoost
+
+`xgboost/tests/python/*.rktd` holds inputs, parameters, predictions, scores by
+round, the best iteration and `xgb.cv` output with its folds, as Python XGBoost
+gives them. `python-test.rkt` compares; no test or CI job needs Python. They ship
+in the package, as every test does. To write them again, on x86_64-linux:
+
+```bash
+nix run .#python-fixtures    # writes the same bytes; a changed file is a changed result
+```
+
+It runs `scripts/fixtures/generate.py` with upstream's wheel from
+`scripts/release/pins.rktd`, and stops if its version is not the pinned one. It
+refuses data on which rounding could change a split.
+
+`python-difference` (`python-fixture.rkt`) allows 1e-6, relative above 1. The x86_64
+and aarch64 wheels and nixpkgs' build give equal numbers; moving every gradient by
+one float32 step, as another libm may, changes a result by up to 3.6e-7. A larger
+difference is not rounding: find it, do not widen the tolerance.
+
 ### CUDA examples (requires physical NVIDIA GPU)
 
 ```bash
@@ -242,7 +262,8 @@ makes the real ones:
   for the record: nothing reads it, as `raco pkg` checks the zip's checksum.
 
 To move to another XGBoost, change every pin together, `cuda-wheel.rktd` too, and
-the `xgboost` that `flake.lock` gives the dev shell.
+the `xgboost` that `flake.lock` gives the dev shell; then run
+`nix run .#python-fixtures`.
 
 ### The ABI version
 
@@ -292,6 +313,7 @@ A release of `xgboost` alone keeps `native-version`. Its tag drafts nothing:
 - `packages.review` / `packages.racket-review` - `raco review` over the
   package, with racket-review pinned in `nix/racket-review.nix`.
 - `packages.no-emails` - fails on an email address in a tracked file.
+- `packages.python-fixtures` - writes `xgboost/tests/python/` (x86_64-linux only).
 - `packages.copy-native-libs` - helper for non-Nix workflows.
 - `devShells.default` - toolchain and link-mode Racket package install.
 - `packages.cpp-cuda` - CUDA-enabled shared library (x86_64-linux only).
