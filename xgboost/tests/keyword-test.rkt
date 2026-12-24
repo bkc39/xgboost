@@ -24,6 +24,7 @@
     (train rows #:labels ys #:rounds 5 #:objective "binary:logistic" #:verbosity 0
            #:params '((min_child_weight . 0))))
   (define short (booster-slice binary 0 2))
+  (define plain (train rows #:labels ys #:rounds 5 #:max-depth 3 #:verbosity 0))
 
   (define-values (indptr indices values) (rows->csr rows))
   (define columns (rows->columns rows))
@@ -51,11 +52,11 @@
     (check-not-equal? (predict binary rows) (predict short rows)))
 
   (test-case "a column that a keyword names is not a feature"
-    (define columns (append (apply map list rows) (list (range 8))))
+    (define cells (append (apply map list rows) (list (range 8))))
     (define named '("a" "b" "c" "k"))
     (define inputs
-      (list (dataset-table named columns)
-            (dataframe (for/list ([column (in-list columns)] [name (in-list named)])
+      (list (dataset-table named cells)
+            (dataframe (for/list ([column (in-list cells)] [name (in-list named)])
                          (series column #:name name)))))
     (define per-row
       '(#:labels #:weights #:base-margin #:qid #:label-lower-bound #:label-upper-bound))
@@ -104,4 +105,37 @@
     (check-exn #rx"0 values for 8 rows.*the xs argument of"
                (lambda () (dmatrix-set-base-margin! (dmatrix rows) '())))
     (check-equal? (dmatrix-base-margin (dmatrix rows #:base-margin (make-list 8 1)))
-                  (make-list 8 1.0))))
+                  (make-list 8 1.0)))
+
+  (test-case "a prediction has the training data's missing values"
+    (define with-marks
+      (for/list ([row (in-list rows)])
+        (for/list ([x (in-list row)]) (if (eqv? x +nan.0) 1/10 x))))
+    (define expected (predict plain rows))
+    (define-values (offsets places cells) (rows->csr with-marks))
+    (check-equal? (predict plain with-marks #:missing 1/10) expected)
+    (check-equal? (inplace-predict plain with-marks #:missing 1/10) expected)
+    (check-equal? (inplace-predict-csr plain offsets places cells 3 #:missing 1/10) expected)
+    (check-equal? (inplace-predict-columns plain (rows->columns with-marks) #:missing 1/10)
+                  expected)
+    (check-equal? (predict (train with-marks #:labels ys #:missing 1/10 #:rounds 5
+                                  #:max-depth 3 #:verbosity 0)
+                           rows)
+                  expected))
+
+  (test-case "#:params takes a hash or pairs, of every kind of value"
+    (define expected (predict plain rows))
+    (for ([params (in-list (list (hash 'verbosity 0 'max_depth 3)
+                                 '((verbosity . 0) (max_depth . 3))
+                                 '(("verbosity" . "0") ("max_depth" . "3"))
+                                 '((#:verbosity . 0) (max-depth . 3))
+                                 '((verbosity . 0) (max_depth . 3) (eta . 3/10)
+                                   (tree_method . hist) (validate_parameters . #t)
+                                   (interaction_constraints . "[[0, 1, 2]]"))))])
+      (check-equal? (predict (train rows #:labels ys #:params params #:rounds 5) rows) expected))
+    (define scored
+      (train rows #:labels ys #:rounds 1
+             #:params '((verbosity . 0) (eval_metric . "rmse") (eval_metric . "mae"))))
+    (define line
+      (booster-eval-one-iter scored 0 (list (cons "x" (dmatrix rows #:labels ys)))))
+    (check-equal? (sort (hash-keys (parse-eval-line line)) string<?) '("x-mae" "x-rmse"))))

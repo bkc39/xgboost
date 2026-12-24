@@ -79,7 +79,7 @@
                              #:iteration-end [iteration-end 0]
                              #:as [as 'list])
   (define who 'inplace-predict-csr)
-  (check-values who "values" values missing)
+  (check-values (subject who "values" '()) values missing)
   (check-width (subject who "the matrix" '()) (foreign:booster-num-feature b) ncol)
   (shaped (foreign:booster-predict-from-csr b indptr indices values ncol
                                             #:missing (missing->flonum missing)
@@ -92,9 +92,9 @@
                                  #:output [output 'value]
                                  #:iteration-end [iteration-end 0]
                                  #:as [as 'list])
-  (define who 'inplace-predict-columns)
-  (check-columns who columns missing)
-  (check-width (subject who "columns" '()) (foreign:booster-num-feature b) (length columns))
+  (define s (subject 'inplace-predict-columns "columns" '()))
+  (check-columns s columns missing)
+  (check-width s (foreign:booster-num-feature b) (length columns))
   (shaped (foreign:booster-predict-from-columnar b columns
                                                  #:missing (missing->flonum missing)
                                                  #:output output

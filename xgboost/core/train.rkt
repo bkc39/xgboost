@@ -7,7 +7,8 @@
 ;; the built-in objective or a Racket `#:objective-fn` supplying gradient and
 ;; Hessian.  The remaining procedures are thin per-step training calls.
 
-(require (only-in racket/string string-replace)
+(require (only-in racket/match match-define)
+         (only-in racket/string string-replace)
          (prefix-in foreign: "../foreign.rkt")
          "dmatrix.rkt"
          "features.rkt"
@@ -44,15 +45,12 @@
 
 ;; Not checked for NaN: the objective may give what it likes.
 (define (derivatives who what values)
-  (define s (subject who what '()))
-  (unless (sequence? values)
-    (refuse s "is not a list, vector, f32vector, flvector or Polars series" "given" values))
-  (row-values->f32vector s values #f 'any))
+  (row-values->f32vector (subject who what '()) values #f 'any))
 
 (define (maybe-param key value)
   (if value (list (cons key value)) '()))
 
-(define (evaluation-set name data labels weights columns missing)
+(define (evaluation-set s data labels weights columns missing)
   (if (foreign:dmatrix? data)
       data
       (dmatrix data
@@ -60,7 +58,7 @@
                #:weights weights
                #:columns columns
                #:missing missing
-               #:subject (evals-subject 'train name))))
+               #:subject s)))
 
 (define (evals-subject who name)
   (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
@@ -92,24 +90,24 @@
                  #:ncol ncol
                  #:missing missing
                  #:subject s)))
-  (define eval-names (map car evals))
-  (define eval-sets
-    (for/list ([entry (in-list evals)])
-      (evaluation-set (car entry) (cdr entry) labels weights columns missing)))
-  (define b (foreign:booster-create (cons dtrain eval-sets)))
-  (define subjects
+  (match-define (list (cons eval-names eval-data) ...) evals) ;; noqa
+  (define eval-subjects
     (for/list ([name (in-list eval-names)])
       (evals-subject 'train name)))
+  (define eval-sets
+    (for/list ([set-subject (in-list eval-subjects)]
+               [data (in-list eval-data)])
+      (evaluation-set set-subject data labels weights columns missing)))
+  (define b (foreign:booster-create (cons dtrain eval-sets)))
   (define (adopt-all!)
-    (adopt-features! s b dtrain)
-    (for ([set-subject (in-list subjects)]
-          [dm (in-list eval-sets)])
-      (adopt-features! set-subject b dm)))
+    (for ([matrix-subject (in-list (cons s eval-subjects))]
+          [dm (in-list (cons dtrain eval-sets))])
+      (adopt-features! matrix-subject b dm)))
   (adopt-all!)
   ;; An evaluation set may have named the model after unnamed data was let through.
   (when (positive? rounds)
     (adopt-all!))
-  (for ([set-subject (in-list subjects)]
+  (for ([set-subject (in-list eval-subjects)]
         [dm (in-list eval-sets)])
     (check-width set-subject (foreign:dmatrix-cols dtrain) (foreign:dmatrix-cols dm)
                  #:narrower? #t))
@@ -121,10 +119,9 @@
             (maybe-param 'num_class num-class)
             (maybe-param 'eval_metric eval-metric)
             (maybe-param 'verbosity verbosity)))
-  (for ([p (in-list all-params)])
-    (foreign:booster-set-param! b
-                                (param-key->string (car p))
-                                (param-value->string (cdr p))))
+  (for ([param (in-list all-params)])
+    (match-define (cons key value) param)
+    (booster-set-param! b key value))
   (cond
     [objective-fn
      (for ([iter (in-range rounds)])
@@ -157,5 +154,6 @@
 
 (define (booster-eval-one-iter b iter evals)
   (for ([entry (in-list evals)])
-    (adopt-features! (evals-subject 'booster-eval-one-iter (car entry)) b (cdr entry)))
+    (match-define (cons name dm) entry)
+    (adopt-features! (evals-subject 'booster-eval-one-iter name) b dm))
   (foreign:booster-eval-one-iter b iter evals))

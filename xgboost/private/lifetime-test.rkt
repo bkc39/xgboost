@@ -78,7 +78,6 @@
     (define preds (ffi:booster-predict b dm2))
     (check-equal? (f32vector-length preds) 2))
 
-  ;; L14
   (test-case "every kind of input gives back its buffers and DMatrices"
     (define rows '((1.0 2.0 +nan.0) (2.0 +nan.0 0.5) (3.0 1.0 2.0)))
     (define ys '(1.0 2.0 3.0))

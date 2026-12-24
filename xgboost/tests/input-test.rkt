@@ -23,7 +23,6 @@
            "python-fixture.rkt")
 
   (define-runtime-module-path-index main "../main.rkt")
-  (define-runtime-module-path-index input "../core/input.rkt")
 
   (define (params-of fixture)
     (map (match-lambda [(list key value) (cons key value)]) (fixture-ref fixture 'params)))
@@ -56,9 +55,6 @@
            #:params (append '((verbosity . 0) (max_depth . 3)) params)
            #:rounds rounds))
 
-  ;; -------------------------------------------------------------------------
-  ;; Every kind of input is the same data
-
   (define matrix-kinds
     (append
      (for/list ([k (in-list data-kinds)])
@@ -82,7 +78,7 @@
               (columns->dmatrix (rows->columns matrix) #:labels labels #:weights weights))))))
 
   (for ([name (in-list '("regression" "binary"))])
-    (test-case (string-append "L1: training on any kind of input gives Python's " name)
+    (test-case (string-append "training on any kind of input gives Python's " name)
       (define fixture (read-fixture name))
       (define (matrix-of set make)
         (make (fixture-ref fixture set 'rows)
@@ -104,7 +100,7 @@
             [entry (in-list matrix-kinds)])
         (check-equal? predictions (first by-kind) (symbol->string (car entry))))))
 
-  (test-case "L2: train on raw data is train on its DMatrix"
+  (test-case "train on raw data is train on its DMatrix"
     (define weights '(1 2 1 2 1 2 1 2))
     (for ([k (in-list data-kinds)])
       (define-values (X ncol) (kind-input k rows))
@@ -113,7 +109,7 @@
                     (predict (fit-matrix dm) dm)
                     (format "~a" (kind-name k)))))
 
-  (test-case "L3: predict and inplace-predict agree"
+  (test-case "predict and inplace-predict agree"
     (define-values (indptr indices values) (rows->csr rows))
     (define columns (rows->columns rows))
     (define unnamed (fit rows))
@@ -127,7 +123,7 @@
       (check-equal? (inplace-predict-csr unnamed indptr indices values 3 #:output output) expected)
       (check-equal? (inplace-predict-columns unnamed columns #:output output) expected)))
 
-  (test-case "L4: predict on raw data is predict on its DMatrix, for every output"
+  (test-case "predict on raw data is predict on its DMatrix, for every output"
     (define model (fit rows))
     (for* ([k (in-list data-kinds)]
            [output (in-list outputs)])
@@ -136,7 +132,7 @@
                     (predict model (dmatrix X #:ncol ncol) #:output output)
                     (format "~a ~a" (kind-name k) output))))
 
-  (test-case "L5: a DMatrix holds the rows it was made from"
+  (test-case "a DMatrix holds the rows it was made from"
     (define generator (make-pseudo-random-generator))
     (parameterize ([current-pseudo-random-generator generator])
       (random-seed 49)
@@ -169,9 +165,6 @@
           (check-regexp-match #rx"^dmatrix: .*row" read)
           (check-equal? read cells (format "~a after ~a reads" changed reads)))))
 
-  ;; -------------------------------------------------------------------------
-  ;; Metadata
-
   (define (float-info dm field)
     (f32vector->list (dmatrix-get-float-info dm field)))
 
@@ -199,7 +192,7 @@
 
   (define bounds '(1.0 2.0 3.0 +inf.0))
 
-  (test-case "L6: a metadata keyword does what its setter does"
+  (test-case "a metadata keyword does what its setter does"
     (for ([(name make) (in-hash constructors)])
       (define-syntax-parse-rule (check-same (keyword value) set! get)
         (let ([dm (make)])
@@ -255,7 +248,7 @@
       (check-equal? (dmatrix-feature-names ranked) '("a" "b" "w" "m" "lo" "hi"))
       (check-equal? (dmatrix-group-ptr ranked) '(0 2 4))))
 
-  (test-case "L7: query ids and group sizes describe the same queries"
+  (test-case "query ids and group sizes describe the same queries"
     (define five '((1.0 0.0) (2.0 1.0) (0.5 1.0) (1.5 0.0) (3.0 0.5)))
     (define (rank #:group [group #f] #:qid [qid #f])
       (define dm (dmatrix five #:labels '(0 1 0 1 2) #:weights '(1 3) #:group group #:qid qid))
@@ -268,7 +261,7 @@
     (check-equal? (rank #:group (u32vector 2 3)) by-group)
     (check-true (> (length (remove-duplicates by-group)) 1)))
 
-  (test-case "L8: training goes on from a margin, with one or several values per row"
+  (test-case "training goes on from a margin, with one or several values per row"
     (for ([params (in-list '(() ((objective . "multi:softprob") (num_class . 3))))])
       (define labels (if (null? params) ys '(0 1 2 0 1 2 0 1)))
       (define dm (dmatrix rows #:labels labels))
@@ -283,7 +276,7 @@
       (check-equal? (continued by-keyword) (continued by-setter))
       (check-false (equal? (continued by-keyword) (continued dm)))))
 
-  (test-case "L9: data without rows keeps its names and width, and predicts nothing"
+  (test-case "data without rows keeps its names and width, and predicts nothing"
     (define names '("a" "b" "c"))
     (define empty-table (dataset-table names '(() () ())))
     (define empty-frame (head (rows->dataframe rows names) 0))
@@ -303,9 +296,6 @@
     (check-equal? (dmatrix-rows (columns->dmatrix (list (f32vector) (f32vector)) #:labels '())) 0)
     (check-equal? (inplace-predict-columns (fit rows) (make-list 3 (f32vector))) '()))
 
-  ;; -------------------------------------------------------------------------
-  ;; Values
-
   (define (stored x #:missing [missing +nan.0])
     (define readers
       (list (lambda () (dmatrix (list (list x)) #:missing missing))
@@ -315,7 +305,7 @@
     (check-equal? cells (make-list 3 (first cells)))
     (first cells))
 
-  (test-case "L10: numbers become the nearest 32-bit float, ties to even"
+  (test-case "numbers become the nearest 32-bit float, ties to even"
     (check-equal? (stored (add1 (expt 2 24))) 16777216.0)
     (check-equal? (stored (+ 3 (expt 2 24))) 16777220.0)
     (check-equal? (stored 1/3) 0.3333333432674408)
@@ -323,7 +313,7 @@
     (check-equal? (stored 3.4028235677973362e38) 3.4028234663852886e38)
     (check-equal? (stored 1e-50) 0.0))
 
-  (test-case "L10: a missing value matches itself, whatever its precision"
+  (test-case "a missing value matches itself, whatever its precision"
     (for ([missing (in-list '(0.1 -1 1/2 0 1e30))])
       (check-equal? (stored missing #:missing missing) +nan.0)
       (check-equal? (stored 7 #:missing missing) 7.0))
@@ -340,23 +330,6 @@
                    (csc->dmatrix (u64vector 0 2) (u32vector 0 1) (f32vector 0.1 -1.0) 2
                                  #:missing 0.1))
                   '((+nan.0) (-1.0))))
-
-  (test-case "a prediction has the training data's missing values"
-    (define with-marks
-      (for/list ([row (in-list rows)])
-        (for/list ([x (in-list row)]) (if (eqv? x +nan.0) 1/10 x))))
-    (define model (fit rows))
-    (define expected (predict model rows))
-    (define-values (indptr indices values) (rows->csr with-marks))
-    (check-equal? (predict model with-marks #:missing 1/10) expected)
-    (check-equal? (inplace-predict model with-marks #:missing 1/10) expected)
-    (check-equal? (inplace-predict-csr model indptr indices values 3 #:missing 1/10) expected)
-    (check-equal? (inplace-predict-columns model (rows->columns with-marks) #:missing 1/10)
-                  expected)
-    (check-equal? (predict (train with-marks #:labels ys #:missing 1/10 #:rounds 5
-                                  #:max-depth 3 #:verbosity 0)
-                           rows)
-                  expected))
 
   (test-case "infinities are data where they are what is missing"
     (define cells '((1.0 +inf.0) (+inf.0 2.0)))
@@ -388,13 +361,8 @@
       (check-equal? (f32vector->list got) '(1.0 +nan.0 3.0)))
     (check-exn #rx"^dataframe-column->f32vector: the column is not numeric.*column: \"b\""
                (lambda () (dataframe-column->f32vector X 1)))
-    (check-exn #rx"^dataframe-column->f32vector: column index is out of range"
-               (lambda () (dataframe-column->f32vector X 2)))
     (check-exn #rx"^series->f32vector: the series is not numeric"
                (lambda () (series->f32vector (series '("x") #:name "a")))))
-
-  ;; -------------------------------------------------------------------------
-  ;; Feature names
 
   (define feature-names '("height" "width" "depth"))
 
@@ -409,7 +377,7 @@
              (~> model booster->bytes bytes->booster)))
      (lambda () (delete-file file))))
 
-  (test-case "L11: names and types reach the DMatrix, the model, and its copies"
+  (test-case "names and types reach the DMatrix, the model, and its copies"
     (for ([X (in-list (list (rows->table rows feature-names)
                             (rows->dataframe rows feature-names)))])
       (define dm (dmatrix X #:labels ys))
@@ -425,7 +393,7 @@
     (check-equal? (dmatrix-feature-names renamed) '("a" "b" "c"))
     (check-equal? (booster-feature-names (fit rows)) '()))
 
-  (test-case "L11: training step by step names the model too"
+  (test-case "training step by step names the model too"
     (define dm (dmatrix (rows->table rows feature-names) #:labels ys))
     (define unnamed (dmatrix rows #:labels ys))
     (define gradient (make-list 8 1.0))
@@ -467,7 +435,7 @@
     (check-exn #rx"X does not have the model's number of features"
                (lambda () (predict model narrow))))
 
-  (test-case "L12: a table or DataFrame as an evaluation set is the DMatrix made from it"
+  (test-case "a table or DataFrame as an evaluation set is the DMatrix made from it"
     (define names '("a" "b" "c" "y" "w"))
     (define cells (for/list ([row (in-list rows)] [y (in-list ys)] [w (in-naturals 1)])
                     (append row (list y w))))
@@ -486,29 +454,6 @@
          (booster-eval-one-iter model 3 (list (cons "same" cached) (cons "matrix" by-hand)))))
       (check-equal? (hash-ref scores "same-rmse") (hash-ref scores "matrix-rmse"))))
 
-  ;; -------------------------------------------------------------------------
-  ;; #:params
-
-  (test-case "#:params takes a hash or pairs, of every kind of value"
-    (define expected (predict (fit rows) rows))
-    (for ([params (in-list (list (hash 'verbosity 0 'max_depth 3)
-                                 '((verbosity . 0) (max_depth . 3))
-                                 '(("verbosity" . "0") ("max_depth" . "3"))
-                                 '((#:verbosity . 0) (max-depth . 3))
-                                 '((verbosity . 0) (max_depth . 3) (eta . 3/10)
-                                   (tree_method . hist) (validate_parameters . #t)
-                                   (interaction_constraints . "[[0, 1, 2]]"))))])
-      (check-equal? (predict (train rows #:labels ys #:params params #:rounds 5) rows) expected))
-    (define scored
-      (train rows #:labels ys #:rounds 1
-             #:params '((verbosity . 0) (eval_metric . "rmse") (eval_metric . "mae"))))
-    (define line
-      (booster-eval-one-iter scored 0 (list (cons "x" (dmatrix rows #:labels ys)))))
-    (check-equal? (sort (hash-keys (parse-eval-line line)) string<?) '("x-mae" "x-rmse")))
-
-  ;; -------------------------------------------------------------------------
-  ;; The documented examples
-
   (test-case "the examples of the reference"
     (check-equal? (dmatrix->list (dmatrix '((1.0 2.0) (3.0 +nan.0)) #:labels '(0 1)))
                   '((1.0 2.0) (3.0 +nan.0)))
@@ -519,19 +464,6 @@
     (check-equal? (dmatrix-group-ptr
                    (dmatrix '((1.0) (2.0) (3.0)) #:labels '(1 0 2) #:group '(1 2)))
                   '(0 1 3)))
-
-  ;; -------------------------------------------------------------------------
-  ;; Modules
-
-  (test-case "L15: core/input.rkt does not import ffi/unsafe"
-    (define imported
-      (for*/list ([phase (in-list (module->imports (module-path-index-resolve input)))]
-                  [module (in-list (cdr phase))])
-        (resolved-module-path-name (module-path-index-resolve module))))
-    (define (path-of module)
-      (resolved-module-path-name (module-path-index-resolve (module-path-index-join module #f))))
-    (check-not-false (member (path-of 'ffi/vector) imported))
-    (check-false (member (path-of 'ffi/unsafe) imported)))
 
   (define old-names
     '(make-dmatrix
@@ -555,6 +487,6 @@
                   [export (in-list (cdr phase))])
         (car export))))
 
-  (test-case "L16: no renamed function is exported under its old name"
+  (test-case "no renamed function is exported under its old name"
     (check-not-false (memq 'train exported))
     (check-equal? (filter (lambda (name) (memq name exported)) old-names) '())))

@@ -9,15 +9,17 @@
          (only-in racket/dict in-dict)
          (only-in racket/format ~a ~s)
          (only-in racket/list check-duplicates)
-         (only-in racket/match match match-lambda)
-         (only-in "../foreign.rkt" dmatrix-rows dmatrix?)
+         (only-in racket/match match match-define match-lambda)
+         (only-in "../foreign.rkt" dmatrix-cols dmatrix-rows dmatrix?)
          "input.rkt")
 
 (provide base-margin/c
+         buffer-source
          columns/c
          data-or-dmatrix/c
          data-source
          data/c
+         dataframe-column/c
          evals/c
          f32-columns/c
          feature-names/c
@@ -26,13 +28,12 @@
          group/c
          indptr/c
          input-agrees
-         matrix-agrees
          missing/c
          ncol/c
+         numbers/c
          params/c
          raw-only/c
          row-values/c
-         source
          training-input-agrees
          weights/c)
 
@@ -49,13 +50,10 @@
 (define (given v)
   (if (eq? v the-unsupplied-arg) #f v))
 
-;; ---------------------------------------------------------------------------
-;; Matrices
-
 (define not-data "expected rows, a table, a DataFrame, or a flat f32vector or flvector")
 
 (define (rows-problem rows)
-  (define width (row-length (if (list? rows) (car rows) (vector-ref rows 0))))
+  (define width (row-length (first-row rows)))
   (define (problem row i)
     (cond
       [(not (row? row)) (~a "row " i " is not a list, vector, f32vector or flvector")]
@@ -72,7 +70,7 @@
     [(named-data? X) (and (null? (data-names X)) "expected at least one column")]
     [(not (or (list? X) (vector? X))) not-data]
     [(zero? (row-length X)) "expected at least one row"]
-    [(not (row? (if (list? X) (car X) (vector-ref X 0)))) not-data]
+    [(not (row? (first-row X))) not-data]
     [else (rows-problem X)]))
 
 (define data/c (explained 'data/c data-problem))
@@ -99,24 +97,26 @@
                  [(zero? (u64vector-length indptr)) "indptr is empty"]
                  [else #f]))))
 
-;; What a matrix offers to its keywords: X itself, or #f for one without column
-;; names; and its number of rows, or #f while a flat X lacks its #:ncol.
-(struct source (X rows))
+;; What the other arguments of a function must fit: X, or #f for a DMatrix or
+;; buffers; the #:columns selected from it, or #f; and its numbers of rows and
+;; columns. A flat X without its #:ncol has #f for both numbers.
+(struct source (X selected rows width))
 
-(define (data-source X ncol)
-  (define width (given ncol))
+(define (buffer-source rows width)
+  (source #f #f rows width))
+
+(define (data-source X [ncol #f] [columns #f])
   (cond
-    [(dmatrix? X) (source #f (dmatrix-rows X))]
-    [(and (flat? X) (not width)) (source #f #f)]
-    [else (source (and (named-data? X) X) (data-rows X width))]))
+    [(dmatrix? X) (buffer-source (dmatrix-rows X) (dmatrix-cols X))]
+    [(not (flat? X))
+     (define width (if (named-data? X) (length (data-names X)) (row-length (first-row X))))
+     (source X (given columns) (data-rows X #f) width)]
+    [(given ncol) => (lambda (width) (source X #f (data-rows X width) width))]
+    [else (source X #f #f #f)]))
 
 (define (source-names src)
-  (match (source-X src)
-    [#f #f]
-    [X (data-names X)]))
-
-;; ---------------------------------------------------------------------------
-;; What selects and describes the columns
+  (define X (source-X src))
+  (and X (data-names X)))
 
 ;; A DMatrix was made with its data, so only a keyword's default goes with one.
 (define (raw-only/c X contract)
@@ -158,6 +158,17 @@
                     (for/or ([column (in-list columns)]) (column-problem names column)))]
                [_ "expected a non-empty list of column names"])))
 
+(define (dataframe-column/c df)
+  (define names (data-names df))
+  (explained 'dataframe-column/c
+             (lambda (column)
+               (cond
+                 [(string? column)
+                  (and (not (member column names)) (~a "df has no column named " (~s column)))]
+                 [(not (exact-nonnegative-integer? column)) "expected a column's name or index"]
+                 [(< column (length names)) #f]
+                 [else (~a "df has " (length names) " columns, counted from 0")]))))
+
 (define (count-problem n expected unit)
   (and expected (not (= n expected)) (~a n " values for " expected " " unit)))
 
@@ -178,11 +189,8 @@
                  [(ormap element-problem v)]
                  [(and distinct? (check-duplicates v))
                   => (lambda (repeated) (~a "name " (~s repeated) " is there twice"))]
-                 [(and width (pair? v)) (list-count-problem v width)]
+                 [(and width (pair? v)) (count-problem (length v) width "feature columns")]
                  [else #f]))))
-
-(define (list-count-problem v width)
-  (count-problem (length v) width "feature columns"))
 
 (define (feature-names/c [width #f])
   (feature-list/c 'feature-names/c width feature-name-problem #:distinct? #t))
@@ -195,37 +203,35 @@
                          (~a (~s type) " is not \"int\", \"float\", \"i\", \"q\" or \"c\"")))
                   #:distinct? #f))
 
-;; ---------------------------------------------------------------------------
-;; Values per row and per group
+(define (numbers-problem v)
+  (and (not (numbers? v)) "expected a list, vector, f32vector, flvector or Polars series"))
+
+(define numbers/c (explained 'numbers/c numbers-problem))
 
 (define feature-weights/c
-  (explained 'feature-weights/c
-             (lambda (v)
-               (and v
-                    (not (sequence? v))
-                    "expected a list, vector, f32vector, flvector or Polars series"))))
+  (explained 'feature-weights/c (lambda (v) (and v (numbers-problem v)))))
 
 (define (ids? v)
-  (or (sequence? v) (u32vector? v)))
+  (or (numbers? v) (u32vector? v)))
 
-(define (row-values-problem src v #:valid? [valid? sequence?])
+(define (row-values-problem src v #:valid? [valid? numbers?])
   (cond
     [(not v) #f]
     [(column-name? v) (column-problem (source-names src) v)]
-    [(valid? v) (count-problem (sequence-length v) (source-rows src) "rows")]
+    [(valid? v) (count-problem (numbers-length v) (source-rows src) "rows")]
     [else
      (string-append "expected a sequence with one entry per row"
-                    (if (source-X src) ", or a column name" ""))]))
+                    (if (source-names src) ", or a column name" ""))]))
 
 (define (row-values/c src #:ids? [accept-ids? #f])
   (explained 'row-values/c
-             (lambda (v) (row-values-problem src v #:valid? (if accept-ids? ids? sequence?)))))
+             (lambda (v) (row-values-problem src v #:valid? (if accept-ids? ids? numbers?)))))
 
 (define (base-margin/c src)
   (explained 'base-margin/c
              (lambda (v)
                (define rows (source-rows src))
-               (define n (and (sequence? v) (sequence-length v)))
+               (define n (and (numbers? v) (numbers-length v)))
                (if (and rows n (positive? rows) (positive? n) (zero? (remainder n rows)))
                    #f
                    (row-values-problem src v)))))
@@ -244,11 +250,6 @@
        [else (~a "the group sizes sum to " (apply + sizes) ", but there are "
                  (source-rows src) " rows")]))))
 
-(define (cells->list cells)
-  (define reversed '())
-  (for-each-cell (lambda (_i cell) (set! reversed (cons cell reversed))) cells)
-  (reverse reversed))
-
 ;; The number of queries, or #f where the ids are refused when they are read.
 (define (count-queries src qid)
   (define cells (integer-cells qid (source-X src)))
@@ -264,77 +265,60 @@
   (cond
     [(or (not v) (not groups)) (row-values-problem src v)]
     [(column-name? v) "a column has a weight per row; ranking data has one per group"]
-    [(not (sequence? v)) "expected a sequence with one weight per group"]
+    [(not (numbers? v)) "expected a sequence with one weight per group"]
     [(eq? groups 'unknown) #f]
-    [else (count-problem (sequence-length v) groups "groups")]))
+    [else (count-problem (numbers-length v) groups "groups")]))
 
 (define (weights/c src #:group [group #f] #:qid [qid #f] #:groups [groups #f])
   (define n
     (cond
-      [(given group) => sequence-length]
+      [(given group) => numbers-length]
       [(given qid) => (lambda (ids) (or (count-queries src ids) 'unknown))]
       [else groups]))
   (explained 'weights/c (lambda (v) (weights-problem src n v))))
 
-;; ---------------------------------------------------------------------------
-;; Preconditions: #t, or a sentence about several arguments
-
-(define (matrix-problem width group qid names types feature-weights)
-  (define (count-of keyword v)
-    (define problem
-      (and (given v) (count-problem (sequence-length v) width "feature columns")))
-    (and problem (~a keyword ": " problem)))
-  (cond
-    [(and (given group) (given qid)) "#:group and #:qid describe the same thing; give one"]
-    [else
-     (or (count-of "#:feature-names" names)
-         (count-of "#:feature-types" types)
-         (count-of "#:feature-weights" feature-weights))]))
-
+;; Preconditions: #t, or a sentence about several arguments. The arguments that
+;; may name a column, and those with an entry per feature, are by keyword.
 (define (agrees problem)
   (or (not problem) problem))
 
-(define (matrix-agrees width
-                       #:group group
-                       #:qid qid
-                       #:feature-names names
-                       #:feature-types types
-                       #:feature-weights feature-weights)
-  (agrees (matrix-problem width group qid names types feature-weights)))
-
-;; named: the arguments that may name a column, by keyword.
-(define (input-agrees X
-                      ncol
-                      columns
+(define (input-agrees src
                       #:named [named '()]
+                      #:per-feature [per-feature '()]
                       #:group [group #f]
-                      #:qid [qid #f]
-                      #:feature-names [names #f]
-                      #:feature-types [types #f]
-                      #:feature-weights [feature-weights #f])
+                      #:qid [qid #f])
+  (match-define (source X selected _rows width) src)
   (define used
     (for/list ([(keyword v) (in-dict named)]
                #:when (column-name? v))
       (cons (column-name->string v) keyword)))
-  (define selected (or (given columns) '()))
-  (define (width)
-    (cond
-      [(named-data? X) (length (feature-names X (given columns) (map car used)))]
-      [(flat? X) (given ncol)]
-      [else (row-length (if (list? X) (car X) (vector-ref X 0)))]))
+  (define features
+    (if (source-names src)
+        (length (feature-names X selected (map car used)))
+        width))
+  (define (selected-and-used)
+    (for/or ([column (in-list (or selected '()))])
+      (assoc (column-name->string column) used)))
   (agrees
    (cond
-     [(dmatrix? X) #f]
-     [(and (flat? X) (not (given ncol)))
+     [(not width)
       (~a "X is an " (if (f32vector? X) "f32vector" "flvector") ", which needs #:ncol")]
-     [(for/or ([column (in-list selected)]) (assoc (column-name->string column) used))
+     [(selected-and-used)
       => (match-lambda
            [(cons name keyword) (~a "#:columns has " (~s name) ", the column of " keyword)])]
-     [(zero? (width)) "X has no feature columns"]
-     [else (matrix-problem (width) group qid names types feature-weights)])))
+     [(and X (zero? features)) "X has no feature columns"]
+     [(and (given group) (given qid)) "#:group and #:qid describe the same thing; give one"]
+     [else
+      (for/or ([(keyword v) (in-dict per-feature)]
+               #:when (given v))
+        (define problem (count-problem (numbers-length v) features "feature columns"))
+        (and problem (~a keyword ": " problem)))])))
 
-;; ---------------------------------------------------------------------------
-;; Training
+(define (training-input-agrees X ncol columns labels weights objective-fn)
+  (if (or (dmatrix? X) (given labels) (given objective-fn))
+      (input-agrees (data-source X ncol columns)
+                    #:named `(("#:labels" . ,labels) ("#:weights" . ,weights)))
+      "#:labels is missing: raw data needs it, or an #:objective-fn"))
 
 (define (evals/c X labels weights columns)
   (define used (filter column-name? (map given (list labels weights))))
@@ -343,7 +327,7 @@
       [(not (named-data? X)) "can be a table or a DataFrame only when X is one; make it a DMatrix"]
       [(not (column-name? (given labels)))
        "needs #:labels to name a column; or make it a DMatrix, with its labels"]
-      [(sequence? (given weights))
+      [(numbers? (given weights))
        "needs #:weights to name a column; or make it a DMatrix, with its weights"]
       [else
        (define names (data-names set))
@@ -361,11 +345,6 @@
              (match-lambda
                [(list (cons (? string? names) sets) ...) (ormap set-problem names sets)] ;; noqa
                [_ "expected a list of pairs of a name and an evaluation set"])))
-
-(define (training-input-agrees X ncol columns labels weights objective-fn)
-  (if (or (dmatrix? X) (given labels) (given objective-fn))
-      (input-agrees X ncol columns #:named `(("#:labels" . ,labels) ("#:weights" . ,weights)))
-      "#:labels is missing: raw data needs it, or an #:objective-fn"))
 
 (define (param-problem entry)
   (match entry

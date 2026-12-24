@@ -349,6 +349,11 @@ The pinned polars is older than the catalog's, and both must work: 0.5 dropped
 names such as `dataframe-height` and `series-dtype` from `polars`. Use the
 generic ones (`height`, `dtype`, `column-names`, `ref`).
 
+The pin stays before 0.5: from then on polars' repository has no prebuilt native
+library, so each system's release zip would be one more pin, and `nix flake check`
+is the only CI job with an older polars. The dev shell and the catalog simulation
+use the catalog's.
+
 ## Future Work
 
 - **Native plotting.** The user guide's "Inspecting a Model" section is the

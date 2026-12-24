@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; L13: each kind of wrong input is refused by the function the caller used, in
+;; Each kind of wrong input is refused by the function the caller used, in
 ;; the caller's words, either by its contract or while the values are read.
 
 (module+ test
@@ -13,6 +13,7 @@
            (only-in racket/contract/combinator exn:fail:contract:blame?)
            (only-in racket/flonum flvector)
            (only-in racket/list make-list)
+           (only-in racket/match match-define)
            (only-in racket/string string-prefix?)
            rackunit
            syntax/parse/define
@@ -46,8 +47,7 @@
   (define cells '((1.0 2.0 1.0) (3.0 4.0 2.0) (5.0 6.0 3.0) (7.0 8.0 4.0)))
   (define cell-names '("a" "b" "y"))
   (define named-cells (list (rows->table cells cell-names) (rows->dataframe cells cell-names)))
-  (define table (car named-cells))
-  (define frame (cadr named-cells))
+  (match-define (list table frame) named-cells)
   (define dm (dmatrix rows #:labels ys))
   (define model (train dm #:rounds 1 #:verbosity 0))
   (define named-model (train table #:labels "y" #:rounds 1 #:verbosity 0))
@@ -64,9 +64,6 @@
                    (lambda () (predict model X #:ncol ncol #:missing missing)))
     (check-refused kind 'inplace-predict patterns
                    (lambda () (inplace-predict model X #:ncol ncol #:missing missing))))
-
-  ;; -------------------------------------------------------------------------
-  ;; Contracts
 
   (test-case "the shape of X"
     (define in-X #rx"the X argument of|1st argument of|2nd argument of")
@@ -299,9 +296,6 @@
     (refused contract dmatrix-set-weight! ("the xs argument of" "4 values for 2 groups")
              (dmatrix-set-weight! ranked ys)))
 
-  ;; -------------------------------------------------------------------------
-  ;; While reading
-
   (define infinite-single "has an element that is infinite as a 32-bit float")
   (define huge (expt 10 400))
 
@@ -398,11 +392,27 @@
     (define (train-with gradient hessian)
       (train dm #:rounds 1 #:verbosity 0
              #:objective-fn (lambda (_preds _dm) (values gradient hessian))))
-    (refused read train ("the gradient is not a list") (train-with 5 ys))
+    (define not-numbers "expected a list, vector, f32vector, flvector or Polars series")
+    (define in-objective "the #:objective-fn argument of")
+    (refused contract train (not-numbers in-objective) (train-with 5 ys))
+    (refused contract train (not-numbers in-objective) (train-with ys #f))
     (refused read train ("the Hessian has an element that is not a real number")
              (train-with ys '(1 a 2 3)))
-    (refused read booster-train-one-iter! ("gradient is not a list")
-             (booster-train-one-iter! model 1 dm 5 ys)))
+    (refused contract booster-train-one-iter! (not-numbers "4th argument of")
+             (booster-train-one-iter! model 1 dm 5 ys))
+    (refused contract booster-train-one-iter! (not-numbers "5th argument of")
+             (booster-train-one-iter! model 1 dm ys 5))
+    (refused read booster-train-one-iter! ("hessian has an element that is not a real number")
+             (booster-train-one-iter! model 1 dm ys '(1 a 2 3))))
+
+  (test-case "dataframe-column->f32vector"
+    (define-syntax-parse-rule (check column problem)
+      (refused contract dataframe-column->f32vector ("the column argument of" problem)
+               (dataframe-column->f32vector frame column)))
+    (check 3 "df has 3 columns, counted from 0")
+    (check "z" "df has no column named \"z\"")
+    (check 'a "expected a column's name or index")
+    (check -1 "expected a column's name or index"))
 
   (test-case "a prediction needs the model's features"
     (define patterns

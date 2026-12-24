@@ -27,12 +27,14 @@
                   flsingle
                   flvector-length
                   flvector-ref
-                  flvector?)
+                  flvector?
+                  in-flvector)
          (only-in racket/math infinite? nan?)
          (only-in "../foreign/scan.rkt" f32vector-infinity-index))
 
 (provide (struct-out dense)
          (struct-out subject)
+         cells->list
          check-columns
          check-values
          column-cells
@@ -43,19 +45,19 @@
          data->dense
          dataframe-column->f32vector
          feature-names
+         first-row
          flat?
-         for-each-cell
          integer-cells
          missing->flonum
          name-problem
          named-data?
+         numbers-length
+         numbers?
          refuse
          row-length
          row-values->f32vector
          row-values->u32vector
          row?
-         sequence-length
-         sequence?
          series->f32vector
          used-columns)
 
@@ -71,9 +73,6 @@
          (subject-who s)
          (string-append (subject-what s) " " problem)
          (append fields (subject-fields s))))
-
-;; ---------------------------------------------------------------------------
-;; Shape
 
 (define (flat? v)
   (or (f32vector? v) (flvector? v)))
@@ -93,14 +92,17 @@
     [(vector? row) (vector-length row)]
     [else (flat-length row)]))
 
-(define (sequence? v)
+(define (numbers? v)
   (or (row? v) (series? v)))
 
-(define (sequence-length xs)
+(define (numbers-length xs)
   (cond
     [(series? xs) (len xs)]
     [(u32vector? xs) (u32vector-length xs)]
     [else (row-length xs)]))
+
+(define (first-row rows)
+  (if (list? rows) (car rows) (vector-ref rows 0)))
 
 (define (column-name? v)
   (or (string? v) (symbol? v)))
@@ -146,9 +148,6 @@
       (dataset-table-column X column)
       (ref X column)))
 
-;; ---------------------------------------------------------------------------
-;; Elements
-
 (define integer-dtypes '(int8 int16 int32 int64 uint8 uint16 uint32 uint64))
 (define numeric-dtypes (append integer-dtypes '(float32 float64 boolean null)))
 
@@ -183,8 +182,13 @@
      (for ([i (in-range (u32vector-length cells))]) (proc i (u32vector-ref cells i)))]
     [else (for ([i (in-range (flvector-length cells))]) (proc i (flvector-ref cells i)))]))
 
-;; ---------------------------------------------------------------------------
-;; Features
+(define (cells->list cells)
+  (cond
+    [(list? cells) cells]
+    [(vector? cells) (vector->list cells)]
+    [(f32vector? cells) (f32vector->list cells)]
+    [(u32vector? cells) (u32vector->list cells)]
+    [else (for/list ([cell (in-flvector cells)]) cell)]))
 
 ;; Data with infinities is legal where they are what is missing.
 (define (infinities-missing? missing)
@@ -195,18 +199,16 @@
   (when i
     (refuse-element infinite-single i (f32vector-ref vec i))))
 
-(define (check-values who what vec missing)
-  (check-infinities (lambda (problem i cell)
-                      (refuse (subject who what '()) problem "index" i "element" cell))
+(define (check-values s vec missing)
+  (check-infinities (lambda (problem i cell) (refuse s problem "index" i "element" cell))
                     vec
                     missing))
 
-(define (check-columns who columns missing)
+(define (check-columns s columns missing)
   (for ([column (in-list columns)]
         [j (in-naturals)])
     (check-infinities (lambda (problem i cell)
-                        (refuse (subject who "columns" '()) problem
-                                "row" i "column" j "element" cell))
+                        (refuse s problem "row" i "column" j "element" cell))
                       column
                       missing)))
 
@@ -248,7 +250,7 @@
 
 (define (rows->dense s X missing)
   (define nrow (row-length X))
-  (define ncol (row-length (if (list? X) (car X) (vector-ref X 0))))
+  (define ncol (row-length (first-row X)))
   (define out (make-f32vector (* nrow ncol)))
   (define write! (feature-writer out missing (refuse-cell-of s)))
   (for-each-cell (lambda (i row)
@@ -307,9 +309,6 @@
                    (feature-cells s X name)))
   (dense out nrow ncol names (for/list ([name (in-list names)]) (feature-type X name))))
 
-;; ---------------------------------------------------------------------------
-;; Values per row, group, or feature
-
 (define (float-cells s v X)
   (define cells (if (column-name? v) (column-cells X v) v))
   (if (series? cells) (numeric-series->f64vector s cells) cells))
@@ -322,7 +321,7 @@
       (cells->f32vector s cells accept)))
 
 (define (cells->f32vector s cells accept)
-  (define out (if (f32vector? cells) cells (make-f32vector (sequence-length* cells))))
+  (define out (if (f32vector? cells) cells (make-f32vector (cells-length cells))))
   (define (refuse-cell problem i cell)
     (refuse s problem "row" i "element" cell))
   (for-each-cell
@@ -339,8 +338,8 @@
    cells)
   out)
 
-(define (sequence-length* cells)
-  (if (f64vector? cells) (f64vector-length cells) (sequence-length cells)))
+(define (cells-length cells)
+  (if (f64vector? cells) (f64vector-length cells) (numbers-length cells)))
 
 ;; The cells of a query id or group size, or #f for a series of another type.
 (define (integer-cells v X)
@@ -354,7 +353,7 @@
   (define cells
     (or (integer-cells v X)
         (refuse s "is not a series of integers")))
-  (define out (make-u32vector (sequence-length cells)))
+  (define out (make-u32vector (numbers-length cells)))
   (for-each-cell
    (lambda (i cell)
      (cond
@@ -369,9 +368,6 @@
    cells)
   out)
 
-;; ---------------------------------------------------------------------------
-;; Polars conversions
-
 (define (series->single s series)
   (define cells (numeric-series->f64vector s series))
   (define out (make-f32vector (f64vector-length cells)))
@@ -382,10 +378,6 @@
   (series->single (subject 'series->f32vector "the series" '()) series))
 
 (define (dataframe-column->f32vector df column)
-  (define names (column-names df))
-  (unless (or (string? column) (< column (length names)))
-    (raise-range-error 'dataframe-column->f32vector "DataFrame" "column "
-                       column df 0 (sub1 (length names))))
-  (define name (if (string? column) column (list-ref names column)))
+  (define name (if (string? column) column (list-ref (column-names df) column)))
   (series->single (subject 'dataframe-column->f32vector "the column" (list "column" name))
                   (ref df name)))

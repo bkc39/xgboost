@@ -15,7 +15,8 @@
 ;; Contracts are applied here, at the facade boundary, so this file is the
 ;; single authoritative description of the public surface.
 
-(require (only-in ffi/vector
+(require (for-syntax racket/base)
+         (only-in ffi/vector
                   f32vector-length
                   f32vector?
                   s32vector?
@@ -43,50 +44,77 @@
 ;; In `->i`, an argument is named after its keyword: a violation then reads "in:
 ;; the #:labels argument of dmatrix".
 
-;; The contract of a constructor from the buffers `arg ...`, which describe a
-;; matrix of `rows` rows and `width` columns.
-(define-syntax-parse-rule (buffers->dmatrix/c name:id ([arg:id contract:expr] ...)
-                                              #:rows rows:expr
-                                              #:width width:expr)
+;; The contract of a constructor of a DMatrix. `source` is what the per-row and
+;; per-feature keywords must fit; it may use every `arg` and `option`.
+(define-syntax-parse-rule (constructor/c name:id ([arg:id arg/c:expr] ...)
+                                         (~seq keyword:keyword [option:id option/c:expr ...+]) ...
+                                         #:source source:expr)
   (rename-contract
-   (->i ([arg contract] ...)
-        (#:missing [|#:missing| missing/c]
-         #:labels [|#:labels| (arg ...) (row-values/c (source #f rows))]
-         #:weights [|#:weights| (arg ... |#:group| |#:qid|)
-                                (weights/c (source #f rows) #:group |#:group| #:qid |#:qid|)]
-         #:base-margin [|#:base-margin| (arg ...) (base-margin/c (source #f rows))]
-         #:group [|#:group| (arg ...) (group/c (source #f rows))]
-         #:qid [|#:qid| (arg ...) (row-values/c (source #f rows) #:ids? #t)]
-         #:label-lower-bound [|#:label-lower-bound| (arg ...) (row-values/c (source #f rows))]
-         #:label-upper-bound [|#:label-upper-bound| (arg ...) (row-values/c (source #f rows))]
+   (->i ([arg arg/c] ...)
+        ((~@ keyword [option option/c ...]) ...
+         #:missing [|#:missing| missing/c]
+         #:labels [|#:labels| (arg ... option ...) (row-values/c source)]
+         #:weights [|#:weights| (arg ... option ... |#:group| |#:qid|)
+                                (weights/c source #:group |#:group| #:qid |#:qid|)]
+         #:base-margin [|#:base-margin| (arg ... option ...) (base-margin/c source)]
+         #:group [|#:group| (arg ... option ...) (group/c source)]
+         #:qid [|#:qid| (arg ... option ...) (row-values/c source #:ids? #t)]
+         #:label-lower-bound [|#:label-lower-bound| (arg ... option ...) (row-values/c source)]
+         #:label-upper-bound [|#:label-upper-bound| (arg ... option ...) (row-values/c source)]
          #:feature-names [|#:feature-names| (feature-names/c)]
          #:feature-types [|#:feature-types| (feature-types/c)]
          #:feature-weights [|#:feature-weights| feature-weights/c])
-        #:pre/desc (arg ... |#:group| |#:qid|
-                       |#:feature-names| |#:feature-types| |#:feature-weights|)
-        (matrix-agrees width
-                       #:group |#:group|
-                       #:qid |#:qid|
-                       #:feature-names |#:feature-names|
-                       #:feature-types |#:feature-types|
-                       #:feature-weights |#:feature-weights|)
+        #:pre/desc (arg ... option ... |#:labels| |#:weights| |#:base-margin| |#:group| |#:qid|
+                        |#:label-lower-bound| |#:label-upper-bound|
+                        |#:feature-names| |#:feature-types| |#:feature-weights|)
+        (input-agrees source
+                      #:named `(("#:labels" . ,|#:labels|)
+                                ("#:weights" . ,|#:weights|)
+                                ("#:base-margin" . ,|#:base-margin|)
+                                ("#:qid" . ,|#:qid|)
+                                ("#:label-lower-bound" . ,|#:label-lower-bound|)
+                                ("#:label-upper-bound" . ,|#:label-upper-bound|))
+                      #:per-feature `(("#:feature-names" . ,|#:feature-names|)
+                                      ("#:feature-types" . ,|#:feature-types|)
+                                      ("#:feature-weights" . ,|#:feature-weights|))
+                      #:group |#:group|
+                      #:qid |#:qid|)
         [result dmatrix?])
    'name))
 
 (define-syntax-parse-rule (setter/c name:id (dm:id xs:id) contract:expr)
   (rename-contract (->i ([dm dmatrix?] [xs (dm) contract]) [result void?]) 'name))
 
-(define (rows-of dm)
-  (source #f (dmatrix-rows dm)))
-
 (define (weights-of/c dm)
   (define group-ptr (u32vector-length (dmatrix-get-uint-info dm "group_ptr")))
-  (weights/c (rows-of dm) #:groups (and (positive? group-ptr) (sub1 group-ptr))))
+  (weights/c (data-source dm) #:groups (and (positive? group-ptr) (sub1 group-ptr))))
 
-(define predictions/c (or/c (listof real?) f32vector?))
 (define inplace-output/c (or/c 'value 'margin))
 (define output/c
   (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
+
+;; The contract of a function that predicts from the arguments `arg ...`.
+(define-syntax-parse-rule (predictor/c name:expr output/c:expr ([arg:id arg/c:expr] ...)
+                                       (option ...)
+                                       precondition ...)
+  (rename-contract
+   (->i ([b booster?] [arg arg/c] ...)
+        (option ...
+         #:output [|#:output| output/c]
+         #:iteration-end [|#:iteration-end| exact-nonnegative-integer?]
+         #:as [|#:as| (or/c 'list 'f32vector)])
+        precondition ...
+        [result (or/c (listof real?) f32vector?)])
+   name))
+
+(define (data-predictor/c name X/c output/c)
+  (predictor/c name output/c ([X X/c])
+               (#:ncol [|#:ncol| (X) (raw-only/c X (ncol/c X))]
+                #:columns [|#:columns| (X) (raw-only/c X (columns/c X))]
+                #:missing [|#:missing| (X) (raw-only/c X missing/c)]
+                #:validate-features? [|#:validate-features?| any/c])
+               #:pre/desc (X |#:ncol| |#:columns|)
+               (input-agrees (data-source X |#:ncol| |#:columns|))))
 
 (provide
  (contract-out
@@ -96,65 +124,31 @@
   [xgboost-set-global-config! (-> string? void?)]
   [xgboost-register-log-callback! (-> (or/c #f (-> string? any/c)) void?)]
   [dmatrix
-   (rename-contract
-    (->i ([X data/c])
-         (#:ncol [|#:ncol| (X) (ncol/c X)]
-          #:columns [|#:columns| (X) (columns/c X)]
-          #:missing [|#:missing| missing/c]
-          #:labels [|#:labels| (X |#:ncol|) (row-values/c (data-source X |#:ncol|))]
-          #:weights [|#:weights| (X |#:ncol| |#:group| |#:qid|)
-                                 (weights/c (data-source X |#:ncol|)
-                                            #:group |#:group|
-                                            #:qid |#:qid|)]
-          #:base-margin [|#:base-margin| (X |#:ncol|) (base-margin/c (data-source X |#:ncol|))]
-          #:group [|#:group| (X |#:ncol|) (group/c (data-source X |#:ncol|))]
-          #:qid [|#:qid| (X |#:ncol|) (row-values/c (data-source X |#:ncol|) #:ids? #t)]
-          #:label-lower-bound [|#:label-lower-bound| (X |#:ncol|)
-                                                     (row-values/c (data-source X |#:ncol|))]
-          #:label-upper-bound [|#:label-upper-bound| (X |#:ncol|)
-                                                     (row-values/c (data-source X |#:ncol|))]
-          #:feature-names [|#:feature-names| (feature-names/c)]
-          #:feature-types [|#:feature-types| (feature-types/c)]
-          #:feature-weights [|#:feature-weights| feature-weights/c])
-         #:pre/desc (X |#:ncol| |#:columns| |#:labels| |#:weights| |#:base-margin| |#:group| |#:qid|
-                       |#:label-lower-bound| |#:label-upper-bound|
-                       |#:feature-names| |#:feature-types| |#:feature-weights|)
-         (input-agrees X |#:ncol| |#:columns|
-                       #:named `(("#:labels" . ,|#:labels|)
-                                 ("#:weights" . ,|#:weights|)
-                                 ("#:base-margin" . ,|#:base-margin|)
-                                 ("#:qid" . ,|#:qid|)
-                                 ("#:label-lower-bound" . ,|#:label-lower-bound|)
-                                 ("#:label-upper-bound" . ,|#:label-upper-bound|))
-                       #:group |#:group|
-                       #:qid |#:qid|
-                       #:feature-names |#:feature-names|
-                       #:feature-types |#:feature-types|
-                       #:feature-weights |#:feature-weights|)
-         [result dmatrix?])
-    'dmatrix)]
+   (constructor/c dmatrix ([X data/c])
+                  #:ncol [|#:ncol| (X) (ncol/c X)]
+                  #:columns [|#:columns| (X) (columns/c X)]
+                  #:source (data-source X |#:ncol| |#:columns|))]
   [csr->dmatrix
-   (buffers->dmatrix/c csr->dmatrix
-                       ([indptr indptr/c] [indices u32vector?] [values f32vector?]
-                        [ncol exact-positive-integer?])
-                       #:rows (sub1 (u64vector-length indptr))
-                       #:width ncol)]
+   (constructor/c csr->dmatrix
+                  ([indptr indptr/c] [indices u32vector?] [values f32vector?]
+                   [ncol exact-positive-integer?])
+                  #:source (buffer-source (sub1 (u64vector-length indptr)) ncol))]
   [csc->dmatrix
-   (buffers->dmatrix/c csc->dmatrix
-                       ([indptr indptr/c] [indices u32vector?] [values f32vector?]
-                        [nrow exact-nonnegative-integer?])
-                       #:rows nrow
-                       #:width (sub1 (u64vector-length indptr)))]
+   (constructor/c csc->dmatrix
+                  ([indptr indptr/c] [indices u32vector?] [values f32vector?]
+                   [nrow exact-nonnegative-integer?])
+                  #:source (buffer-source nrow (sub1 (u64vector-length indptr))))]
   [columns->dmatrix
-   (buffers->dmatrix/c columns->dmatrix
-                       ([columns f32-columns/c])
-                       #:rows (f32vector-length (car columns))
-                       #:width (length columns))]
+   (constructor/c columns->dmatrix
+                  ([columns f32-columns/c])
+                  #:source (buffer-source (f32vector-length (car columns)) (length columns)))]
   [uri->dmatrix
    (->* (path-string?) (#:format (or/c #f "libsvm" "csv") #:silent? any/c) dmatrix?)]
   [series->f32vector (-> series? f32vector?)]
   [dataframe-column->f32vector
-   (-> dataframe? (or/c string? exact-nonnegative-integer?) f32vector?)]
+   (rename-contract
+    (->i ([df dataframe?] [column (df) (dataframe-column/c df)]) [result f32vector?])
+    'dataframe-column->f32vector)]
   [dmatrix-rows (-> dmatrix? exact-nonnegative-integer?)]
   [dmatrix-cols (-> dmatrix? exact-nonnegative-integer?)]
   [dmatrix->list (-> dmatrix? (listof (listof real?)))]
@@ -165,15 +159,15 @@
         dmatrix?)]
   [dmatrix-save-binary!
    (->* (dmatrix? path-string?) (#:silent? any/c) void?)]
-  [dmatrix-set-label! (setter/c dmatrix-set-label! (dm xs) (row-values/c (rows-of dm)))]
+  [dmatrix-set-label! (setter/c dmatrix-set-label! (dm xs) (row-values/c (data-source dm)))]
   [dmatrix-set-weight! (setter/c dmatrix-set-weight! (dm xs) (weights-of/c dm))]
   [dmatrix-set-base-margin!
-   (setter/c dmatrix-set-base-margin! (dm xs) (base-margin/c (rows-of dm)))]
+   (setter/c dmatrix-set-base-margin! (dm xs) (base-margin/c (data-source dm)))]
   [dmatrix-set-label-lower-bound!
-   (setter/c dmatrix-set-label-lower-bound! (dm xs) (row-values/c (rows-of dm)))]
+   (setter/c dmatrix-set-label-lower-bound! (dm xs) (row-values/c (data-source dm)))]
   [dmatrix-set-label-upper-bound!
-   (setter/c dmatrix-set-label-upper-bound! (dm xs) (row-values/c (rows-of dm)))]
-  [dmatrix-set-group! (setter/c dmatrix-set-group! (dm sizes) (group/c (rows-of dm)))]
+   (setter/c dmatrix-set-label-upper-bound! (dm xs) (row-values/c (data-source dm)))]
+  [dmatrix-set-group! (setter/c dmatrix-set-group! (dm sizes) (group/c (data-source dm)))]
   [dmatrix-set-feature-names!
    (setter/c dmatrix-set-feature-names! (dm names) (feature-names/c (dmatrix-cols dm)))]
   [dmatrix-set-feature-types!
@@ -216,35 +210,16 @@
          #:feature-names (or/c #f (listof string?))
          #:config (or/c #f string?))
         (hash/c symbol? any/c))]
-  [inplace-predict
-   (rename-contract
-    (->i ([b booster?] [X data/c])
-         (#:ncol [|#:ncol| (X) (ncol/c X)]
-          #:columns [|#:columns| (X) (columns/c X)]
-          #:missing [|#:missing| missing/c]
-          #:validate-features? [|#:validate-features?| any/c]
-          #:output [|#:output| inplace-output/c]
-          #:iteration-end [|#:iteration-end| exact-nonnegative-integer?]
-          #:as [|#:as| (or/c 'list 'f32vector)])
-         #:pre/desc (X |#:ncol| |#:columns|) (input-agrees X |#:ncol| |#:columns|)
-         [result predictions/c])
-    'inplace-predict)]
+  [inplace-predict (data-predictor/c 'inplace-predict data/c inplace-output/c)]
   [inplace-predict-csr
-   (->* (booster? indptr/c u32vector? f32vector? exact-positive-integer?)
-        (#:missing missing/c
-         #:output inplace-output/c
-         #:iteration-end exact-nonnegative-integer?
-         #:as (or/c 'list 'f32vector))
-        predictions/c)]
+   (predictor/c 'inplace-predict-csr inplace-output/c
+                ([indptr indptr/c] [indices u32vector?] [values f32vector?]
+                 [ncol exact-positive-integer?])
+                (#:missing [|#:missing| missing/c]))]
   [inplace-predict-columns
-   (rename-contract
-    (->i ([b booster?] [columns f32-columns/c])
-         (#:missing [|#:missing| missing/c]
-          #:output [|#:output| inplace-output/c]
-          #:iteration-end [|#:iteration-end| exact-nonnegative-integer?]
-          #:as [|#:as| (or/c 'list 'f32vector)])
-         [result predictions/c])
-    'inplace-predict-columns)]
+   (predictor/c 'inplace-predict-columns inplace-output/c
+                ([columns f32-columns/c])
+                (#:missing [|#:missing| missing/c]))]
   [train
    (rename-contract
     (->i ([X data-or-dmatrix/c])
@@ -260,7 +235,7 @@
           #:params [|#:params| params/c]
           #:rounds [|#:rounds| exact-nonnegative-integer?]
           #:objective [|#:objective| any/c]
-          #:objective-fn [|#:objective-fn| (or/c #f (-> f32vector? dmatrix? any))]
+          #:objective-fn [|#:objective-fn| (or/c #f (-> f32vector? dmatrix? (values numbers/c numbers/c)))]
           #:eta [|#:eta| any/c]
           #:max-depth [|#:max-depth| any/c]
           #:num-class [|#:num-class| any/c]
@@ -273,22 +248,10 @@
   [booster-set-param! (-> booster? any/c any/c void?)]
   [booster-update-one-iter! (-> booster? exact-integer? dmatrix? void?)]
   [booster-train-one-iter!
-   (-> booster? exact-integer? dmatrix? any/c any/c void?)]
+   (-> booster? exact-integer? dmatrix? numbers/c numbers/c void?)]
   [booster->bytes (-> booster? bytes?)]
   [bytes->booster (-> bytes? booster?)]
-  [predict
-   (rename-contract
-    (->i ([b booster?] [X data-or-dmatrix/c])
-         (#:ncol [|#:ncol| (X) (raw-only/c X (ncol/c X))]
-          #:columns [|#:columns| (X) (raw-only/c X (columns/c X))]
-          #:missing [|#:missing| (X) (raw-only/c X missing/c)]
-          #:validate-features? [|#:validate-features?| any/c]
-          #:output [|#:output| output/c]
-          #:iteration-end [|#:iteration-end| exact-nonnegative-integer?]
-          #:as [|#:as| (or/c 'list 'f32vector)])
-         #:pre/desc (X |#:ncol| |#:columns|) (input-agrees X |#:ncol| |#:columns|)
-         [result predictions/c])
-    'predict)]
+  [predict (data-predictor/c 'predict data-or-dmatrix/c output/c)]
   [save-model (-> booster? path-string? void?)]
   [load-model (-> path-string? booster?)]
   [booster (-> booster?)]
