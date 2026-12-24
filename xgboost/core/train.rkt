@@ -97,11 +97,20 @@
     (for/list ([entry (in-list evals)])
       (evaluation-set (car entry) (cdr entry) labels weights columns missing)))
   (define b (foreign:booster-create (cons dtrain eval-sets)))
-  (adopt-features! s b dtrain)
-  (for ([name (in-list eval-names)]
+  (define subjects
+    (for/list ([name (in-list eval-names)])
+      (evals-subject 'train name)))
+  (define (adopt-all!)
+    (adopt-features! s b dtrain)
+    (for ([set-subject (in-list subjects)]
+          [dm (in-list eval-sets)])
+      (adopt-features! set-subject b dm)))
+  (adopt-all!)
+  ;; An evaluation set may have named the model after unnamed data was let through.
+  (when (positive? rounds)
+    (adopt-all!))
+  (for ([set-subject (in-list subjects)]
         [dm (in-list eval-sets)])
-    (define set-subject (evals-subject 'train name))
-    (adopt-features! set-subject b dm)
     (check-width set-subject (foreign:dmatrix-cols dtrain) (foreign:dmatrix-cols dm)
                  #:narrower? #t))
   (define all-params

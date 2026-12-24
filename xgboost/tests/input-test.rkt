@@ -151,6 +151,24 @@
           (check-equal? (dmatrix->list dm) matrix (symbol->string (car entry)))
           (check-equal? (list (dmatrix-rows dm) (dmatrix-cols dm)) (list (length matrix) ncol))))))
 
+  (test-case "rows that change while they are read are refused, or read as they were"
+    (define cells '((1.0 2.0) (3.0 4.0) (5.0 6.0)))
+    (for* ([changed (in-list '((7.0) (7.0 8.0 9.0) ()))]
+           [reads (in-range 20)])
+      (define left reads)
+      (define X
+        (impersonate-vector (list->vector cells)
+                            (lambda (_v i row)
+                              (cond
+                                [(not (= i 1)) row]
+                                [(zero? left) changed]
+                                [else (set! left (sub1 left)) row]))
+                            (lambda (_v _i row) row)))
+      (define read (with-handlers ([exn:fail:contract? exn-message]) (dmatrix->list (dmatrix X))))
+      (if (string? read)
+          (check-regexp-match #rx"^dmatrix: .*row" read)
+          (check-equal? read cells (format "~a after ~a reads" changed reads)))))
+
   ;; -------------------------------------------------------------------------
   ;; Metadata
 

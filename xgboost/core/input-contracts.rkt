@@ -164,7 +164,7 @@
 (define (feature-name-problem name)
   (cond
     [(not (string? name)) "expected a list of strings"]
-    [(regexp-match? #rx"[][<]" name) (~a (~s name) " has a [, ] or <")]
+    [(name-problem name) => (lambda (problem) (~a (~s name) " " problem))]
     [else #f]))
 
 ;; With `width`, for a matrix that exists, where an empty list clears them;

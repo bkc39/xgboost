@@ -47,6 +47,7 @@
          for-each-cell
          integer-cells
          missing->flonum
+         name-problem
          named-data?
          refuse
          row-length
@@ -106,6 +107,13 @@
 
 (define (column-name->string name)
   (if (symbol? name) (symbol->string name) name))
+
+;; Why XGBoost cannot have a feature of this name, or #f.
+(define (name-problem name)
+  (cond
+    [(regexp-match? #rx"[][<]" name) "has a [, ] or <"]
+    [(regexp-match? #rx"\0" name) "has a NUL"]
+    [else #f]))
 
 (define (data-names X)
   (cond
@@ -244,6 +252,10 @@
   (define out (make-f32vector (* nrow ncol)))
   (define write! (feature-writer out missing (refuse-cell-of s)))
   (for-each-cell (lambda (i row)
+                   (define cells (row-length row))
+                   (unless (= cells ncol)
+                     (refuse s "has a row that changed while it was read"
+                             "row" i "cells" cells "columns" ncol))
                    (define start (* i ncol))
                    (for-each-cell (lambda (j cell) (write! (+ start j) i j cell)) row))
                  X)
@@ -266,12 +278,14 @@
     [name (refuse-column s name type)]
     [else (refuse s "is not numeric" "type" type)]))
 
-;; A table's column has cells of one type, or missing.
+;; A table's column has strings or numbers; an integer may stand among reals.
 (define (cells-type cells)
   (define cell (for/first ([cell (in-vector cells)] #:unless (missing? cell)) cell))
   (cond
     [(string? cell) 'string]
-    [(exact-integer? cell) 'integer]
+    [(and (exact-integer? cell)
+          (for/and ([cell (in-vector cells)]) (or (exact-integer? cell) (missing? cell))))
+     'integer]
     [else 'real]))
 
 (define (feature-type X name)

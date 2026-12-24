@@ -49,9 +49,11 @@
     (foreign:dmatrix-set-uint-info! dm field values)))
 
 (define (check-column-names s names)
-  (for ([name (in-list names)]
-        #:when (regexp-match? #rx"[][<]" name))
-    (refuse s "has a column name with a [, ] or <, which XGBoost does not allow" "column" name)))
+  (for ([name (in-list names)])
+    (define problem (name-problem name))
+    (when problem
+      (refuse s (string-append "has a column whose name " problem ", which XGBoost does not allow")
+              "column" name))))
 
 ;; Defines a function that creates a DMatrix and gives it the metadata of its
 ;; keywords. `create` gives the matrix, and its column names and types or #f;

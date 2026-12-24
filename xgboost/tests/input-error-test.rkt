@@ -92,6 +92,19 @@
                           X
                           #:ncol 2)))
 
+  (test-case "#:missing"
+    (for ([missing (in-list '(a "0" 1+2i))])
+      (define patterns '("the #:missing argument of" "expected a real number"))
+      (for ([X (in-list (list rows table frame))])
+        (check-every-reader 'contract patterns X #:missing missing))
+      (define-syntax-parse-rule (check who argument ...)
+        (check-refused 'contract 'who patterns (lambda () (who argument ... #:missing missing))))
+      (check csr->dmatrix indptr indices entries 2)
+      (check csc->dmatrix indptr indices entries 2)
+      (check columns->dmatrix columns)
+      (check inplace-predict-csr model indptr indices entries 2)
+      (check inplace-predict-columns model columns)))
+
   (test-case "#:columns"
     (define in-columns "the #:columns argument of")
     (refused contract dmatrix (in-columns "X has no column names") (dmatrix rows #:columns '("a")))
@@ -237,6 +250,10 @@
     (refused contract train (in-evals "\"valid\" has no column named \"y\"")
              (train frame #:labels "y"
                     #:evals (list (cons "valid" (rows->dataframe rows '("a" "b"))))))
+    (for ([X (in-list named-cells)]
+          [set (in-list (list (rows->table rows '("a" "y")) (rows->dataframe rows '("a" "y"))))])
+      (refused contract train (in-evals "\"valid\" has no column named \"b\"")
+               (train X #:labels "y" #:columns '("a" "b") #:evals (list (cons "valid" set)))))
     (refused contract train (in-evals "expected a list of pairs") (train dm #:evals (list dm)))
     (refused contract inplace-predict ("the #:output argument of" "'leaf")
              (inplace-predict model rows #:output 'leaf)))
@@ -352,6 +369,8 @@
     (check #:labels '(1 #t 2 3) "has an element that is not a real number")
     (check #:weights '(1 -1 2 3) "has a negative element")
     (check #:weights '(1 +nan.0 2 3) "has a missing value")
+    (check #:weights '(1 +inf.0 2 3) infinite-single)
+    (check #:weights (f32vector 1.0 +inf.0 2.0 3.0) infinite-single)
     (check #:base-margin '(1 +nan.0 2 3) "has a missing value")
     (check #:label-lower-bound '(1 +nan.0 2 3) "has a missing value")
     (check #:label-upper-bound '(1 +nan.0 2 3) "has a missing value")
@@ -359,6 +378,7 @@
     (check #:qid '(1 2.0 3 4) "has an element that is not an integer from 0 to 4294967295")
     (check #:qid (list 1 2 3 (expt 2 32)) "has an element that is not an integer")
     (check #:feature-weights '(1 -1) "has a negative element")
+    (check #:feature-weights '(1 +inf.0) infinite-single)
     (refused read dmatrix ("#:qid decreases" "row: 2" "element: 1" "previous: 2")
              (dmatrix rows #:qid '(1 2 1 2)))
     (refused read dmatrix ("#:labels is not numeric" "type: 'string")
@@ -370,7 +390,9 @@
     (refused read dmatrix-set-label! ("xs has a missing value" "row: 1")
              (dmatrix-set-label! dm '(1 +nan.0 2 3)))
     (refused read dmatrix-set-weight! ("xs has a negative element" "row: 1")
-             (dmatrix-set-weight! dm '(1 -1 2 3))))
+             (dmatrix-set-weight! dm '(1 -1 2 3)))
+    (refused read dmatrix-set-weight! ((string-append "xs " infinite-single) "row: 1")
+             (dmatrix-set-weight! dm '(1 +inf.0 2 3))))
 
   (test-case "a gradient that is not a sequence of numbers"
     (define (train-with gradient hessian)
