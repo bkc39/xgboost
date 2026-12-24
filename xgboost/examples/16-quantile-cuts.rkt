@@ -24,7 +24,7 @@ its cuts.
 (define (run-example)
   (define dtrain
     (dmatrix (f32vector 1.0 2.0  3.0 4.0  5.0 6.0  7.0 8.0)
-             #:nrow 4 #:ncol 2 #:missing -1.0
+             #:ncol 2 #:missing -1.0
              #:labels (f32vector 1.0 3.0 5.0 7.0)))
   (define model
     (train dtrain #:objective "reg:squarederror"

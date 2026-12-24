@@ -17,7 +17,7 @@
            (only-in racket/generator generator yield)
            (only-in racket/list append-map splitf-at)
            rackunit
-           (only-in "../core/dataframe.rkt" dataframe->dmatrix)
+           (only-in "../core/dmatrix.rkt" dmatrix)
            "../foreign.rkt"
            (only-in (submod "../foreign.rkt" unsafe) booster-free! dmatrix-free!)
            (only-in "../foreign/array-interface.rkt"
@@ -159,7 +159,7 @@
                                            nrow))
           "columnar" (lambda () (dmatrix-create-from-columnar (columns)))
           "DataFrame" (lambda ()
-                        (dataframe->dmatrix
+                        (dmatrix
                          (dataframe (for/list ([column (in-list (columns))]
                                                [name (in-list '("a" "b"))])
                                       (series (f32vector->list column) #:name name)))))))

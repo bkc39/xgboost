@@ -19,14 +19,14 @@
 
 (module+ main
   (define result (run-example))
-  (for ([name (in-list '(dense csr csc columnar libsvm))])
+  (for ([name (in-list '(rows table frame dense csr csc columnar libsvm))])
     (define s (hash-ref result name))
     (printf "~a: ~ax~a\n" name (hash-ref s 'rows) (hash-ref s 'cols))))
 
 (module+ test
   (require rackunit)
   (define result (run-example))
-  (for ([name (in-list '(dense columnar libsvm))])
+  (for ([name (in-list '(rows table frame dense columnar libsvm))])
     (define s (hash-ref result name))
     (check-equal? (hash-ref s 'rows) 2)
     (check-equal? (hash-ref s 'cols) 3)
@@ -35,4 +35,6 @@
     (define s (hash-ref result name))
     (check-equal? (hash-ref s 'rows) 2)
     (check-equal? (hash-ref s 'cols) 3)
-    (check-true (same-matrix? expected-sparse (hash-ref s 'values)))))
+    (check-true (same-matrix? expected-sparse (hash-ref s 'values))))
+  (for ([name (in-list '(table frame))])
+    (check-equal? (hash-ref (hash-ref result name) 'names) '("a" "b" "c"))))

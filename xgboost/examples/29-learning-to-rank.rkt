@@ -9,8 +9,7 @@
 
 Ranking differs from regression/classification in one way: rows are grouped into
 @emph{queries}, and the model learns to order documents @emph{within} each query.
-You declare the layout with @racket[dmatrix-set-group!] (a list of per-query row
-counts) and use a @racket["rank:*"] objective. This is the Racket analogue of
+You declare the layout with @racket[#:group], a list of per-query row counts, and use a @racket["rank:*"] objective. This is the Racket analogue of
 upstream's
 @hyperlink["https://xgboost.readthedocs.io/en/stable/tutorials/learning_to_rank.html"]{Learning
 to Rank} tutorial: it synthesizes a graded-relevance dataset where feature 0
@@ -42,11 +41,7 @@ carries the signal, trains @racket["rank:ndcg"], and checks held-out nDCG.
     (values (map exact->inexact (append* (reverse feats)))
             (reverse labels) (make-list nq docs-per-query)))
   (define (build-dmatrix flat labels groups)
-    (define dm (dmatrix (list->f32vector flat)
-                        #:nrow (* (length groups) docs-per-query) #:ncol ncol
-                        #:labels (list->f32vector labels)))
-    (dmatrix-set-group! dm groups)
-    dm)]
+    (dmatrix (list->f32vector flat) #:ncol ncol #:labels labels #:group groups))]
 
 @bold{nDCG.} Normalized discounted cumulative gain for one query, given the
 model's predicted order and the true relevances:

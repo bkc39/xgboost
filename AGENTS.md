@@ -161,8 +161,11 @@ in sub-collection modules (target ≤ 500 lines/file).
 
 - `xgboost/info.rkt` - package metadata and native-library pre-install hook.
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
-- `xgboost/core/*.rkt` - high-level implementation: `coerce`, `global`,
-  `dmatrix`, `booster`, `train`, `predict`, `persist`.
+- `xgboost/core/*.rkt` - high-level implementation: `input`,
+  `input-contracts`, `features`, `global`, `dmatrix`, `booster`, `train`,
+  `predict`, `persist`. Every input to `dmatrix`, `train`, `predict` and the
+  setters goes through `core/input.rkt`. It never makes array-interface JSON;
+  `foreign/array-interface.rkt` does, from a pinned buffer.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
@@ -341,6 +344,10 @@ derivation` for `racket-deps`. To recover:
 
 It installs `datasets-core` from the `datasets` input, bkc39/datasets pinned to a
 revision, whose version must satisfy `deps` in `xgboost/info.rkt`.
+
+The pinned polars is older than the catalog's, and both must work: 0.5 dropped
+names such as `dataframe-height` and `series-dtype` from `polars`. Use the
+generic ones (`height`, `dtype`, `column-names`, `ref`).
 
 ## Future Work
 

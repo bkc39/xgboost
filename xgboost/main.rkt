@@ -15,26 +15,78 @@
 ;; Contracts are applied here, at the facade boundary, so this file is the
 ;; single authoritative description of the public surface.
 
-(require ffi/vector
+(require (only-in ffi/vector
+                  f32vector-length
+                  f32vector?
+                  s32vector?
+                  u32vector-length
+                  u32vector?
+                  u64vector-length)
          racket/contract
+         syntax/parse/define
          ;; Wrapper-struct predicates and accessors come straight from the
          ;; foreign layer; re-exported so users see one consistent surface
          ;; regardless of which entry point they require.
          (only-in "foreign.rkt"
-                  dmatrix? dmatrix-rows dmatrix-cols
+                  dmatrix? dmatrix-get-uint-info dmatrix-rows dmatrix-cols
                   booster? booster-cache)
-         ;; DataFrame predicates for the polars bridge contracts.
          (only-in polars dataframe? series?)
-         "core/global.rkt"
-         ;; dmatrix/train/predict are wrapped below to accept a polars
-         ;; DataFrame anywhere a DMatrix is expected; rename-in passes every
-         ;; other identifier from these modules through unchanged.
-         (rename-in "core/dmatrix.rkt" [dmatrix core:dmatrix])
-         "core/dataframe.rkt"
          "core/booster.rkt"
-         (rename-in "core/predict.rkt" [predict core:predict])
-         (rename-in "core/train.rkt" [train core:train])
-         "core/persist.rkt")
+         "core/dmatrix.rkt"
+         "core/global.rkt"
+         "core/input-contracts.rkt"
+         (only-in "core/input.rkt" dataframe-column->f32vector series->f32vector)
+         "core/persist.rkt"
+         "core/predict.rkt"
+         "core/train.rkt")
+
+;; In `->i`, an argument is named after its keyword: a violation then reads "in:
+;; the #:labels argument of dmatrix".
+
+;; The contract of a constructor from the buffers `arg ...`, which describe a
+;; matrix of `rows` rows and `width` columns.
+(define-syntax-parse-rule (buffers->dmatrix/c name:id ([arg:id contract:expr] ...)
+                                              #:rows rows:expr
+                                              #:width width:expr)
+  (rename-contract
+   (->i ([arg contract] ...)
+        (#:missing [|#:missing| missing/c]
+         #:labels [|#:labels| (arg ...) (row-values/c (source #f rows))]
+         #:weights [|#:weights| (arg ... |#:group| |#:qid|)
+                                (weights/c (source #f rows) #:group |#:group| #:qid |#:qid|)]
+         #:base-margin [|#:base-margin| (arg ...) (base-margin/c (source #f rows))]
+         #:group [|#:group| (arg ...) (group/c (source #f rows))]
+         #:qid [|#:qid| (arg ...) (row-values/c (source #f rows) #:ids? #t)]
+         #:label-lower-bound [|#:label-lower-bound| (arg ...) (row-values/c (source #f rows))]
+         #:label-upper-bound [|#:label-upper-bound| (arg ...) (row-values/c (source #f rows))]
+         #:feature-names [|#:feature-names| (feature-names/c)]
+         #:feature-types [|#:feature-types| (feature-types/c)]
+         #:feature-weights [|#:feature-weights| feature-weights/c])
+        #:pre/desc (arg ... |#:group| |#:qid|
+                       |#:feature-names| |#:feature-types| |#:feature-weights|)
+        (matrix-agrees width
+                       #:group |#:group|
+                       #:qid |#:qid|
+                       #:feature-names |#:feature-names|
+                       #:feature-types |#:feature-types|
+                       #:feature-weights |#:feature-weights|)
+        [result dmatrix?])
+   'name))
+
+(define-syntax-parse-rule (setter/c name:id (dm:id xs:id) contract:expr)
+  (rename-contract (->i ([dm dmatrix?] [xs (dm) contract]) [result void?]) 'name))
+
+(define (rows-of dm)
+  (source #f (dmatrix-rows dm)))
+
+(define (weights-of/c dm)
+  (define group-ptr (u32vector-length (dmatrix-get-uint-info dm "group_ptr")))
+  (weights/c (rows-of dm) #:groups (and (positive? group-ptr) (sub1 group-ptr))))
+
+(define predictions/c (or/c (listof real?) f32vector?))
+(define inplace-output/c (or/c 'value 'margin))
+(define output/c
+  (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
 
 (provide
  (contract-out
@@ -44,38 +96,62 @@
   [xgboost-set-global-config! (-> string? void?)]
   [xgboost-register-log-callback! (-> (or/c #f (-> string? any/c)) void?)]
   [dmatrix
-   (->* (any/c)
-        (#:nrow (or/c #f exact-positive-integer?)
-         #:ncol (or/c #f exact-positive-integer?)
-         #:missing real?
-         #:labels (or/c #f any/c)
-         #:weights (or/c #f any/c))
-        dmatrix?)]
+   (rename-contract
+    (->i ([X data/c])
+         (#:ncol [|#:ncol| (X) (ncol/c X)]
+          #:columns [|#:columns| (X) (columns/c X)]
+          #:missing [|#:missing| missing/c]
+          #:labels [|#:labels| (X |#:ncol|) (row-values/c (data-source X |#:ncol|))]
+          #:weights [|#:weights| (X |#:ncol| |#:group| |#:qid|)
+                                 (weights/c (data-source X |#:ncol|)
+                                            #:group |#:group|
+                                            #:qid |#:qid|)]
+          #:base-margin [|#:base-margin| (X |#:ncol|) (base-margin/c (data-source X |#:ncol|))]
+          #:group [|#:group| (X |#:ncol|) (group/c (data-source X |#:ncol|))]
+          #:qid [|#:qid| (X |#:ncol|) (row-values/c (data-source X |#:ncol|) #:ids? #t)]
+          #:label-lower-bound [|#:label-lower-bound| (X |#:ncol|)
+                                                     (row-values/c (data-source X |#:ncol|))]
+          #:label-upper-bound [|#:label-upper-bound| (X |#:ncol|)
+                                                     (row-values/c (data-source X |#:ncol|))]
+          #:feature-names [|#:feature-names| (feature-names/c)]
+          #:feature-types [|#:feature-types| (feature-types/c)]
+          #:feature-weights [|#:feature-weights| feature-weights/c])
+         #:pre/desc (X |#:ncol| |#:columns| |#:labels| |#:weights| |#:base-margin| |#:group| |#:qid|
+                       |#:label-lower-bound| |#:label-upper-bound|
+                       |#:feature-names| |#:feature-types| |#:feature-weights|)
+         (input-agrees X |#:ncol| |#:columns|
+                       #:named `(("#:labels" . ,|#:labels|)
+                                 ("#:weights" . ,|#:weights|)
+                                 ("#:base-margin" . ,|#:base-margin|)
+                                 ("#:qid" . ,|#:qid|)
+                                 ("#:label-lower-bound" . ,|#:label-lower-bound|)
+                                 ("#:label-upper-bound" . ,|#:label-upper-bound|))
+                       #:group |#:group|
+                       #:qid |#:qid|
+                       #:feature-names |#:feature-names|
+                       #:feature-types |#:feature-types|
+                       #:feature-weights |#:feature-weights|)
+         [result dmatrix?])
+    'dmatrix)]
   [csr->dmatrix
-   (->* (u64vector? u32vector? f32vector? exact-positive-integer?)
-        (real?)
-        dmatrix?)]
+   (buffers->dmatrix/c csr->dmatrix
+                       ([indptr indptr/c] [indices u32vector?] [values f32vector?]
+                        [ncol exact-positive-integer?])
+                       #:rows (sub1 (u64vector-length indptr))
+                       #:width ncol)]
   [csc->dmatrix
-   (->* (u64vector? u32vector? f32vector? exact-positive-integer?)
-        (real?)
-        dmatrix?)]
+   (buffers->dmatrix/c csc->dmatrix
+                       ([indptr indptr/c] [indices u32vector?] [values f32vector?]
+                        [nrow exact-nonnegative-integer?])
+                       #:rows nrow
+                       #:width (sub1 (u64vector-length indptr)))]
   [columns->dmatrix
-   (->* ((listof f32vector?))
-        (real?)
-        dmatrix?)]
+   (buffers->dmatrix/c columns->dmatrix
+                       ([columns f32-columns/c])
+                       #:rows (f32vector-length (car columns))
+                       #:width (length columns))]
   [uri->dmatrix
-   (->* ((or/c path-string? string?))
-        (#:format (or/c #f "libsvm" "csv")
-         #:silent? any/c)
-        dmatrix?)]
-  ;; Polars DataFrame bridge (see core/dataframe.rkt).
-  [dataframe->dmatrix
-   (->* (dataframe?)
-        (#:labels any/c
-         #:weights any/c
-         #:feature-columns (or/c #f (listof string?))
-         #:missing real?)
-        dmatrix?)]
+   (->* (path-string?) (#:format (or/c #f "libsvm" "csv") #:silent? any/c) dmatrix?)]
   [series->f32vector (-> series? f32vector?)]
   [dataframe-column->f32vector
    (-> dataframe? (or/c string? exact-nonnegative-integer?) f32vector?)]
@@ -89,14 +165,19 @@
         dmatrix?)]
   [dmatrix-save-binary!
    (->* (dmatrix? path-string?) (#:silent? any/c) void?)]
-  [dmatrix-set-label! (-> dmatrix? any/c void?)]
-  [dmatrix-set-weight! (-> dmatrix? any/c void?)]
-  [dmatrix-set-base-margin! (-> dmatrix? any/c void?)]
-  [dmatrix-set-label-lower-bound! (-> dmatrix? any/c void?)]
-  [dmatrix-set-label-upper-bound! (-> dmatrix? any/c void?)]
-  [dmatrix-set-group! (-> dmatrix? any/c void?)]
-  [dmatrix-set-feature-names! (-> dmatrix? (listof string?) void?)]
-  [dmatrix-set-feature-types! (-> dmatrix? (listof string?) void?)]
+  [dmatrix-set-label! (setter/c dmatrix-set-label! (dm xs) (row-values/c (rows-of dm)))]
+  [dmatrix-set-weight! (setter/c dmatrix-set-weight! (dm xs) (weights-of/c dm))]
+  [dmatrix-set-base-margin!
+   (setter/c dmatrix-set-base-margin! (dm xs) (base-margin/c (rows-of dm)))]
+  [dmatrix-set-label-lower-bound!
+   (setter/c dmatrix-set-label-lower-bound! (dm xs) (row-values/c (rows-of dm)))]
+  [dmatrix-set-label-upper-bound!
+   (setter/c dmatrix-set-label-upper-bound! (dm xs) (row-values/c (rows-of dm)))]
+  [dmatrix-set-group! (setter/c dmatrix-set-group! (dm sizes) (group/c (rows-of dm)))]
+  [dmatrix-set-feature-names!
+   (setter/c dmatrix-set-feature-names! (dm names) (feature-names/c (dmatrix-cols dm)))]
+  [dmatrix-set-feature-types!
+   (setter/c dmatrix-set-feature-types! (dm types) (feature-types/c (dmatrix-cols dm)))]
   [dmatrix-label (-> dmatrix? (listof real?))]
   [dmatrix-weight (-> dmatrix? (listof real?))]
   [dmatrix-base-margin (-> dmatrix? (listof real?))]
@@ -136,46 +217,59 @@
          #:config (or/c #f string?))
         (hash/c symbol? any/c))]
   [inplace-predict
-   (->* (booster? any/c)
-        (#:nrow (or/c #f exact-positive-integer?)
-         #:ncol (or/c #f exact-positive-integer?)
-         #:missing real?
-         #:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:as (or/c 'list 'f32vector))
-        (or/c (listof real?) f32vector?))]
+   (rename-contract
+    (->i ([b booster?] [X data/c])
+         (#:ncol [|#:ncol| (X) (ncol/c X)]
+          #:columns [|#:columns| (X) (columns/c X)]
+          #:missing [|#:missing| missing/c]
+          #:validate-features? [|#:validate-features?| any/c]
+          #:output [|#:output| inplace-output/c]
+          #:iteration-end [|#:iteration-end| exact-nonnegative-integer?]
+          #:as [|#:as| (or/c 'list 'f32vector)])
+         #:pre/desc (X |#:ncol| |#:columns|) (input-agrees X |#:ncol| |#:columns|)
+         [result predictions/c])
+    'inplace-predict)]
   [inplace-predict-csr
-   (->* (booster? u64vector? u32vector? f32vector? exact-positive-integer?)
-        (#:missing real?
-         #:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
+   (->* (booster? indptr/c u32vector? f32vector? exact-positive-integer?)
+        (#:missing missing/c
+         #:output inplace-output/c
          #:iteration-end exact-nonnegative-integer?
          #:as (or/c 'list 'f32vector))
-        (or/c (listof real?) f32vector?))]
+        predictions/c)]
   [inplace-predict-columns
-   (->* (booster? (listof f32vector?))
-        (#:missing real?
-         #:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:as (or/c 'list 'f32vector))
-        (or/c (listof real?) f32vector?))]
+   (rename-contract
+    (->i ([b booster?] [columns f32-columns/c])
+         (#:missing [|#:missing| missing/c]
+          #:output [|#:output| inplace-output/c]
+          #:iteration-end [|#:iteration-end| exact-nonnegative-integer?]
+          #:as [|#:as| (or/c 'list 'f32vector)])
+         [result predictions/c])
+    'inplace-predict-columns)]
   [train
-   (->* ((or/c dmatrix? dataframe?))
-        (#:params any/c
-         #:rounds exact-nonnegative-integer?
-         #:evals (listof (cons/c string? dmatrix?))
-         #:objective (or/c #f any/c)
-         #:objective-fn (or/c #f (-> f32vector? dmatrix? any))
-         #:eta (or/c #f any/c)
-         #:max-depth (or/c #f any/c)
-         #:num-class (or/c #f any/c)
-         #:eval-metric (or/c #f any/c)
-         #:verbosity (or/c #f any/c)
-         ;; DataFrame path only: column name (or sequence) for the labels.
-         #:labels (or/c #f any/c))
-        booster?)]
+   (rename-contract
+    (->i ([X data-or-dmatrix/c])
+         (#:labels [|#:labels| (X |#:ncol|)
+                               (raw-only/c X (row-values/c (data-source X |#:ncol|)))]
+          #:weights [|#:weights| (X |#:ncol|)
+                                 (raw-only/c X (row-values/c (data-source X |#:ncol|)))]
+          #:columns [|#:columns| (X) (raw-only/c X (columns/c X))]
+          #:ncol [|#:ncol| (X) (raw-only/c X (ncol/c X))]
+          #:missing [|#:missing| (X) (raw-only/c X missing/c)]
+          #:evals [|#:evals| (X |#:labels| |#:weights| |#:columns|)
+                             (evals/c X |#:labels| |#:weights| |#:columns|)]
+          #:params [|#:params| params/c]
+          #:rounds [|#:rounds| exact-nonnegative-integer?]
+          #:objective [|#:objective| any/c]
+          #:objective-fn [|#:objective-fn| (or/c #f (-> f32vector? dmatrix? any))]
+          #:eta [|#:eta| any/c]
+          #:max-depth [|#:max-depth| any/c]
+          #:num-class [|#:num-class| any/c]
+          #:eval-metric [|#:eval-metric| any/c]
+          #:verbosity [|#:verbosity| any/c])
+         #:pre/desc (X |#:ncol| |#:columns| |#:labels| |#:weights| |#:objective-fn|)
+         (training-input-agrees X |#:ncol| |#:columns| |#:labels| |#:weights| |#:objective-fn|)
+         [result booster?])
+    'train)]
   [booster-set-param! (-> booster? any/c any/c void?)]
   [booster-update-one-iter! (-> booster? exact-integer? dmatrix? void?)]
   [booster-train-one-iter!
@@ -183,12 +277,18 @@
   [booster->bytes (-> booster? bytes?)]
   [bytes->booster (-> bytes? booster?)]
   [predict
-   (->* (booster? (or/c dmatrix? dataframe?))
-        (#:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:as (or/c 'list 'f32vector))
-        (or/c (listof real?) f32vector?))]
+   (rename-contract
+    (->i ([b booster?] [X data-or-dmatrix/c])
+         (#:ncol [|#:ncol| (X) (raw-only/c X (ncol/c X))]
+          #:columns [|#:columns| (X) (raw-only/c X (columns/c X))]
+          #:missing [|#:missing| (X) (raw-only/c X missing/c)]
+          #:validate-features? [|#:validate-features?| any/c]
+          #:output [|#:output| output/c]
+          #:iteration-end [|#:iteration-end| exact-nonnegative-integer?]
+          #:as [|#:as| (or/c 'list 'f32vector)])
+         #:pre/desc (X |#:ncol| |#:columns|) (input-agrees X |#:ncol| |#:columns|)
+         [result predictions/c])
+    'predict)]
   [save-model (-> booster? path-string? void?)]
   [load-model (-> path-string? booster?)]
   [booster (-> booster?)]
@@ -202,77 +302,6 @@
   [cuda-available? (-> boolean?)])
  dmatrix?
  booster?)
-
-;; ---------------------------------------------------------------------------
-;; DataFrame-aware facade wrappers
-;;
-;; The public dmatrix/train/predict accept a polars DataFrame anywhere a
-;; DMatrix is expected, delegating to the core/dataframe.rkt bridge.  Dispatch
-;; lives here at the facade (not in core/dmatrix.rkt) to keep the core require
-;; graph one-directional: dataframe.rkt already requires dmatrix.rkt, so a
-;; reverse dependency would form a cycle.
-
-(define (dmatrix data
-                 #:nrow [nrow #f]
-                 #:ncol [ncol #f]
-                 #:missing [missing +nan.0]
-                 #:labels [labels #f]
-                 #:weights [weights #f])
-  (if (dataframe? data)
-      (dataframe->dmatrix data
-                          #:labels labels
-                          #:weights weights
-                          #:missing missing)
-      (core:dmatrix data
-                    #:nrow nrow
-                    #:ncol ncol
-                    #:missing missing
-                    #:labels labels
-                    #:weights weights)))
-
-;; #:labels names the label column (or supplies a label sequence) when `data`
-;; is a DataFrame; it is ignored on the DMatrix path, where labels already
-;; ride on the matrix.
-(define (train data
-               #:params [params '()]
-               #:rounds [rounds 10]
-               #:evals [evals '()]
-               #:objective [objective #f]
-               #:objective-fn [objective-fn #f]
-               #:eta [eta #f]
-               #:max-depth [max-depth #f]
-               #:num-class [num-class #f]
-               #:eval-metric [eval-metric #f]
-               #:verbosity [verbosity #f]
-               #:labels [labels #f])
-  (define dtrain
-    (if (dataframe? data)
-        (dataframe->dmatrix data #:labels labels)
-        data))
-  (core:train dtrain
-              #:params params
-              #:rounds rounds
-              #:evals evals
-              #:objective objective
-              #:objective-fn objective-fn
-              #:eta eta
-              #:max-depth max-depth
-              #:num-class num-class
-              #:eval-metric eval-metric
-              #:verbosity verbosity))
-
-(define (predict b data
-                 #:output [output 'value]
-                 #:iteration-end [iteration-end 0]
-                 #:as [as 'list])
-  (define dpred
-    (if (dataframe? data)
-        (dataframe->dmatrix data)
-        data))
-  (core:predict b dpred
-                #:output output
-                #:iteration-end iteration-end
-                #:as as))
 
 (module+ main
   (printf "xgboost version: ~a\n" (xgboost-version))
@@ -290,61 +319,3 @@
            #:verbosity 0
            #:rounds 5))
   (printf "first prediction: ~a\n" (car (predict b dtrain))))
-
-(module+ test
-  ;; The DataFrame-aware facade must be a transparent alias for the explicit
-  ;; DMatrix path: training/predicting on a DataFrame yields bit-identical
-  ;; results to building the DMatrix by hand.
-  (require rackunit
-           (only-in polars dataframe series))
-
-  (define rows '((1.0 2.0 0.5)
-                 (2.0 1.0 1.5)
-                 (3.0 0.5 0.0)
-                 (0.5 3.0 2.0)))
-  (define ys '(3.5 3.5 6.5 2.0))
-
-  ;; Feature columns a/b/c carry the same values as `rows`; the training frame
-  ;; also carries the label column "y".  `feat-cols` is the matching
-  ;; label-free frame used for prediction (you have no labels at predict time).
-  (define a (series '(1.0 2.0 3.0 0.5) #:name "a"))
-  (define b-col (series '(2.0 1.0 0.5 3.0) #:name "b"))
-  (define c (series '(0.5 1.5 0.0 2.0) #:name "c"))
-  (define df (dataframe (list a b-col c (series ys #:name "y"))))
-  (define feat-df (dataframe (list a b-col c)))
-
-  (define (fit dtrain)
-    (train dtrain
-           #:objective "reg:squarederror"
-           #:max-depth 2
-           #:eta 0.2
-           #:verbosity 0
-           #:rounds 5))
-
-  (test-case "dmatrix dispatches on DataFrame"
-    (define dm (dmatrix df #:labels "y"))
-    (check-equal? (dmatrix-rows dm) 4)
-    (check-equal? (dmatrix-cols dm) 3 "label column excluded from features")
-    (check-equal? (dmatrix-label dm) ys))
-
-  (test-case "train/predict on a DataFrame match the explicit DMatrix path"
-    (define dm (dmatrix rows #:labels ys))
-    (define b-dm (fit dm))
-    (define b-df (fit (dmatrix df #:labels "y")))
-    ;; The two boosters are trained on identical data, so predictions agree
-    ;; whether the input is a DMatrix or a (label-free) DataFrame.
-    (define p-dm (predict b-dm dm))
-    (check-equal? (predict b-df feat-df) p-dm)
-    (check-equal? (predict b-dm feat-df) p-dm
-                  "predict on a DataFrame matches predict on the DMatrix"))
-
-  (test-case "train accepts a DataFrame directly via #:labels"
-    (define b-direct (train df
-                            #:labels "y"
-                            #:objective "reg:squarederror"
-                            #:max-depth 2
-                            #:eta 0.2
-                            #:verbosity 0
-                            #:rounds 5))
-    (define b-explicit (fit (dmatrix df #:labels "y")))
-    (check-equal? (predict b-direct feat-df) (predict b-explicit feat-df))))

@@ -7,6 +7,7 @@
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
            racket/file
+           (only-in racket/flonum flvector)
            (only-in racket/list first second last)
            rackunit
            (prefix-in ffi: "../foreign.rkt")
@@ -27,15 +28,15 @@
     (check-equal? (f32vector->list (ffi:dmatrix-get-float-info dm "label"))
                   '(1.0 2.0 3.0)))
 
-  (test-case "dmatrix accepts vector rows, flat vectors, and f32vectors"
+  (test-case "dmatrix accepts vector rows, flvectors, and f32vectors"
     (define dm1 (dmatrix (vector (vector 1 2) (vector 3 4))
                          #:weights (vector 1.0 0.5)))
     (check-equal? (ffi:dmatrix-nrow dm1) 2)
     (check-equal? (ffi:dmatrix-ncol dm1) 2)
-    (define dm2 (dmatrix (vector 1 2 3 4 5 6) #:nrow 2 #:ncol 3))
+    (define dm2 (dmatrix (flvector 1.0 2.0 3.0 4.0 5.0 6.0) #:ncol 3))
     (check-equal? (ffi:dmatrix-nrow dm2) 2)
     (check-equal? (ffi:dmatrix-ncol dm2) 3)
-    (define dm3 (dmatrix (f32vector 1.0 2.0 3.0 4.0) #:nrow 4 #:ncol 1))
+    (define dm3 (dmatrix (f32vector 1.0 2.0 3.0 4.0) #:ncol 1))
     (check-equal? (ffi:dmatrix-nrow dm3) 4)
     (check-equal? (ffi:dmatrix-ncol dm3) 1))
 
@@ -114,7 +115,7 @@
                  (u32vector 0 2 1 2)
                  (f32vector 1.0 3.0 5.0 6.0)
                  3
-                 -1.0))
+                 #:missing -1.0))
     (check-equal? (dmatrix-rows csr) 2)
     (check-equal? (dmatrix-cols csr) 3)
     (define csc (csc->dmatrix
@@ -122,7 +123,7 @@
                  (u32vector 0 1 0 1)
                  (f32vector 1.0 5.0 3.0 6.0)
                  2
-                 -1.0))
+                 #:missing -1.0))
     (check-equal? (dmatrix-rows csc) 2)
     (check-equal? (dmatrix-cols csc) 3)
     (define cols (columns->dmatrix

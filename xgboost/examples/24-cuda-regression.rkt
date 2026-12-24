@@ -31,7 +31,7 @@ prediction count and training MSE:
 (define labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
 
 (define (run-example)
-  (define dtrain (dmatrix features #:nrow 8 #:ncol 3 #:labels labels))
+  (define dtrain (dmatrix features #:ncol 3 #:labels labels))
   (define model
     (train dtrain
            #:objective "reg:squarederror"

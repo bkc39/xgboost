@@ -25,7 +25,6 @@
       [(1 1 2) (0 1) (1.0 2.0) #rx"indptr\\[0\\] is 1, not 0"]
       [(0 1 3) (0 1) (1.0 2.0) #rx"indptr\\[2\\] is 3, but data has length 2"]
       [(0 1) (0 1) (1.0 2.0) #rx"indptr\\[1\\] is 1, but data has length 2"]
-      [() () () #rx"indptr is empty"]
       [(0 1 2) (0) (1.0 2.0) #rx"indices has length 1, but data has length 2"]
       [(0 1 2) (0 2) (1.0 2.0) #rx"indices\\[1\\] is 2, but (ncol|nrow) is 2"]
       [(0 1 2) (4294967295 1) (1.0 2.0) #rx"indices\\[0\\] is 4294967295, but (ncol|nrow) is 2"]))
@@ -61,6 +60,15 @@
     (check-refused 'booster-predict-from-csr
                    (lambda (indptr indices data)
                      (inplace-predict-csr booster indptr indices data 2))))
+
+  (test-case "an empty indptr violates the contract"
+    (define-values (indptr indices data) (values (u64vector) (u32vector) (f32vector)))
+    (check-exn #rx"^csr->dmatrix: .*indptr is empty"
+               (lambda () (csr->dmatrix indptr indices data 2)))
+    (check-exn #rx"^csc->dmatrix: .*indptr is empty"
+               (lambda () (csc->dmatrix indptr indices data 2)))
+    (check-exn #rx"^inplace-predict-csr: .*indptr is empty"
+               (lambda () (inplace-predict-csr booster indptr indices data 2))))
 
   (test-case "empty rows, empty columns and matrices without entries are legal"
     (define csr

@@ -12,8 +12,7 @@ This mirrors XGBoost's
 @hyperlink["https://xgboost.readthedocs.io/en/release_3.2.0/get_started.html"]{Python
 Getting Started}, but reads the data with @racketmodname[polars] and trains
 straight off the @tech{DataFrame}: @racket[dmatrix], @racket[train], and
-@racket[predict] all accept a Polars @racket[dataframe?] anywhere a
-@tech{DMatrix} is expected (see @racket[dataframe->dmatrix]).
+@racket[predict] all accept a Polars @racket[dataframe?].
 
 The upstream snippet passes @racket["binary:logistic"] to an
 @tt{XGBClassifier} on the three-class iris problem --- a quirk that happens to
@@ -25,7 +24,7 @@ per-row probability vector we @racket[argmax] into a class.
 (require xgboost
          ;; `filter` clashes with racket/base, so we bring polars' in renamed.
          (only-in polars read-csv write-parquet read-parquet
-                  ref len select series (filter df-filter))
+                  dataframe ref len series (filter df-filter))
          racket/file
          racket/list
          racket/sequence
@@ -79,41 +78,49 @@ a reproducible shuffled train/test split expressed as boolean masks, and
   ;; `predict` on a softprob booster returns one flat list of length 3*N; slice
   ;; it back into per-row probability triples and take the argmax class.
   (define (predict-classes bst df)
-    (for/list ([row (in-slice 3 (predict bst df))]) (argmax-class row)))
+    (define probs (predict bst df #:columns (booster-feature-names bst)))
+    (for/list ([row (in-slice 3 probs)]) (argmax-class row)))
 
   (define (accuracy preds labels)
     (/ (for/sum ([p (in-list preds)] [y (in-list labels)]) (if (= p y) 1 0))
        (length labels)))]
 
 @bold{Load and split.} @racket[read-csv] returns a @racket[dataframe?];
-@racket[select] keeps just the numeric feature columns (XGBoost takes numbers,
-not the @tt{species} strings), and the boolean masks partition both the frame
-(via @racket[filter]) and the integer labels.
+XGBoost takes numbers, not the @tt{species} strings, so a @tt{class} column
+replaces them. The boolean masks partition both the frame (via @racket[filter])
+and the integer labels.
 
 @chunk[<r30-data>
   (define df (read-csv iris-csv))
   (define labels
     (map (lambda (s) (hash-ref species->class s)) (column->list df "species")))
-  (define feature-df (select df features))
+  (define iris
+    (dataframe (append (for/list ([name (in-list features)]) (ref df name))
+                       (list (series labels #:name "class")))))
   (define-values (train-mask test-mask) (split-masks (len df) 0.2 42))
-  (define train-df (df-filter feature-df (series train-mask)))
-  (define test-df  (df-filter feature-df (series test-mask)))
-  (define y-train (mask-filter labels train-mask))
+  (define train-df (df-filter iris (series train-mask)))
+  (define test-df  (df-filter iris (series test-mask)))
   (define y-test  (mask-filter labels test-mask))]
 
-@bold{Fit and predict.} @racket[train] takes the DataFrame directly; @racket[#:labels]
-supplies the targets (a column name or, as here, a plain sequence).
+@bold{Fit and predict.} @racket[train] takes the DataFrame directly;
+@racket[#:labels] names the column of the targets, in the evaluation set too. The
+other columns are the features, and the booster remembers their names, which
+@racket[predict] uses to select them from the test frame.
 
 @chunk[<r30-fit>
   (define bst
     (train train-df
-           #:labels y-train
+           #:labels "class"
+           #:evals (list (cons "test" test-df))
            #:objective "multi:softprob"
            #:num-class 3
            #:max-depth 3
            #:eta 0.3
            #:verbosity 0
            #:rounds 20))
+  (define test-set (second (booster-cache bst)))
+  (define scores
+    (parse-eval-line (booster-eval-one-iter bst 19 (list (cons "test" test-set)))))
   (define preds (predict-classes bst test-df))]
 
 @bold{Parquet round-trip.} Writing the test frame to Parquet and reading it back
@@ -126,19 +133,21 @@ lossless.
   (define preds-parquet (predict-classes bst (read-parquet parquet-path)))
   (delete-file parquet-path)]
 
-@racket[run-example] returns the train/test sizes, the test accuracy, and whether
-the Parquet round-trip matched. The harness @filepath{test/30-iris-polars.rkt}
-prints a one-line summary and asserts iris is classified comfortably.
+@racket[run-example] returns the train/test sizes, the test accuracy, whether
+the Parquet round-trip matched, and the log loss on the evaluation set. The
+harness @filepath{test/30-iris-polars.rkt} prints a one-line summary and asserts
+iris is classified comfortably.
 
 @chunk[<r30-run>
 (define (run-example)
   <r30-data>
   <r30-fit>
   <r30-parquet>
-  (values (length y-train)
+  (values (- (len iris) (length y-test))
           (length y-test)
           (accuracy preds y-test)
-          (equal? preds preds-parquet)))]
+          (equal? preds preds-parquet)
+          (hash-ref scores "test-mlogloss")))]
 
 @chunk[<*>
   <r30-require>

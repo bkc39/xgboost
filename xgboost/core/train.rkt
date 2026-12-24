@@ -7,10 +7,11 @@
 ;; the built-in objective or a Racket `#:objective-fn` supplying gradient and
 ;; Hessian.  The remaining procedures are thin per-step training calls.
 
-(require racket/match
-         racket/string
+(require (only-in racket/string string-replace)
          (prefix-in foreign: "../foreign.rkt")
-         "coerce.rkt")
+         "dmatrix.rkt"
+         "features.rkt"
+         "input.rkt")
 
 (provide train
          booster-set-param!
@@ -31,25 +32,45 @@
     [(symbol? v) (symbol->string v)]
     [(keyword? v) (keyword->string v)]
     [(boolean? v) (if v "true" "false")]
-    [(number? v) (number->string v)]
+    [(exact-integer? v) (number->string v)]
+    [(real? v) (number->string (real->double-flonum v))]
     [else (format "~a" v)]))
 
 (define (params->pairs params)
   (cond
     [(not params) '()]
     [(hash? params) (hash->list params)]
-    [(list? params)
-     (for/list ([p (in-list params)])
-       (match p
-         [(cons k v) (cons k v)]
-         [(list k v) (cons k v)]
-         [_ (raise-argument-error 'train "hash or alist of parameters" params)]))]
-    [else (raise-argument-error 'train "hash or alist of parameters" params)]))
+    [else params]))
+
+;; Not checked for NaN: the objective may give what it likes.
+(define (derivatives who what values)
+  (define s (subject who what '()))
+  (unless (sequence? values)
+    (refuse s "is not a list, vector, f32vector, flvector or Polars series" "given" values))
+  (row-values->f32vector s values #f 'any))
 
 (define (maybe-param key value)
   (if value (list (cons key value)) '()))
 
-(define (train dtrain
+(define (evaluation-set name data labels weights columns missing)
+  (if (foreign:dmatrix? data)
+      data
+      (dmatrix data
+               #:labels labels
+               #:weights weights
+               #:columns columns
+               #:missing missing
+               #:subject (evals-subject 'train name))))
+
+(define (evals-subject who name)
+  (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
+
+(define (train X
+               #:labels [labels #f]
+               #:weights [weights #f]
+               #:columns [columns #f]
+               #:ncol [ncol #f]
+               #:missing [missing +nan.0]
                #:params [params '()]
                #:rounds [rounds 10]
                #:evals [evals '()]
@@ -60,8 +81,29 @@
                #:num-class [num-class #f]
                #:eval-metric [eval-metric #f]
                #:verbosity [verbosity #f])
-  (define cache (cons dtrain (map cdr evals)))
-  (define b (foreign:booster-create cache))
+  (define s (subject 'train "X" '()))
+  (define dtrain
+    (if (foreign:dmatrix? X)
+        X
+        (dmatrix X
+                 #:labels labels
+                 #:weights weights
+                 #:columns columns
+                 #:ncol ncol
+                 #:missing missing
+                 #:subject s)))
+  (define eval-names (map car evals))
+  (define eval-sets
+    (for/list ([entry (in-list evals)])
+      (evaluation-set (car entry) (cdr entry) labels weights columns missing)))
+  (define b (foreign:booster-create (cons dtrain eval-sets)))
+  (adopt-features! s b dtrain)
+  (for ([name (in-list eval-names)]
+        [dm (in-list eval-sets)])
+    (define set-subject (evals-subject 'train name))
+    (adopt-features! set-subject b dm)
+    (check-width set-subject (foreign:dmatrix-cols dtrain) (foreign:dmatrix-cols dm)
+                 #:narrower? #t))
   (define all-params
     (append (params->pairs params)
             (maybe-param 'objective objective)
@@ -79,10 +121,10 @@
      (for ([iter (in-range rounds)])
        (define preds
          (foreign:booster-predict b dtrain #:output 'margin))
-       (define-values (grad hess) (objective-fn preds dtrain))
+       (define-values (gradient hessian) (objective-fn preds dtrain))
        (foreign:booster-train-one-iter! b iter dtrain
-                                        (sequence->f32vector 'train grad)
-                                        (sequence->f32vector 'train hess)))]
+                                        (derivatives 'train "the gradient" gradient)
+                                        (derivatives 'train "the Hessian" hessian)))]
     [else
      (for ([iter (in-range rounds)])
        (foreign:booster-update-one-iter! b iter dtrain))])
@@ -94,16 +136,17 @@
                               (param-value->string value)))
 
 (define (booster-update-one-iter! b iter dtrain)
+  (adopt-features! (subject 'booster-update-one-iter! "dtrain" '()) b dtrain)
   (foreign:booster-update-one-iter! b iter dtrain))
 
-(define (booster-train-one-iter! b iter dtrain grad hess)
+(define (booster-train-one-iter! b iter dtrain gradient hessian)
+  (define who 'booster-train-one-iter!)
+  (adopt-features! (subject who "dtrain" '()) b dtrain)
   (foreign:booster-train-one-iter! b iter dtrain
-                                   (sequence->f32vector 'booster-train-one-iter! grad)
-                                   (sequence->f32vector 'booster-train-one-iter! hess)))
+                                   (derivatives who "gradient" gradient)
+                                   (derivatives who "hessian" hessian)))
 
 (define (booster-eval-one-iter b iter evals)
-  (foreign:booster-eval-one-iter
-   b
-   iter
-   (for/list ([entry (in-list evals)])
-     (cons (car entry) (cdr entry)))))
+  (for ([entry (in-list evals)])
+    (adopt-features! (evals-subject 'booster-eval-one-iter (car entry)) b (cdr entry)))
+  (foreign:booster-eval-one-iter b iter evals))

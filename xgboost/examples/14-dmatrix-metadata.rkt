@@ -23,7 +23,7 @@ small matrix and round-trips them. Note @racket[dmatrix-set-group!] takes group
 (define (run-example)
   (define dm
     (dmatrix (f32vector 1.0 2.0  3.0 4.0)
-             #:nrow 2 #:ncol 2 #:missing -1.0))
+             #:ncol 2 #:missing -1.0))
   (dmatrix-set-feature-names! dm '("height" "weight"))
   (dmatrix-set-feature-types! dm '("q" "q"))
   (dmatrix-set-group! dm '(2))

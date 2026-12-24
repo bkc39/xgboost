@@ -38,7 +38,7 @@ returns the snapshot size and the two match flags:
 @chunk[<r26-run>
 (define (run-example)
   (define dtrain
-    (dmatrix features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
+    (dmatrix features #:ncol 3 #:missing -1.0 #:labels labels))
   (define b
     (train dtrain #:objective "reg:squarederror"
            #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 0))

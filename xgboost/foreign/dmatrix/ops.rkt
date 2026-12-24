@@ -5,6 +5,7 @@
 ;; `dmatrix-show` pretty-printer.
 
 (require ffi/vector
+         (only-in racket/list make-list)
          (only-in racket/match match)
          racket/string
          "../array-interface.rkt"
@@ -88,6 +89,11 @@
   (define nrow (dmatrix-nrow h))
   (define ncol (dmatrix-ncol h))
   (define nnz (dmatrix-num-non-missing h))
+  (if (zero? nnz)
+      (for/list ([_ (in-range nrow)]) (make-list ncol +nan.0))
+      (present-cells h nrow ncol nnz)))
+
+(define (present-cells h nrow ncol nnz)
   (define indptr (make-u64vector (+ nrow 1)))
   (define indices (make-u32vector nnz))
   (define data (make-f32vector nnz))

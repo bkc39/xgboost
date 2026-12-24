@@ -41,7 +41,7 @@ prediction output is @tt{nrow × n_quantiles} in row-major order.
       (for ([v (in-list (take row ncol))] [j (in-naturals)])
         (f32vector-set! features (+ (* i ncol) j) (exact->inexact v)))
       (f32vector-set! labels i (exact->inexact (last row))))
-    (dmatrix features #:nrow n #:ncol ncol #:labels labels))]
+    (dmatrix features #:ncol ncol #:labels labels))]
 
 @bold{The run.} Train one model emitting three quantiles. The vector parameter
 must be parens-wrapped --- a bare @racket["0.1,0.5,0.9"] is read as a scalar and

@@ -6,7 +6,9 @@
            racket/list
            rackunit
            (prefix-in ffi: "../foreign.rkt")
-           "../main.rkt")
+           (only-in "../foreign/array-interface.rkt" pinned-buffer-count)
+           "../main.rkt"
+           "../tests/input-kinds.rkt")
 
   (define (force-gc!)
     (for ([_ (in-range 3)])
@@ -75,6 +77,39 @@
        2 2))
     (define preds (ffi:booster-predict b dm2))
     (check-equal? (f32vector-length preds) 2))
+
+  ;; L14
+  (test-case "every kind of input gives back its buffers and DMatrices"
+    (define rows '((1.0 2.0 +nan.0) (2.0 +nan.0 0.5) (3.0 1.0 2.0)))
+    (define ys '(1.0 2.0 3.0))
+    (define model (train rows #:labels ys #:rounds 1 #:verbosity 0))
+    (define-values (indptr indices entries) (rows->csr rows))
+    (define-values (column-indptr row-indices column-entries) (rows->csc rows))
+    (define columns (rows->columns rows))
+    (define make-matrix
+      (list* (lambda () (csr->dmatrix indptr indices entries 3 #:labels ys))
+             (lambda () (csc->dmatrix column-indptr row-indices column-entries 3 #:labels ys))
+             (lambda () (columns->dmatrix columns #:labels ys))
+             (for/list ([k (in-list data-kinds)])
+               (define-values (X ncol) (kind-input k rows))
+               (lambda () (dmatrix X #:ncol ncol #:labels ys #:weights ys)))))
+    (define predict-in-place
+      (list* (lambda () (inplace-predict-csr model indptr indices entries 3))
+             (lambda () (inplace-predict-columns model columns))
+             (for/list ([k (in-list data-kinds)])
+               (define-values (X ncol) (kind-input k rows))
+               (define named (train X #:ncol ncol #:labels ys #:rounds 1 #:verbosity 0))
+               (lambda () (inplace-predict named X #:ncol ncol)))))
+    (force-gc!)
+    (define baseline (pinned-buffer-count))
+    (define matrices
+      (for*/list ([_ (in-range 20)] [make (in-list make-matrix)])
+        (make-weak-box (make))))
+    (for* ([_ (in-range 20)] [predict (in-list predict-in-place)])
+      (predict))
+    (force-gc!)
+    (check-equal? (pinned-buffer-count) baseline)
+    (check-equal? (count weak-box-value matrices) 0))
 
   (test-case "Repeated train/predict cycles do not leak Racket-heap memory"
     ;; current-memory-use measures Racket-managed memory only; XGBoost's

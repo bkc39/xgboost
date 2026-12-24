@@ -12,8 +12,8 @@ per-row metadata --- and read it back. Everything else (training, prediction)
 takes a DMatrix as input, so this is the foundation.
 
 We hand @racket[dmatrix] a flat @racket[f32vector] of feature values in
-row-major order, tell it the shape with @racket[#:nrow]/@racket[#:ncol], and
-attach a @racket[#:labels] vector (the regression target) and an optional
+row-major order, give the number of columns with @racket[#:ncol], and attach
+a @racket[#:labels] vector (the regression target) and an optional
 @racket[#:weights] vector (per-row importance). The underlying native handle is
 reclaimed by Racket's garbage collector when the value becomes unreachable, so
 there is nothing to free by hand.
@@ -45,7 +45,6 @@ labels are the regression target; the weights up-weight the third row:
 
 @chunk[<r00-build>
   (dmatrix features
-           #:nrow 4
            #:ncol 3
            #:labels labels
            #:weights weights)]
