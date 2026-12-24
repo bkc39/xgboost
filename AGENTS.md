@@ -30,7 +30,7 @@ The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and 
   - `resyntax`: `scripts/resyntax-gate.sh`, files changed since the merge-base with `origin/master`.
   - `review`: `scripts/review-gate.sh`, the pinned `raco-review`.
   - `gate-scripts`: `scripts/test-gates.sh`, regression cases for the two gate scripts above and for `scripts/release/`.
-  - `test`: `raco test xgboost/`.
+  - `test`: `raco test xgboost/`, with four OpenMP threads that do not spin, as in the Nix checks.
   - `docs`: `scripts/docs-gate.sh`, `raco setup` as the catalog runs it; fails on any Scribble warning.
   - `check`: `nix flake check` (manual, `raco review`, no email addresses).
 - Run them with `racket <racket-dev-plugin>/plugins/racket-dev/hooks/gate.rkt . all`
@@ -151,14 +151,19 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/tests/*.rkt` - cross-cutting integration tests; module-local unit
   tests live in `module+ test` submodules.
 - `xgboost/private/native-location.rkt` - finds the native library, in the order
-  `$XGBOOST_NATIVE_LIB_PATH/lib`, `xgboost/native-libs/`, the platform package;
+  `$XGBOOST_NATIVE_LIB_PATH/lib`, `xgboost/native-libs/`, the platform package
+  (with the downloaded CUDA library in front of it, if there is one);
   words every message about a missing, broken or mismatched one. In an
-  executable of `raco exe`, the package is the one it was built with.
+  executable of `raco exe`, the package is the one it was built with, and a
+  downloaded CUDA library is ignored.
 - `xgboost/private/native-library.rkt` - loads it and checks `xgb_abi_version`.
 - `xgboost/private/install-xgboost-native.rkt` - the pre-installer: copies the
   libraries of `$XGBOOST_NATIVE_LIB_PATH/lib` into `native-libs/`, refuses a
   platform package older than `native-version`, and warns when a library staged
-  in `native-libs/` shadows the package or has another ABI version.
+  in `native-libs/` shadows the package or has another ABI version; then
+  `setup-cuda!`.
+- `xgboost/private/cuda-*.rkt`, `cuda-wheel.rktd`, `xgboost/fetch-cuda.rkt` - the
+  CUDA library; see "The CUDA library" below.
 - `xgboost/examples/NN-name.rkt` - literate `scribble/lp2` programs woven into
   the Examples chapter; each exports a `run-example` thunk and does no top-level
   work. The runner (`module+ main`) and RackUnit checks (`module+ test`) live in
@@ -169,13 +174,37 @@ in sub-collection modules (target ≤ 500 lines/file).
 Every new public API or user-visible feature should include an
 example-backed E2E test in the same change set unless that is impractical.
 
-## CUDA Build (x86_64-linux only)
+## The CUDA library (x86_64-linux only)
+
+Users get upstream's own CUDA build, the PyPI wheel that
+`xgboost/private/cuda-wheel.rktd` pins by url, sha256 and size, member by member:
+
+- `cuda-setup.rkt`, from the pre-installer, honours `XGBOOST_DEVICE`, never acts
+  for pkg-build or in a Nix build, and asks the driver for a GPU by running
+  `cuda-driver.rkt` in a subprocess with a time limit. Every failure is one line
+  on stderr, and never fails the install.
+- `cuda-fetch.rkt` downloads, verifies, unpacks into `<version>.part` and renames, under
+  a file lock, to `xgboost-cuda/<version>` in the addon directory, or in the share
+  directory for an installation-wide package.
+- `cuda-library.rkt` loads that `libxgboost.so` before the platform package's
+  `libxgbcompat`, whose own copy then gives way: the loader matches by soname. An
+  `XGBOOST_NATIVE_LIB_PATH` or staged library is used as it is, without CUDA, and so
+  is a package whose `xgboost-version` is not the wheel's. If `libxgbcompat` then
+  fails to load, that is an error: the CUDA `libxgboost` stays mapped, and would
+  serve the CPU one's `libxgbcompat` too.
+- Where the loader does not find `libcuda.so.1`, as in a Racket from Nix,
+  `cuda-driver.rkt` loads it by path, and XGBoost then finds it too.
+- `loader.rkt` calls `dlopen` itself. Use it for every library looked up by name:
+  `ffi-lib` falls back to a file of the current directory, which may be anyone's.
+
+The tests use a local server, injected probe results, and stub libraries that `cc`
+builds from `xgboost/tests/stub.c`; the real download is in
+`scripts/release/test-install.sh`.
+
+The flake's `cpp-cuda` and `.#cuda` shell build the shim against nixpkgs' CUDA
+XGBoost, to try a change in `cpp/` on a GPU before a release:
 
 ```bash
-# Build CUDA-enabled .so and install to xgboost/native-libs/
-nix run .#copy-native-libs-cuda
-
-# Enter the CUDA dev shell
 nix develop .#cuda
 
 # Run CUDA examples (requires a physical NVIDIA GPU)
@@ -183,8 +212,8 @@ racket xgboost/examples/test/24-cuda-regression.rkt
 racket xgboost/examples/test/25-cuda-classification.rkt
 ```
 
-CUDA examples check availability via `xgboost-build-info` (JSON key `USE_CUDA`) and skip
-gracefully on CPU-only builds. They are NOT in the default `nix build` test suite.
+The examples skip where `cuda-available?` is `#f`, that is, on a CPU build. They
+are NOT in the default `nix build` test suite.
 
 ## Native packages
 
@@ -196,8 +225,14 @@ makes the real ones:
 
 - XGBoost is not compiled. `scripts/release/pins.rktd` pins upstream's PyPI
   wheels (CPU, manylinux2014 and macOS 12), the sdist whose headers the shim is
-  built against, and conda-forge's `libomp` for macOS, each by url, sha256 and
-  size. Their files are packaged byte for byte, in the layout their rpaths expect.
+  built against, and conda-forge's `libomp` for macOS and `libstdc++` for Linux,
+  each by url, sha256 and size. Their files are packaged byte for byte, in the
+  layout their rpaths expect; only `libstdc++` is stripped.
+- `native-libs/fallback/libstdc++.so.6` is loaded only where the loader finds no
+  other, as in a Racket from Nix. Keep it at least as new as any the wheels need:
+  once loaded it serves every library in the process. `test-install.sh` loads it in
+  a container without a libstdc++.
+- `build.rkt` adds `xgboost-version` to the package's `info.rkt`, from the pins.
 - `libxgbcompat` is built by `build-shim.sh`, in the pinned manylinux image on Linux.
 - `gates.rkt` checks each binary's glibc, libstdc++ and macOS floor, needed
   libraries, rpaths and size, and the shim for build paths; loading
@@ -205,8 +240,8 @@ makes the real ones:
 - `manifest.rktd` records the source commit, the pins and every file's sha256,
   for the record: nothing reads it, as `raco pkg` checks the zip's checksum.
 
-To move to another XGBoost, change every pin together, and the `xgboost` that
-`flake.lock` gives the dev shell.
+To move to another XGBoost, change every pin together, `cuda-wheel.rktd` too, and
+the `xgboost` that `flake.lock` gives the dev shell.
 
 ### The ABI version
 
@@ -255,7 +290,6 @@ A release of `xgboost` alone keeps `native-version`. Its tag drafts nothing:
 - `packages.copy-native-libs` - helper for non-Nix workflows.
 - `devShells.default` - toolchain and link-mode Racket package install.
 - `packages.cpp-cuda` - CUDA-enabled shared library (x86_64-linux only).
-- `packages.copy-native-libs-cuda` - copies CUDA `.so` to `native-libs/` (x86_64-linux only).
 - `devShells.cuda` - CUDA toolchain and link-mode install (x86_64-linux only).
 
 The package install command should use `--name xgboost` so Racket registers the intended collection name instead of a store-derived name.

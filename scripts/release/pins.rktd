@@ -13,7 +13,11 @@
      (size 4906211)
      (members
       ("xgboost/lib/libxgboost.so" "native-libs/xgboost/lib/libxgboost.so")
-      ("xgboost.libs/libgomp-a34b3233.so.1.0.0" "native-libs/xgboost.libs/libgomp-a34b3233.so.1.0.0")))))
+      ("xgboost.libs/libgomp-a34b3233.so.1.0.0" "native-libs/xgboost.libs/libgomp-a34b3233.so.1.0.0")))
+    ((url "https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_8.conda")
+     (sha256 "c5b1574a8f1a09ef5bd949726861969e096cd6196e28bb423776156c4dc2a399")
+     (size 6616511)
+     (members ("lib/libstdc++.so.6.0.36" "native-libs/fallback/libstdc++.so.6")))))
   ("aarch64-linux"
    (image "quay.io/pypa/manylinux2014_aarch64@sha256:9ca301a3e225feaec0fb59af402586a512dbf89d1c0db74984a7c9b60d20d1a0")
    (downloads
@@ -22,7 +26,11 @@
      (size 4841604)
      (members
       ("xgboost/lib/libxgboost.so" "native-libs/xgboost/lib/libxgboost.so")
-      ("xgboost.libs/libgomp-d22c30c5.so.1.0.0" "native-libs/xgboost.libs/libgomp-d22c30c5.so.1.0.0")))))
+      ("xgboost.libs/libgomp-d22c30c5.so.1.0.0" "native-libs/xgboost.libs/libgomp-d22c30c5.so.1.0.0")))
+    ((url "https://conda.anaconda.org/conda-forge/linux-aarch64/libstdcxx-16.2.0-hef695bb_8.conda")
+     (sha256 "3ab1c1b2a6ad2f78de01ac978846fc61afb2c3c945dd7030b8a3d60d4f7213d1")
+     (size 6245126)
+     (members ("lib/libstdc++.so.6.0.36" "native-libs/fallback/libstdc++.so.6")))))
   ("aarch64-macosx"
    (image #f)
    (downloads

@@ -16,7 +16,8 @@
     ("xgboost-x86_64-linux" #:platform "x86_64-linux-natipkg" #:version ,native-version)
     ("xgboost-aarch64-linux" #:platform "aarch64-linux" #:version ,native-version)
     ("xgboost-aarch64-linux" #:platform "aarch64-linux-natipkg" #:version ,native-version)
-    ("xgboost-aarch64-macosx" #:platform "aarch64-macosx" #:version ,native-version)))
+    ("xgboost-aarch64-macosx" #:platform "aarch64-macosx" #:version ,native-version)
+    ("xgboost-aarch64-macosx" #:platform "aarch64-darwin" #:version ,native-version)))
 (define build-deps '("rackunit-lib" "racket-doc"))
 (define scribblings '(("scribblings/xgboost.scrbl" (multi-page))))
 (define pkg-desc "Racket bindings for XGBoost")
@@ -27,6 +28,8 @@
 
 (define test-timeouts
   '(("tests/core-test.rkt" 300)
+    ("tests/cuda-driver-test.rkt" 300)
+    ("tests/cuda-test.rkt" 300)
     ("tests/foreign-booster-test.rkt" 300)
     ("tests/foreign-dmatrix-test.rkt" 300)
     ("tests/native-test.rkt" 300)

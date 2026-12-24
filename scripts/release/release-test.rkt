@@ -19,7 +19,13 @@
                     check-regexp-match
                     check-true
                     test-case)
-           (only-in "gates.rkt" binary binary-problems leaked-paths version<=?)
+           (only-in setup/getinfo get-info/full)
+           (only-in "../../xgboost/private/cuda-library.rkt"
+                    cuda-wheel
+                    cuda-wheel-version
+                    current-cuda-wheel)
+           (only-in "build.rkt" write-info!)
+           (only-in "gates.rkt" binary binary-problems leaked-paths needed-versions version<=?)
            (only-in "pins.rkt" abi-problem check-tag check-versions repository))
 
   (define shipped '("libxgbcompat.so" "libxgboost.so" "libgomp-a34b3233.so.1.0.0"))
@@ -60,6 +66,14 @@
     (check-true (version<=? "12.0" "12"))
     (check-false (version<=? "2.17.1" "2.17"))
     (check-false (version<=? "2.100" "2.17")))
+
+  (test-case "the versions a library defines are not versions it needs"
+    (check-equal? (needed-versions (string-append "Version definition section '.gnu.version_d'\n"
+                                                  "  Name: GLIBCXX_3.4.36\n"
+                                                  "Version needs section '.gnu.version_r'\n"
+                                                  "  Name: GLIBC_2.17  Name: GCC_4.3.0\n"))
+                  '(("GLIBC" . "2.17") ("GCC" . "4.3.0")))
+    (check-equal? (needed-versions "No version information found in this file.") '()))
 
   (test-case "build paths are found in a binary's bytes"
     (check-equal? (leaked-paths #"\0/nix/store/abc-gcc/lib\0/home/builder/x\0/usr/lib\0")
@@ -150,4 +164,18 @@
 
   (test-case "a published release, and a tag with two drafts, are left alone"
     (check-equal? (draft "false") '(#f))
-    (check-equal? (draft "true\ntrue") '(#f))))
+    (check-equal? (draft "true\ntrue") '(#f)))
+
+  (test-case "a release build names its XGBoost, the CUDA library's"
+    (for ([platform (in-list '("x86_64-linux" "aarch64-linux" "aarch64-macosx"))])
+      (call-with-temporary-directory
+       (lambda (dir)
+         (write-info! platform dir)
+         (define info (get-info/full dir))
+         (check-equal? (info 'xgboost-version) (cuda-wheel-version (current-cuda-wheel)))
+         (check-equal? (info 'collection) (string-append "xgboost-" platform))))))
+
+  (test-case "the CUDA library is of the XGBoost the shim is built for"
+    (parameterize ([current-cuda-wheel (cuda-wheel "9.9.9" "" "" 0 '())])
+      (check-exn #rx"cuda-wheel.rktd is for XGBoost 9.9.9, but the shim is built for"
+                 check-versions))))

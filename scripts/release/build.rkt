@@ -1,7 +1,6 @@
 #lang racket/base
 
-(require (only-in file/sha1 bytes->hex-string)
-         (only-in racket/cmdline command-line)
+(require (only-in racket/cmdline command-line)
          (only-in racket/file
                   delete-directory/files
                   make-directory*
@@ -13,7 +12,8 @@
          (only-in racket/pretty pretty-write)
          (only-in racket/string string-join string-suffix? string-trim)
          (only-in racket/system system*)
-         (only-in "../../xgboost/private/native-location.rkt" current-native-platform)
+         (only-in "../../xgboost/private/file-sha256.rkt" file-sha256)
+         (only-in "../../xgboost/private/native-platform.rkt" current-native-platform)
          (only-in "gates.rkt" binary-problems inspect-binary)
          (only-in "pins.rkt"
                   check-versions
@@ -29,6 +29,8 @@
                   repository
                   upstream-version))
 
+(provide write-info!)
+
 (define (tool name)
   (or (find-executable-path name) (raise-user-error 'release "~a is not installed" name)))
 
@@ -42,9 +44,6 @@
 (define (call-with-temporary-directory proc)
   (define dir (simplify-path (make-temporary-directory "xgboost-native-~a")))
   (dynamic-wind void (lambda () (proc dir)) (lambda () (delete-directory/files dir))))
-
-(define (file-sha256 path)
-  (bytes->hex-string (call-with-input-file* path sha256-bytes)))
 
 (define (fetch! d dir)
   (define file (build-path dir (file-name-from-path (download-url d))))
@@ -150,10 +149,19 @@
                (define path (build-path libs name))
                `(,name (sha256 ,(file-sha256 path)) (size ,(file-size path)))))))
 
+;; The xgboost-version keeps a CUDA library of another XGBoost from being loaded.
+(define (write-info! platform package)
+  (define info (build-path package "info.rkt"))
+  (copy-file (build-path (native-dir platform) "info.rkt") info)
+  (call-with-output-file info
+                         #:exists 'append
+                         (lambda (out) (fprintf out "(define xgboost-version ~s)\n" upstream-version))))
+
 (define (copy-sources! platform package)
   (define licenses (build-path package "licenses"))
   (make-directory* licenses)
-  (for ([name (in-list '("info.rkt" "main.rkt" "NOTICE"))])
+  (write-info! platform package)
+  (for ([name (in-list '("main.rkt" "NOTICE"))])
     (copy-file (build-path (native-dir platform) name) (build-path package name)))
   (copy-file (build-path repository "LICENSE") (build-path licenses "LICENSE"))
   (when (string-suffix? platform "-linux")

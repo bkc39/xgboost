@@ -7,7 +7,7 @@
   (resyntax "scripts/resyntax-gate.sh ${RESYNTAX_BASE:-origin/master}")
   (review   "scripts/review-gate.sh")
   (gate-scripts "scripts/test-gates.sh")
-  (test     "raco test -j 2 xgboost/")
+  (test     "env OMP_NUM_THREADS=4 OMP_WAIT_POLICY=passive raco test -j 2 xgboost/")
   (docs     "scripts/docs-gate.sh")
   (check    "nix flake check --max-jobs 2 --cores 4"))
  (push-gates (compile resyntax review gate-scripts test docs)))

@@ -23,6 +23,9 @@
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       version = "0.2.0";
 
+      # On a busy builder, XGBoost's threads, one per core, mostly spin.
+      capOpenMP = "export OMP_NUM_THREADS=4 OMP_WAIT_POLICY=passive";
+
       # Branch `fast` of bkc39/resyntax: upstream, faster, with --jobs, --cache and --make.
       resyntaxRev = "f6f1c61a90ca472bc95f2ffedf4d8a1f5477f951";
       resyntaxSource = "https://github.com/bkc39/resyntax.git#${resyntaxRev}";
@@ -56,6 +59,7 @@
             doCheck = true;
             checkPhase = ''
               runHook preCheck
+              ${capOpenMP}
               ctest --output-on-failure
               runHook postCheck
             '';
@@ -227,6 +231,7 @@
             doCheck = true;
             checkPhase = ''
               runHook preCheck
+              ${capOpenMP}
               raco test ./xgboost/
               # Each xgboost/examples/NN-name.rkt is a literate scribble/lp2
               # program; its runner + RackUnit checks live in
@@ -319,21 +324,9 @@
             doCheck = true;
             checkPhase = ''
               runHook preCheck
+              ${capOpenMP}
               ctest --output-on-failure
               runHook postCheck
-            '';
-          };
-          copy-native-libs-cuda = pkgs-cuda.writeShellApplication {
-            name = "copy-native-libs-cuda";
-            runtimeInputs = [ pkgs-cuda.patchelf ];
-            text = ''
-              DEST="$(pwd)/xgboost/native-libs"
-              mkdir -p "$DEST"
-              cp -v --no-preserve=mode ${cpp-cuda}/lib/libxgbcompat.* "$DEST/"
-              cp -v --no-preserve=mode ${pkgs-cuda.xgboost}/lib/libxgboost.so "$DEST/"
-              patchelf --set-rpath "\$ORIGIN" "$DEST/libxgbcompat.so"
-              echo "CUDA native libraries copied to $DEST"
-              ls -la "$DEST"
             '';
           };
         in
@@ -344,18 +337,13 @@
         } // nixpkgs.lib.optionalAttrs (hasPolars system) {
           inherit docs racket;
         } // nixpkgs.lib.optionalAttrs hasCuda {
-          inherit cpp-cuda copy-native-libs-cuda;
+          inherit cpp-cuda;
         });
 
       apps = forAllSystems (system: {
         copy-native-libs = {
           type = "app";
           program = "${self.packages.${system}.copy-native-libs}/bin/copy-native-libs";
-        };
-      } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
-        copy-native-libs-cuda = {
-          type = "app";
-          program = "${self.packages.${system}.copy-native-libs-cuda}/bin/copy-native-libs-cuda";
         };
       });
 

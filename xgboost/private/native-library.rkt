@@ -2,16 +2,21 @@
 
 (require (only-in ffi/unsafe _fun _int ffi-lib get-ffi-obj)
          (only-in racket/match match)
+         (only-in "cuda-library.rkt" load-cuda-library locate-cuda-library warn-of-bad-device)
+         (only-in "loader.rkt" dlopen)
          (only-in "native-location.rkt"
+                  cuda-mismatch
+                  fetched
+                  library-dir
                   library-file
                   missing-export-message
                   native-library-problem
-                  native-location-dir
                   shadowed-package-message
                   unloadable-message
                   wrong-abi-message))
 
 (provide abi-version
+         libstdc++-fallback
          load-native-library
          missing-export
          staged-library-problems)
@@ -26,9 +31,38 @@
   (define query (get-ffi-obj "xgb_abi_version" library (_fun -> _int) (lambda () #f)))
   (and query (query)))
 
+(define (system-libstdc++?)
+  (and (dlopen "libstdc++.so.6") #t))
+
+(define (libstdc++-fallback dir #:system? [system? system-libstdc++?])
+  (define bundled (build-path dir "fallback" "libstdc++.so.6"))
+  (and (file-exists? bundled) (not (system?)) bundled))
+
+;; Loaded by path, it satisfies every later library that needs a libstdc++.
+(define (load-libstdc++-fallback! dir)
+  (define bundled (libstdc++-fallback dir))
+  (when bundled
+    (dlopen bundled)))
+
+(define (warn-of-mismatch location)
+  (define mismatch (and (locate-cuda-library) (cuda-mismatch location)))
+  (when mismatch
+    (eprintf "xgboost: not using the CUDA library: ~a, or set XGBOOST_DEVICE=cpu\n" mismatch)))
+
+;; -> the location that is in use
+(define (load-dependencies location)
+  (load-libstdc++-fallback! (library-dir location))
+  (warn-of-mismatch location)
+  (match location
+    [(fetched cuda-dir package)
+     #:when (not (load-cuda-library cuda-dir))
+     package]
+    [_ location]))
+
 (define (open-library location)
-  (with-handlers ([exn:fail? (lambda (e) (unloadable-message location (exn-message e)))])
-    (ffi-lib (build-path (native-location-dir location) library-file))))
+  (define used (load-dependencies location))
+  (with-handlers ([exn:fail? (lambda (e) (unloadable-message used (exn-message e)))])
+    (ffi-lib (build-path (library-dir used) library-file))))
 
 (define (library-or-problem location xgboost-dir abi)
   (match (or (native-library-problem location xgboost-dir) (open-library location))
@@ -40,6 +74,7 @@
          (wrong-abi-message location found abi))]))
 
 (define (load-native-library location xgboost-dir #:abi [abi abi-version])
+  (warn-of-bad-device)
   (match (library-or-problem location xgboost-dir abi)
     [(? string? problem) (raise-native problem)]
     [library library]))
@@ -62,5 +97,5 @@
   (check-regexp-match #rx"lacks the export for xgb_new.*/libs"
                       (missing-export-message location 'xgb_new))
   (check-regexp-match
-   #rx"Racket from Nix.*LD_LIBRARY_PATH"
+   #rx"LD_LIBRARY_PATH.*, or put one in /libs/fallback$"
    (unloadable-message location "libstdc++.so.6: cannot open shared object file: No such file")))

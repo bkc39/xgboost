@@ -41,9 +41,24 @@ raco pkg install xgboost
 This also installs the native package for your platform, `xgboost-x86_64-linux`,
 `xgboost-aarch64-linux` or `xgboost-aarch64-macosx` (macOS 12 or later). It
 holds the XGBoost project's own CPU build, so you need no XGBoost, compiler or
-CUDA toolkit. On Linux it needs glibc 2.17 or later and the system's
-`libstdc++`; a Racket from Nix does not look for that one, and needs
-`LD_LIBRARY_PATH` to name a directory that holds it.
+CUDA toolkit. On Linux it needs glibc 2.17 or later. It uses the
+system's `libstdc++`, or its own copy where Racket finds none, as a Racket from
+Nix does not.
+
+On x86_64 Linux with an NVIDIA GPU, whose driver supports CUDA 12.0 or later,
+the install also downloads the XGBoost project's CUDA build (95 MB, and 183 MB on
+disk) from PyPI; `#:params '((device . "cuda"))` then trains on the GPU. If it fails,
+it says why, and the CPU build works. For a GPU added later:
+
+```bash
+racket -l- xgboost/fetch-cuda
+```
+
+Every program then loads the CUDA build, one that trains on the CPU too: at its
+first DMatrix it starts the GPU, which takes about 0.3 s and 260 MiB of GPU memory,
+and hangs if the driver does. Set `XGBOOST_DEVICE=cpu` to load the CPU build
+instead; during the install, it also downloads nothing. `XGBOOST_DEVICE=cuda`
+during the install downloads without looking for a GPU.
 
 To use another build, set `XGBOOST_NATIVE_LIB_PATH` to a directory whose `lib/`
 holds `libxgbcompat`.

@@ -11,6 +11,7 @@
 (provide (struct-out binary)
          binary-problems
          inspect-binary
+         needed-versions
          leaked-paths
          version<=?)
 
@@ -25,7 +26,7 @@
 
 ;; Homebrew's libomp is upstream's own choice; the shim's rpath backs it up.
 (define upstream-rpaths
-  '("$ORIGIN/../../xgboost.libs" "/opt/homebrew/opt/libomp/lib" "@loader_path/"))
+  '("$ORIGIN/../../xgboost.libs" "$ORIGIN/." "/opt/homebrew/opt/libomp/lib" "@loader_path/"))
 
 (define machines
   (hash "x86_64-linux" "Advanced Micro Devices X86-64"
@@ -104,20 +105,25 @@
 (define (matches rx text)
   (~> rx (regexp-match* text #:match-select cadr) remove-duplicates (map string-trim _)))
 
+;; What libstdc++ defines comes first, and is no need of its own.
+(define (needed-versions versions-text)
+  (match (regexp-match #rx"Version needs section.*" versions-text)
+    [#f '()]
+    [(list needs)
+     (for/list ([m (in-list (~> #px"\\b(GLIBC|GLIBCXX|CXXABI|GCC)_([0-9.]+)\\b"
+                                (regexp-match* needs #:match-select cdr)
+                                remove-duplicates))])
+       (match-define (list family version) m)
+       (cons family version))]))
+
 (define (inspect-elf path)
   (match-define (cons machine _) (matches #px"Machine:\\s*([^\n]+)" (run "readelf" "-hW" path)))
   (define dynamic (run "readelf" "-dW" path))
-  (define versions
-    (for/list ([m (in-list (~> #px"\\b(GLIBC|GLIBCXX|CXXABI|GCC)_([0-9.]+)\\b"
-                               (regexp-match* (run "readelf" "-VW" path) #:match-select cdr)
-                               remove-duplicates))])
-      (match-define (list family version) m)
-      (cons family version)))
   (values machine
           (matches #px"\\(NEEDED\\)[^\n]*\\[([^]]+)\\]" dynamic)
           (append-map (lambda (paths) (string-split paths ":"))
                       (matches #px"\\(R(?:UN)?PATH\\)[^\n]*\\[([^]]+)\\]" dynamic))
-          versions))
+          (needed-versions (run "readelf" "-VW" path))))
 
 (define (inspect-macho path)
   (match-define (cons machine _)

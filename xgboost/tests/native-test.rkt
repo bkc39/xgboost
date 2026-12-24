@@ -8,8 +8,8 @@
                     display-to-file
                     file->string
                     make-parent-directory*
-                    make-temporary-directory
                     write-to-file)
+           (only-in racket/match match match-define)
            racket/runtime-path
            (only-in racket/system system*)
            (only-in rackunit
@@ -20,21 +20,32 @@
                     check-regexp-match
                     check-true
                     test-case)
+           (only-in setup/getinfo get-info/full)
+           (only-in setup/matching-platform matching-platform?)
+           (only-in "../private/cuda-library.rkt"
+                    cuda-dir
+                    cuda-wheel-members
+                    current-cuda-wheel
+                    wheel-member-path
+                    wheel-member-size)
            (only-in "../private/install-xgboost-native.rkt" pre-installer)
            (only-in "../private/native-library.rkt"
                     abi-version
+                    libstdc++-fallback
                     load-native-library
                     staged-library-problems)
            (only-in "../private/native-location.rkt"
                     current-native-platform
+                    library-dir
                     library-file
                     locate-native-library
                     native-library-problem
-                    native-location-dir
+                    native-package
                     override?
                     packaged?
                     staged
-                    staged?))
+                    staged?)
+           (only-in "fixtures.rkt" call-with-temporary-directory))
 
   (define-runtime-path xgboost-dir "..")
 
@@ -51,10 +62,6 @@
     (define file (apply build-path path))
     (make-parent-directory* file)
     (write-to-file form file #:exists 'truncate))
-
-  (define (call-with-temporary-directory proc)
-    (define dir (make-temporary-directory "xgboost-native-~a"))
-    (dynamic-wind void (lambda () (proc dir)) (lambda () (delete-directory/files dir))))
 
   (define (call-with-environment override proc)
     (call-with-temporary-directory
@@ -105,7 +112,10 @@
 
   (define (pre-install-warnings xgboost)
     (define err (open-output-string))
-    (parameterize ([current-error-port err])
+    (parameterize ([current-error-port err]
+                   [current-environment-variables
+                    (environment-variables-copy (current-environment-variables))])
+      (putenv "XGBOOST_DEVICE" "cpu")
       (pre-installer #f xgboost #f))
     (get-output-string err))
 
@@ -131,6 +141,34 @@
        (parameterize ([current-native-platform "ppc64-linux"])
          (check-regexp-match #rx"x86_64 Linux, aarch64 Linux and arm64 macOS, not ppc64-linux"
                              (problem (build-path dir "xgboost")))))))
+
+  (define (dependencies-for subpath)
+    (for/list ([dep (in-list ((get-info/full xgboost-dir) 'deps))]
+               #:when (match dep
+                        [(list* _ '#:platform platform _)
+                         (matching-platform? platform
+                                             #:system-library-subpath (string->path subpath))]
+                        [_ #f]))
+      (match-define (cons name _) dep)
+      name))
+
+  (test-case "every name of a platform brings its package, and finds it"
+    (for ([subpath (in-list '("x86_64-linux" "x86_64-linux-natipkg"
+                                             "aarch64-linux"
+                                             "aarch64-linux-natipkg"
+                                             "aarch64-macosx"
+                                             "aarch64-darwin"))]
+          [package (in-list '("xgboost-x86_64-linux" "xgboost-x86_64-linux"
+                                                     "xgboost-aarch64-linux"
+                                                     "xgboost-aarch64-linux"
+                                                     "xgboost-aarch64-macosx"
+                                                     "xgboost-aarch64-macosx"))])
+      (check-equal? (dependencies-for subpath) (list package))
+      (parameterize ([current-native-platform subpath])
+        (check-equal? (native-package) package)))
+    (call-with-package (lambda (_root xgboost)
+                         (parameterize ([current-native-platform "aarch64-darwin"])
+                           (check-pred packaged? (locate xgboost))))))
 
   (test-case "a missing package is named, and does not fail the install"
     (call-with-environment
@@ -186,6 +224,17 @@
        (check-equal? (file->string (build-path installed "xgboost" "lib" "libxgboost")) "upstream")
        (check-false (directory-exists? (build-path installed "cmake"))))))
 
+  (test-case "the bundled libstdc++ is for a system without one"
+    (call-with-environment
+     #f
+     (lambda (dir)
+       (define (fallback system?)
+         (libstdc++-fallback dir #:system? (lambda () system?)))
+       (check-false (fallback #f))
+       (put! "bundled" dir "fallback" "libstdc++.so.6")
+       (check-equal? (fallback #f) (build-path dir "fallback" "libstdc++.so.6"))
+       (check-false (fallback #t)))))
+
   (define installed-library (locate xgboost-dir))
 
   (test-case "installing over a staged library warns when it shadows the package or would not load"
@@ -199,7 +248,7 @@
        (check-regexp-match #rx"found but would not load" warnings))))
 
   (test-case "installing over a staged library warns of its ABI version, and only of that"
-    (define location (staged (native-location-dir installed-library)))
+    (define location (staged (library-dir installed-library)))
     (parameterize ([current-native-platform "ppc64-linux"])
       (check-equal? (staged-library-problems location xgboost-dir) '())
       (check-regexp-match #rx"needs ABI version 99.*delete it to use the native package"
@@ -231,9 +280,17 @@
     (copy-source! "info.rkt")
     (for* ([dir (in-list '("foreign/raw" "private"))]
            [file (in-list (directory-list (build-path xgboost-dir dir)))]
-           #:when (regexp-match? #rx"[.]rkt$" (path->string file)))
+           #:when (regexp-match? #rx"[.]rktd?$" (path->string file)))
       (copy-source! dir file))
     (copy-source! "foreign" "raw.rkt"))
+
+  (define (put-false-cuda-library! addon-dir)
+    (for ([member (in-list (cuda-wheel-members (current-cuda-wheel)))])
+      (define file (build-path (cuda-dir addon-dir) (wheel-member-path member)))
+      (put! "" file)
+      (call-with-output-file* file
+                              #:exists 'update
+                              (lambda (out) (file-truncate out (wheel-member-size member))))))
 
   (define (run program)
     (define out (open-output-string))
@@ -242,14 +299,14 @@
       (system* program))
     (get-output-string out))
 
-  (test-case "a distributed program carries the package's library, and obeys the override"
+  (test-case "a distributed program loads the library it carries, or the override's"
     (call-with-environment
      #f
      (lambda (dir)
        (define collects (build-path dir "collects"))
        (define package
          (build-path collects (string-append "xgboost-" (current-native-platform))))
-       (define libs (native-location-dir installed-library))
+       (define libs (library-dir installed-library))
        (copy-raw-layer! collects)
        (put-package! package "99.0" package-main)
        (copy-directory/files libs (build-path package "native-libs"))
@@ -269,6 +326,8 @@
        (raco "distribute" (build-path dir "bundle") exe)
        (for ([gone (in-list (list collects exe))])
          (delete-directory/files gone))
+       (put-false-cuda-library! (build-path dir "addon"))
+       (putenv "PLTADDONDIR" (path->string (build-path dir "addon")))
        (define program (build-path dir "bundle" "bin" "program"))
        (check-regexp-match #px"^\\d+[.]\\d+[.]\\d+$" (run program))
        (putenv override-variable (path->string (build-path dir "elsewhere")))
