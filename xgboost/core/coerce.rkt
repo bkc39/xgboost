@@ -62,16 +62,16 @@
           (positive? (if (vector? data) (vector-length data) (length data)))
           (row-sequence? (if (vector? data) (vector-ref data 0) (car data))))
      (define-values (vec inferred-nrow inferred-ncol)
-       (rows->matrix 'make-dmatrix data))
+       (rows->matrix 'dmatrix data))
      (when (and nrow (not (= nrow inferred-nrow)))
-       (error 'make-dmatrix "given #:nrow ~a does not match inferred row count ~a"
+       (error 'dmatrix "given #:nrow ~a does not match inferred row count ~a"
               nrow inferred-nrow))
      (when (and ncol (not (= ncol inferred-ncol)))
-       (error 'make-dmatrix "given #:ncol ~a does not match inferred column count ~a"
+       (error 'dmatrix "given #:ncol ~a does not match inferred column count ~a"
               ncol inferred-ncol))
      (values vec inferred-nrow inferred-ncol)]
     [else
      (unless (and nrow ncol)
-       (error 'make-dmatrix
+       (error 'dmatrix
               "flat data requires both #:nrow and #:ncol"))
-     (values (sequence->f32vector 'make-dmatrix data) nrow ncol)]))
+     (values (sequence->f32vector 'dmatrix data) nrow ncol)]))

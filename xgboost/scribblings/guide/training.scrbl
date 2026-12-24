@@ -14,9 +14,9 @@ an opaque booster value:
 (require xgboost)
 
 (define dtrain
-  (make-dmatrix features #:nrow 8 #:ncol 3 #:labels labels))
+  (dmatrix features #:nrow 8 #:ncol 3 #:labels labels))
 
-(define booster
+(define model
   (train dtrain
          #:objective "reg:squarederror"
          #:max-depth 3
@@ -36,19 +36,19 @@ the format from the extension (use @filepath{.json} or @filepath{.ubj}).
 @racket[load-model] reads it back into a fresh booster:
 
 @racketblock[
-(save-model booster "model.json")
+(save-model model "model.json")
 (define reloaded (load-model "model.json"))
 ]
 
 To keep the model in memory instead of on disk, serialize to bytes.
-@racket[save-model-to-bytes] defaults to compact UBJSON; pass
-@racket[#:format "json"] for the textual form. @racket[load-model-from-bytes]
+@racket[booster->model-bytes] defaults to compact UBJSON; pass
+@racket[#:format "json"] for the textual form. @racket[model-bytes->booster]
 reverses either:
 
 @racketblock[
-(define blob (save-model-to-bytes booster))           (code:comment "UBJSON")
-(define json (save-model-to-bytes booster #:format "json"))
-(define restored (load-model-from-bytes blob))
+(define blob (booster->model-bytes model))           (code:comment "UBJSON")
+(define json (booster->model-bytes model #:format "json"))
+(define restored (model-bytes->booster blob))
 ]
 
 A model loaded by any of these routes produces the same predictions as the
@@ -65,11 +65,11 @@ API has no callback mechanism; instead you drive the boosting loop yourself and
 decide when to stop. Build an untrained booster with @racket[#:rounds 0] (which
 still binds @racket[dtrain] and the @racket[#:evals] DMatrices into its cache),
 then step it one round at a time with @racket[booster-update-one-iter!]. After
-each round, @racket[eval-one-iter] returns XGBoost's metric line, which
+each round, @racket[booster-eval-one-iter] returns XGBoost's metric line, which
 @racket[parse-eval-line] turns into a hash:
 
 @racketblock[
-(define booster
+(define model
   (train dtrain
          #:evals (list (cons "eval" deval))
          #:objective "reg:squarederror"
@@ -81,8 +81,8 @@ each round, @racket[eval-one-iter] returns XGBoost's metric line, which
 (define eval-set (list (cons "train" dtrain) (cons "eval" deval)))
 
 (for ([iter (in-range 30)])
-  (booster-update-one-iter! booster iter dtrain)
-  (define metrics (parse-eval-line (eval-one-iter booster iter eval-set)))
+  (booster-update-one-iter! model iter dtrain)
+  (define metrics (parse-eval-line (booster-eval-one-iter model iter eval-set)))
   (printf "round ~a  eval-rmse ~a\n"
           iter (hash-ref metrics "eval-rmse")))
 ]

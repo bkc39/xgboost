@@ -11,7 +11,7 @@
          (only-in xgboost
                   booster-config
                   cuda-available?
-                  make-dmatrix
+                  dmatrix
                   predict
                   train
                   xgboost-version))
@@ -39,7 +39,7 @@
     [else "its package"]))
 
 (define labels '(3.5 3.5 6.5 2.0))
-(define data (make-dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)) #:labels labels))
+(define data (dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)) #:labels labels))
 (define booster
   (train data
          #:objective "reg:squarederror"

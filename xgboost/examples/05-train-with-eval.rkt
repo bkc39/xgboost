@@ -12,7 +12,7 @@ logging, early stopping, or custom schedules. This example trains a regressor
 while watching RMSE on both the training and an evaluation split.
 
 The two pieces are @racket[booster-update-one-iter!] (do one boosting round) and
-@racket[eval-one-iter] (return XGBoost's metric line, which
+@racket[booster-eval-one-iter] (return XGBoost's metric line, which
 @racket[parse-eval-line] turns into a hash).
 
 @chunk[<r05-require>
@@ -27,23 +27,23 @@ dataset --- eight training rows, four evaluation rows:
 
 @chunk[<r05-data>
   (define dtrain
-    (make-dmatrix (f32vector 1.0 2.0 0.5   2.0 1.0 1.5   3.0 0.5 0.0
-                             0.5 3.0 2.0   4.0 2.0 1.0   1.5 1.5 0.5
-                             2.5 3.5 1.5   0.0 1.0 0.0)
-                  #:nrow 8 #:ncol 3
-                  #:labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
+    (dmatrix (f32vector 1.0 2.0 0.5   2.0 1.0 1.5   3.0 0.5 0.0
+                        0.5 3.0 2.0   4.0 2.0 1.0   1.5 1.5 0.5
+                        2.5 3.5 1.5   0.0 1.0 0.0)
+             #:nrow 8 #:ncol 3
+             #:labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
   (define deval
-    (make-dmatrix (f32vector 2.0 0.5 0.5   1.0 1.0 1.0
-                             3.5 1.0 0.5   0.5 0.5 0.5)
-                  #:nrow 4 #:ncol 3
-                  #:labels (f32vector 4.0 2.0 7.5 1.0)))]
+    (dmatrix (f32vector 2.0 0.5 0.5   1.0 1.0 1.0
+                        3.5 1.0 0.5   0.5 0.5 0.5)
+             #:nrow 4 #:ncol 3
+             #:labels (f32vector 4.0 2.0 7.5 1.0)))]
 
 @bold{Set up the booster.} Training with @racket[#:rounds 0] and an
 @racket[#:evals] list builds the booster and binds both matrices into its cache
 (so the GC keeps them alive) without doing any boosting yet:
 
 @chunk[<r05-setup>
-  (define booster
+  (define model
     (train dtrain
            #:evals (list (cons "eval" deval))
            #:objective "reg:squarederror"
@@ -60,8 +60,8 @@ per-round history:
   (define eval-set (list (cons "train" dtrain) (cons "eval" deval)))
   (define history
     (for/list ([iter (in-range 30)])
-      (booster-update-one-iter! booster iter dtrain)
-      (parse-eval-line (eval-one-iter booster iter eval-set))))]
+      (booster-update-one-iter! model iter dtrain)
+      (parse-eval-line (booster-eval-one-iter model iter eval-set))))]
 
 The harness @filepath{test/05-train-with-eval.rkt} prints the per-round table
 and the final metrics, and asserts the evaluation RMSE falls over training:
@@ -77,7 +77,7 @@ and the final metrics, and asserts the evaluation RMSE falls over training:
   <r05-data>
   <r05-setup>
   <r05-loop>
-  (values booster history))]
+  (values model history))]
 
 @chunk[<*>
   <r05-require>

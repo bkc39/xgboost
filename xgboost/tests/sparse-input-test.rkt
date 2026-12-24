@@ -43,41 +43,41 @@
            (use (list->u64vector indptr) (list->u32vector indices) (list->f32vector data)))))))
 
   (define booster
-    (train (make-dmatrix '((0.0 1.0) (1.0 0.0)) #:labels '(0.0 1.0))
+    (train (dmatrix '((0.0 1.0) (1.0 0.0)) #:labels '(0.0 1.0))
            #:params (hash "verbosity" 0)
            #:rounds 1))
 
-  (test-case "make-dmatrix-from-csr refuses malformed input"
+  (test-case "csr->dmatrix refuses malformed input"
     (check-refused 'dmatrix-create-from-csr
                    (lambda (indptr indices data)
-                     (make-dmatrix-from-csr indptr indices data 2))))
+                     (csr->dmatrix indptr indices data 2))))
 
-  (test-case "make-dmatrix-from-csc refuses malformed input"
+  (test-case "csc->dmatrix refuses malformed input"
     (check-refused 'dmatrix-create-from-csc
                    (lambda (indptr indices data)
-                     (make-dmatrix-from-csc indptr indices data 2))))
+                     (csc->dmatrix indptr indices data 2))))
 
-  (test-case "predict-from-csr refuses malformed input"
+  (test-case "inplace-predict-csr refuses malformed input"
     (check-refused 'booster-predict-from-csr
                    (lambda (indptr indices data)
-                     (predict-from-csr booster indptr indices data 2))))
+                     (inplace-predict-csr booster indptr indices data 2))))
 
   (test-case "empty rows, empty columns and matrices without entries are legal"
     (define csr
-      (make-dmatrix-from-csr (u64vector 0 0 2 2) (u32vector 0 1) (f32vector 1.0 2.0) 2))
+      (csr->dmatrix (u64vector 0 0 2 2) (u32vector 0 1) (f32vector 1.0 2.0) 2))
     (check-equal? (list (dmatrix-rows csr) (dmatrix-cols csr)) '(3 2))
     (define csc
-      (make-dmatrix-from-csc (u64vector 0 0 2 2) (u32vector 0 1) (f32vector 1.0 2.0) 2))
+      (csc->dmatrix (u64vector 0 0 2 2) (u32vector 0 1) (f32vector 1.0 2.0) 2))
     (check-equal? (list (dmatrix-rows csc) (dmatrix-cols csc)) '(2 3))
-    (check-equal? (dmatrix-rows (make-dmatrix-from-csr (u64vector 0) (u32vector) (f32vector) 2))
+    (check-equal? (dmatrix-rows (csr->dmatrix (u64vector 0) (u32vector) (f32vector) 2))
                   0)
-    (check-equal? (dmatrix-rows (make-dmatrix-from-csr (u64vector 0 0) (u32vector) (f32vector) 2))
+    (check-equal? (dmatrix-rows (csr->dmatrix (u64vector 0 0) (u32vector) (f32vector) 2))
                   1)
     (define predictions
-      (predict-from-csr booster (u64vector 0 0 2 2) (u32vector 0 1) (f32vector 1.0 0.0) 2))
+      (inplace-predict-csr booster (u64vector 0 0 2 2) (u32vector 0 1) (f32vector 1.0 0.0) 2))
     (check-equal? (length predictions) 3)
     (check-false (ormap nan? predictions))
-    (check-equal? (predict-from-csr booster (u64vector 0) (u32vector) (f32vector) 2) '()))
+    (check-equal? (inplace-predict-csr booster (u64vector 0) (u32vector) (f32vector) 2) '()))
 
   (test-case "the array-interface constructors check too, and still infer the size"
     (with-array-interfaces ([indptr (u64-array-interface (u64vector 0 1 2))]

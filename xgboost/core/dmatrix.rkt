@@ -2,7 +2,7 @@
 
 ;; High-level DMatrix construction and metadata.
 ;;
-;; `make-dmatrix` accepts ordinary Racket data (nested rows or flat
+;; `dmatrix` accepts ordinary Racket data (nested rows or flat
 ;; sequences) and optional labels/weights.  The remaining constructors cover
 ;; CSR / CSC / columnar / URI inputs, and the metadata accessors expose
 ;; labels, weights, group info, and feature names/types as Racket values.
@@ -11,11 +11,11 @@
          (prefix-in foreign: "../foreign.rkt")
          "coerce.rkt")
 
-(provide make-dmatrix
-         make-dmatrix-from-csr
-         make-dmatrix-from-csc
-         make-dmatrix-from-columnar
-         make-dmatrix-from-uri
+(provide dmatrix
+         csr->dmatrix
+         csc->dmatrix
+         columns->dmatrix
+         uri->dmatrix
          dmatrix->list
          dmatrix-show
          dmatrix-slice
@@ -36,40 +36,40 @@
          dmatrix-feature-types
          dmatrix-quantile-cut)
 
-(define (make-dmatrix data
-                      #:nrow [nrow #f]
-                      #:ncol [ncol #f]
-                      #:missing [missing +nan.0]
-                      #:labels [labels #f]
-                      #:weights [weights #f])
+(define (dmatrix data
+                 #:nrow [nrow #f]
+                 #:ncol [ncol #f]
+                 #:missing [missing +nan.0]
+                 #:labels [labels #f]
+                 #:weights [weights #f])
   (define-values (vec rows cols) (coerce-matrix data nrow ncol))
   (define dm (foreign:dmatrix-create-from-mat vec rows cols missing))
   (when labels
-    (define label-vec (sequence->f32vector 'make-dmatrix labels))
+    (define label-vec (sequence->f32vector 'dmatrix labels))
     (unless (= (f32vector-length label-vec) rows)
-      (error 'make-dmatrix "label length ~a does not match row count ~a"
+      (error 'dmatrix "label length ~a does not match row count ~a"
              (f32vector-length label-vec) rows))
     (foreign:dmatrix-set-float-info! dm "label" label-vec))
   (when weights
-    (define weight-vec (sequence->f32vector 'make-dmatrix weights))
+    (define weight-vec (sequence->f32vector 'dmatrix weights))
     (unless (= (f32vector-length weight-vec) rows)
-      (error 'make-dmatrix "weight length ~a does not match row count ~a"
+      (error 'dmatrix "weight length ~a does not match row count ~a"
              (f32vector-length weight-vec) rows))
     (foreign:dmatrix-set-float-info! dm "weight" weight-vec))
   dm)
 
-(define (make-dmatrix-from-csr indptr indices data ncol [missing +nan.0])
+(define (csr->dmatrix indptr indices data ncol [missing +nan.0])
   (foreign:dmatrix-create-from-csr indptr indices data ncol missing))
 
-(define (make-dmatrix-from-csc indptr indices data nrow [missing +nan.0])
+(define (csc->dmatrix indptr indices data nrow [missing +nan.0])
   (foreign:dmatrix-create-from-csc indptr indices data nrow missing))
 
-(define (make-dmatrix-from-columnar columns [missing +nan.0])
+(define (columns->dmatrix columns [missing +nan.0])
   (foreign:dmatrix-create-from-columnar columns missing))
 
-(define (make-dmatrix-from-uri uri-or-path
-                               #:format [fmt #f]
-                               #:silent? [silent? #t])
+(define (uri->dmatrix uri-or-path
+                      #:format [fmt #f]
+                      #:silent? [silent? #t])
   (define base
     (cond [(path? uri-or-path) (path->string uri-or-path)]
           [else uri-or-path]))

@@ -36,7 +36,7 @@ noise --- a relationship a tree booster fits easily.
                0.0 1.0 0.0))
   (define labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
   (define dtrain
-    (make-dmatrix features #:nrow 8 #:ncol 3 #:labels labels))]
+    (dmatrix features #:nrow 8 #:ncol 3 #:labels labels))]
 
 @bold{Training.} @racket[train] runs the boosting loop. The objective
 @racket["reg:squarederror"] is ordinary least-squares regression; @racket[#:eta]
@@ -44,7 +44,7 @@ is the learning rate and @racket[#:max-depth] caps each tree. We keep
 @racket[#:verbosity] at @racket[0] so the run is quiet:
 
 @chunk[<r01-train>
-  (define booster
+  (define model
     (train dtrain
            #:objective "reg:squarederror"
            #:max-depth 3
@@ -56,7 +56,7 @@ is the learning rate and @racket[#:max-depth] caps each tree. We keep
 per-row predictions as an @racket[f32vector]:
 
 @chunk[<r01-predict>
-  (define preds (predict booster dtrain #:as 'f32vector))]
+  (define preds (predict model dtrain #:as 'f32vector))]
 
 @racket[run-example] returns the booster, the training matrix, and those
 predictions. The companion harness @filepath{test/01-train-regression.rkt}
@@ -76,7 +76,7 @@ After 50 rounds the predictions track the labels closely:
   <r01-data>
   <r01-train>
   <r01-predict>
-  (values booster dtrain preds))]
+  (values model dtrain preds))]
 
 @chunk[<*>
   <r01-require>

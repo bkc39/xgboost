@@ -13,13 +13,13 @@ The default API is high level:
 (require xgboost)
 
 (define dtrain
-  (make-dmatrix '((1.0 2.0 0.5)
-                  (2.0 1.0 1.5)
-                  (3.0 0.5 0.0)
-                  (0.5 3.0 2.0))
-                #:labels '(3.5 3.5 6.5 2.0)))
+  (dmatrix '((1.0 2.0 0.5)
+             (2.0 1.0 1.5)
+             (3.0 0.5 0.0)
+             (0.5 3.0 2.0))
+           #:labels '(3.5 3.5 6.5 2.0)))
 
-(define booster
+(define model
   (train dtrain
          #:objective "reg:squarederror"
          #:max-depth 2
@@ -27,7 +27,7 @@ The default API is high level:
          #:verbosity 0
          #:rounds 10))
 
-(predict booster dtrain)
+(predict model dtrain)
 ```
 
 Use `(require xgboost/foreign)` for the contracted low-level DMatrix/Booster wrappers, and `(require xgboost/foreign/raw)` for direct C FFI bindings.

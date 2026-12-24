@@ -6,15 +6,15 @@
 
 (require (prefix-in foreign: "../foreign.rkt"))
 
-(provide make-booster
+(provide booster
          save-model
          load-model
-         save-model-to-bytes
-         load-model-from-bytes
+         booster->model-bytes
+         model-bytes->booster
          booster->bytes
          bytes->booster)
 
-(define (make-booster)
+(define (booster)
   (foreign:booster-create))
 
 (define (save-model b path)
@@ -25,10 +25,10 @@
   (foreign:booster-load-model! b path)
   b)
 
-(define (save-model-to-bytes b #:format [fmt "ubj"])
+(define (booster->model-bytes b #:format [fmt "ubj"])
   (foreign:booster-save-model-to-bytes b #:format fmt))
 
-(define (load-model-from-bytes bs)
+(define (model-bytes->booster bs)
   (define b (foreign:booster-create))
   (foreign:booster-load-model-from-bytes! b bs)
   b)

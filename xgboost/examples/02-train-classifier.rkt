@@ -38,13 +38,13 @@ alternate.
                4.0 4.5 5.0 4.0))
   (define labels (f32vector 0.0 1.0 0.0 1.0 0.0 1.0 0.0 1.0 0.0 1.0))
   (define dtrain
-    (make-dmatrix features #:nrow 10 #:ncol 4 #:labels labels))]
+    (dmatrix features #:nrow 10 #:ncol 4 #:labels labels))]
 
 @bold{Training.} The only change from @secref["ex-train-regression"] is
 @racket[#:objective], now @racket["binary:logistic"]:
 
 @chunk[<r02-train>
-  (define booster
+  (define model
     (train dtrain
            #:objective "binary:logistic"
            #:max-depth 3
@@ -56,7 +56,7 @@ alternate.
 probability of class 1 for each row:
 
 @chunk[<r02-predict>
-  (define probs (predict booster dtrain #:as 'f32vector))]
+  (define probs (predict model dtrain #:as 'f32vector))]
 
 @racket[run-example] returns the booster, the training matrix, and those
 probabilities. The harness @filepath{test/02-train-classifier.rkt} prints a
@@ -75,7 +75,7 @@ and asserts the clusters are classified perfectly:
   <r02-data>
   <r02-train>
   <r02-predict>
-  (values booster dtrain probs))]
+  (values model dtrain probs))]
 
 @chunk[<*>
   <r02-require>

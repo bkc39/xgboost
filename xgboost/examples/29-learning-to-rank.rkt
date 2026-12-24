@@ -42,9 +42,9 @@ carries the signal, trains @racket["rank:ndcg"], and checks held-out nDCG.
     (values (map exact->inexact (append* (reverse feats)))
             (reverse labels) (make-list nq docs-per-query)))
   (define (build-dmatrix flat labels groups)
-    (define dm (make-dmatrix (list->f32vector flat)
-                             #:nrow (* (length groups) docs-per-query) #:ncol ncol
-                             #:labels (list->f32vector labels)))
+    (define dm (dmatrix (list->f32vector flat)
+                        #:nrow (* (length groups) docs-per-query) #:ncol ncol
+                        #:labels (list->f32vector labels)))
     (dmatrix-set-group! dm groups)
     dm)]
 

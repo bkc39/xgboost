@@ -15,9 +15,9 @@
     (for/list ([set (in-list '("train" "eval"))])
       (define field (string->symbol set))
       (cons set
-            (make-dmatrix (fixture-ref fixture field 'rows)
-                          #:labels (fixture-ref fixture field 'labels)
-                          #:weights (fixture-weights fixture field)))))
+            (dmatrix (fixture-ref fixture field 'rows)
+                     #:labels (fixture-ref fixture field 'labels)
+                     #:weights (fixture-weights fixture field)))))
 
   (define (fixture-params fixture)
     (map (match-lambda [(list key value) (cons key value)]) (fixture-ref fixture 'params)))
@@ -29,7 +29,7 @@
     (define by-round
       (for/list ([round (in-range rounds)])
         (booster-update-one-iter! booster round dtrain)
-        (~> booster (eval-one-iter round evals) parse-eval-line)))
+        (~> booster (booster-eval-one-iter round evals) parse-eval-line)))
     (values booster
             (for/hash ([key (in-hash-keys (last by-round))])
               (values key (map (λ (scores) (hash-ref scores key +nan.0)) by-round)))))

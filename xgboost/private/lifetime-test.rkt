@@ -30,15 +30,15 @@
     (define b
       (let ()
         (define dtrain
-          (make-dmatrix '((1.0 2.0) (2.0 3.0) (3.0 4.0) (4.0 5.0))
-                        #:labels '(1.0 2.0 3.0 4.0)))
+          (dmatrix '((1.0 2.0) (2.0 3.0) (3.0 4.0) (4.0 5.0))
+                   #:labels '(1.0 2.0 3.0 4.0)))
         (train dtrain
                #:objective "reg:squarederror"
                #:verbosity 0
                #:rounds 5)))
     (force-gc!)
     (define cached-dm (first (booster-cache b)))
-    (define line (eval-one-iter b 4 (list (cons "train" cached-dm))))
+    (define line (booster-eval-one-iter b 4 (list (cons "train" cached-dm))))
     (check-true (hash-has-key? (parse-eval-line line) "train-rmse")))
 
   (test-case "Low-level booster-create retains cache DMatrices across GC"
@@ -82,11 +82,11 @@
     ;; catches catastrophic wrapper-struct accumulation, not C-side leaks.
     (define (one-cycle)
       (define dm
-        (make-dmatrix '((1.0 2.0 0.5)
-                        (2.0 1.0 1.5)
-                        (3.0 0.5 0.0)
-                        (0.5 3.0 2.0))
-                      #:labels '(3.5 3.5 6.5 2.0)))
+        (dmatrix '((1.0 2.0 0.5)
+                   (2.0 1.0 1.5)
+                   (3.0 0.5 0.0)
+                   (0.5 3.0 2.0))
+                 #:labels '(3.5 3.5 6.5 2.0)))
       (define b (train dm
                        #:objective "reg:squarederror"
                        #:max-depth 2

@@ -7,7 +7,7 @@
 @section[#:tag "ex-inplace-dense"]{In-place prediction (dense)}
 
 For serving, building a @tech{DMatrix} per request is wasteful.
-@racket[predict-from-dense] runs prediction directly on a row-major
+@racket[inplace-predict] runs prediction directly on a row-major
 @racket[f32vector], skipping the DMatrix entirely. This example trains a
 regressor and checks the in-place result matches the DMatrix path exactly.
 
@@ -30,17 +30,17 @@ regressor and checks the in-place result matches the DMatrix path exactly.
          (for/and ([i (in-range (f32vector-length a))])
            (< (abs (- (f32vector-ref a i) (f32vector-ref b i))) 1e-6))))
   (define (make-trained)
-    (define dtrain (make-dmatrix features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
+    (define dtrain (dmatrix features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
     (values (train dtrain #:objective "reg:squarederror"
                    #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 20)
             dtrain))]
 
 @chunk[<r20-run>
 (define (run-example)
-  (define-values (booster dtrain) (make-trained))
-  (define dmatrix-preds (predict booster dtrain #:as 'f32vector))
+  (define-values (model dtrain) (make-trained))
+  (define dmatrix-preds (predict model dtrain #:as 'f32vector))
   (define inplace-preds
-    (predict-from-dense booster features #:nrow 8 #:ncol 3 #:missing -1.0 #:as 'f32vector))
+    (inplace-predict model features #:nrow 8 #:ncol 3 #:missing -1.0 #:as 'f32vector))
   (hash 'prediction-count (f32vector-length inplace-preds)
         'inplace-preds inplace-preds
         'dmatrix-preds dmatrix-preds

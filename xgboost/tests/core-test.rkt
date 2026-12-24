@@ -19,37 +19,37 @@
   (check-true (procedure? ffi:xgboost-version))
   (check-pred boolean? (cuda-available?))
 
-  (test-case "make-dmatrix accepts list rows and labels"
-    (define dm (make-dmatrix '((1 2) (3 4) (5 6)) #:labels '(1 2 3)))
+  (test-case "dmatrix accepts list rows and labels"
+    (define dm (dmatrix '((1 2) (3 4) (5 6)) #:labels '(1 2 3)))
     (check-pred dmatrix? dm)
     (check-equal? (ffi:dmatrix-nrow dm) 3)
     (check-equal? (ffi:dmatrix-ncol dm) 2)
     (check-equal? (f32vector->list (ffi:dmatrix-get-float-info dm "label"))
                   '(1.0 2.0 3.0)))
 
-  (test-case "make-dmatrix accepts vector rows, flat vectors, and f32vectors"
-    (define dm1 (make-dmatrix (vector (vector 1 2) (vector 3 4))
-                              #:weights (vector 1.0 0.5)))
+  (test-case "dmatrix accepts vector rows, flat vectors, and f32vectors"
+    (define dm1 (dmatrix (vector (vector 1 2) (vector 3 4))
+                         #:weights (vector 1.0 0.5)))
     (check-equal? (ffi:dmatrix-nrow dm1) 2)
     (check-equal? (ffi:dmatrix-ncol dm1) 2)
-    (define dm2 (make-dmatrix (vector 1 2 3 4 5 6) #:nrow 2 #:ncol 3))
+    (define dm2 (dmatrix (vector 1 2 3 4 5 6) #:nrow 2 #:ncol 3))
     (check-equal? (ffi:dmatrix-nrow dm2) 2)
     (check-equal? (ffi:dmatrix-ncol dm2) 3)
-    (define dm3 (make-dmatrix (f32vector 1.0 2.0 3.0 4.0) #:nrow 4 #:ncol 1))
+    (define dm3 (dmatrix (f32vector 1.0 2.0 3.0 4.0) #:nrow 4 #:ncol 1))
     (check-equal? (ffi:dmatrix-nrow dm3) 4)
     (check-equal? (ffi:dmatrix-ncol dm3) 1))
 
   (test-case "train and predict regression"
     (define dm
-      (make-dmatrix '((1.0 2.0 0.5)
-                      (2.0 1.0 1.5)
-                      (3.0 0.5 0.0)
-                      (0.5 3.0 2.0)
-                      (4.0 2.0 1.0)
-                      (1.5 1.5 0.5)
-                      (2.5 3.5 1.5)
-                      (0.0 1.0 0.0))
-                    #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
+      (dmatrix '((1.0 2.0 0.5)
+                 (2.0 1.0 1.5)
+                 (3.0 0.5 0.0)
+                 (0.5 3.0 2.0)
+                 (4.0 2.0 1.0)
+                 (1.5 1.5 0.5)
+                 (2.5 3.5 1.5)
+                 (0.0 1.0 0.0))
+               #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
     (define b (train dm
                      #:params '((objective . "reg:squarederror")
                                 (max_depth . 3)
@@ -59,14 +59,14 @@
     (define preds (predict b dm))
     (check-equal? (length preds) 8)
     (check-true (andmap real? preds))
-    (define line (eval-one-iter b 19 (list (cons "train" dm))))
+    (define line (booster-eval-one-iter b 19 (list (cons "train" dm))))
     (check-true (hash-has-key? (parse-eval-line line) "train-rmse"))
     (check-equal? (booster-cache b) (list dm)))
 
   (test-case "binary classification probabilities"
     (define dm
-      (make-dmatrix '((0 0) (0 1) (1 0) (1 1) (2 1) (2 2))
-                    #:labels '(0 0 0 1 1 1)))
+      (dmatrix '((0 0) (0 1) (1 0) (1 1) (2 1) (2 2))
+               #:labels '(0 0 0 1 1 1)))
     (define b (train dm
                      #:objective "binary:logistic"
                      #:eval-metric "logloss"
@@ -79,8 +79,8 @@
 
   (test-case "multiclass softprob returns rows * classes predictions"
     (define dm
-      (make-dmatrix '((0 0) (0 1) (1 0) (3 3) (3 4) (4 3))
-                    #:labels '(0 0 0 1 1 1)))
+      (dmatrix '((0 0) (0 1) (1 0) (3 3) (3 4) (4 3))
+               #:labels '(0 0 0 1 1 1)))
     (define b (train dm
                      #:objective "multi:softprob"
                      #:num-class 2
@@ -91,7 +91,7 @@
     (check-equal? (length (predict b dm)) 12))
 
   (test-case "save and load model"
-    (define dm (make-dmatrix '((1) (2) (3) (4)) #:labels '(1 2 3 4)))
+    (define dm (dmatrix '((1) (2) (3) (4)) #:labels '(1 2 3 4)))
     (define b (train dm
                      #:objective "reg:squarederror"
                      #:verbosity 0
@@ -105,11 +105,11 @@
         (define b2 (load-model tmp))
         (check-equal? (predict b2 dm) base))
       (lambda () (when (file-exists? tmp) (delete-file tmp))))
-    (define b3 (load-model-from-bytes (save-model-to-bytes b)))
+    (define b3 (model-bytes->booster (booster->model-bytes b)))
     (check-equal? (predict b3 dm) base))
 
-  (test-case "make-dmatrix-from-csr / csc / columnar"
-    (define csr (make-dmatrix-from-csr
+  (test-case "csr->dmatrix, csc->dmatrix and columns->dmatrix"
+    (define csr (csr->dmatrix
                  (u64vector 0 2 4)
                  (u32vector 0 2 1 2)
                  (f32vector 1.0 3.0 5.0 6.0)
@@ -117,7 +117,7 @@
                  -1.0))
     (check-equal? (dmatrix-rows csr) 2)
     (check-equal? (dmatrix-cols csr) 3)
-    (define csc (make-dmatrix-from-csc
+    (define csc (csc->dmatrix
                  (u64vector 0 1 2 4)
                  (u32vector 0 1 0 1)
                  (f32vector 1.0 5.0 3.0 6.0)
@@ -125,7 +125,7 @@
                  -1.0))
     (check-equal? (dmatrix-rows csc) 2)
     (check-equal? (dmatrix-cols csc) 3)
-    (define cols (make-dmatrix-from-columnar
+    (define cols (columns->dmatrix
                   (list (f32vector 1.0 4.0)
                         (f32vector 2.0 5.0)
                         (f32vector 3.0 6.0))))
@@ -136,7 +136,7 @@
 
   (test-case "dmatrix-slice and dmatrix-save-binary! round-trip via URI"
     (define dm
-      (make-dmatrix '((1.0 2.0) (3.0 4.0) (5.0 6.0))))
+      (dmatrix '((1.0 2.0) (3.0 4.0) (5.0 6.0))))
     (define sliced (dmatrix-slice dm '(2 0)))
     (check-equal? (dmatrix->list sliced) '((5.0 6.0) (1.0 2.0)))
     (define tmp (make-temporary-file "xgboost-slice-~a.buffer"))
@@ -145,13 +145,13 @@
       void
       (lambda ()
         (dmatrix-save-binary! sliced tmp)
-        (define loaded (make-dmatrix-from-uri tmp))
+        (define loaded (uri->dmatrix tmp))
         (check-equal? (dmatrix->list loaded) '((5.0 6.0) (1.0 2.0)))
         (check-equal? (dmatrix-rows loaded) 2)
         (check-equal? (dmatrix-cols loaded) 2))
       (lambda () (when (file-exists? tmp) (delete-file tmp)))))
 
-  (test-case "make-dmatrix-from-uri loads libsvm with #:format"
+  (test-case "uri->dmatrix loads libsvm with #:format"
     (define tmp (make-temporary-file "xgboost-libsvm-~a.txt"))
     (dynamic-wind
       void
@@ -161,13 +161,13 @@
             (displayln "0 0:1 1:2 2:3")
             (displayln "1 0:4 1:5 2:6"))
           #:exists 'truncate)
-        (define dm (make-dmatrix-from-uri tmp #:format "libsvm"))
+        (define dm (uri->dmatrix tmp #:format "libsvm"))
         (check-equal? (dmatrix-rows dm) 2)
         (check-equal? (dmatrix-cols dm) 3))
       (lambda () (when (file-exists? tmp) (delete-file tmp)))))
 
   (test-case "dmatrix metadata: named info and feature info round-trip"
-    (define dm (make-dmatrix '((1.0 2.0) (3.0 4.0))))
+    (define dm (dmatrix '((1.0 2.0) (3.0 4.0))))
     (dmatrix-set-label! dm '(0.25 0.75))
     (dmatrix-set-weight! dm (vector 1.0 2.0))
     (dmatrix-set-base-margin! dm (f32vector 0.1 0.2))
@@ -186,8 +186,8 @@
 
   (test-case "dmatrix-quantile-cut returns parsed Racket data"
     (define dm
-      (make-dmatrix '((1.0 2.0) (3.0 4.0) (5.0 6.0) (7.0 8.0))
-                    #:labels '(1.0 3.0 5.0 7.0)))
+      (dmatrix '((1.0 2.0) (3.0 4.0) (5.0 6.0) (7.0 8.0))
+               #:labels '(1.0 3.0 5.0 7.0)))
     (define b (train dm
                      #:objective "reg:squarederror"
                      #:params '((tree_method . "hist"))
@@ -206,9 +206,9 @@
 
   (test-case "booster lifecycle: slice, config, reset, num-feature, rounds"
     (define dm
-      (make-dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)
-                      (4.0 2.0 1.0) (1.5 1.5 0.5) (2.5 3.5 1.5) (0.0 1.0 0.0))
-                    #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
+      (dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)
+                 (4.0 2.0 1.0) (1.5 1.5 0.5) (2.5 3.5 1.5) (0.0 1.0 0.0))
+               #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
     (define b (train dm
                      #:objective "reg:squarederror"
                      #:max-depth 3
@@ -225,7 +225,7 @@
     (check-equal? (booster-boosted-rounds b) 8))
 
   (test-case "booster attrs round-trip"
-    (define b (make-booster))
+    (define b (booster))
     (booster-set-attr! b "owner" "racket")
     (booster-set-attr! b "purpose" "example")
     (check-equal? (booster-attr b "owner") "racket")
@@ -239,9 +239,9 @@
     (define names '("x0" "x1" "x2"))
     (define types '("q" "q" "q"))
     (define dm
-      (make-dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)
-                      (4.0 2.0 1.0) (1.5 1.5 0.5) (2.5 3.5 1.5) (0.0 1.0 0.0))
-                    #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
+      (dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)
+                 (4.0 2.0 1.0) (1.5 1.5 0.5) (2.5 3.5 1.5) (0.0 1.0 0.0))
+               #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
     (dmatrix-set-feature-names! dm names)
     (dmatrix-set-feature-types! dm types)
     (define b (train dm
@@ -267,7 +267,7 @@
     (define rows
       '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)
         (4.0 2.0 1.0) (1.5 1.5 0.5) (2.5 3.5 1.5) (0.0 1.0 0.0)))
-    (define dm (make-dmatrix rows #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
+    (define dm (dmatrix rows #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
     (define b (train dm
                      #:objective "reg:squarederror"
                      #:max-depth 3
@@ -276,24 +276,24 @@
                      #:rounds 20))
     (define base (predict b dm #:as 'f32vector))
     (define dense
-      (predict-from-dense b rows #:missing -1.0 #:as 'f32vector))
+      (inplace-predict b rows #:missing -1.0 #:as 'f32vector))
     (define columnar
-      (predict-from-columnar b
-                             (list (f32vector 1.0 2.0 3.0 0.5 4.0 1.5 2.5 0.0)
-                                   (f32vector 2.0 1.0 0.5 3.0 2.0 1.5 3.5 1.0)
-                                   (f32vector 0.5 1.5 0.0 2.0 1.0 0.5 1.5 0.0))
-                             #:missing -1.0
-                             #:as 'f32vector))
+      (inplace-predict-columns b
+                               (list (f32vector 1.0 2.0 3.0 0.5 4.0 1.5 2.5 0.0)
+                                     (f32vector 2.0 1.0 0.5 3.0 2.0 1.5 3.5 1.0)
+                                     (f32vector 0.5 1.5 0.0 2.0 1.0 0.5 1.5 0.0))
+                               #:missing -1.0
+                               #:as 'f32vector))
     (define csr
-      (predict-from-csr b
-                        (u64vector 0 3 6 9 12 15 18 21 24)
-                        (u32vector 0 1 2 0 1 2 0 1 2 0 1 2 0 1 2 0 1 2 0 1 2 0 1 2)
-                        (f32vector 1.0 2.0 0.5 2.0 1.0 1.5 3.0 0.5 0.0
-                                   0.5 3.0 2.0 4.0 2.0 1.0 1.5 1.5 0.5
-                                   2.5 3.5 1.5 0.0 1.0 0.0)
-                        3
-                        #:missing -1.0
-                        #:as 'f32vector))
+      (inplace-predict-csr b
+                           (u64vector 0 3 6 9 12 15 18 21 24)
+                           (u32vector 0 1 2 0 1 2 0 1 2 0 1 2 0 1 2 0 1 2 0 1 2 0 1 2)
+                           (f32vector 1.0 2.0 0.5 2.0 1.0 1.5 3.0 0.5 0.0
+                                      0.5 3.0 2.0 4.0 2.0 1.0 1.5 1.5 0.5
+                                      2.5 3.5 1.5 0.0 1.0 0.0)
+                           3
+                           #:missing -1.0
+                           #:as 'f32vector))
     (define (close? xs ys)
       (and (= (f32vector-length xs) (f32vector-length ys))
            (for/and ([i (in-range (f32vector-length xs))])
@@ -305,9 +305,9 @@
   (test-case "train with #:objective-fn improves MSE"
     (define labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
     (define dm
-      (make-dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)
-                      (4.0 2.0 1.0) (1.5 1.5 0.5) (2.5 3.5 1.5) (0.0 1.0 0.0))
-                    #:labels labels))
+      (dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)
+                 (4.0 2.0 1.0) (1.5 1.5 0.5) (2.5 3.5 1.5) (0.0 1.0 0.0))
+               #:labels labels))
     (define label-vec (list->f32vector (map exact->inexact labels)))
     (define (squared-error preds _dtrain)
       (define n (f32vector-length preds))
@@ -332,9 +332,9 @@
 
   (test-case "booster->bytes / bytes->booster snapshot resumes training"
     (define dm
-      (make-dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)
-                      (4.0 2.0 1.0) (1.5 1.5 0.5) (2.5 3.5 1.5) (0.0 1.0 0.0))
-                    #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
+      (dmatrix '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 0.5 0.0) (0.5 3.0 2.0)
+                 (4.0 2.0 1.0) (1.5 1.5 0.5) (2.5 3.5 1.5) (0.0 1.0 0.0))
+               #:labels '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
     (define b (train dm
                      #:objective "reg:squarederror"
                      #:max-depth 3

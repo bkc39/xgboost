@@ -48,7 +48,7 @@ row is 10 features followed by the target @tt{Y}:
       (for ([v (in-list (take row ncol))] [j (in-naturals)])
         (f32vector-set! features (+ (* i ncol) j) (exact->inexact v)))
       (f32vector-set! labels i (exact->inexact (last row))))
-    (make-dmatrix features #:nrow n #:ncol ncol #:labels labels))]
+    (dmatrix features #:nrow n #:ncol ncol #:labels labels))]
 
 @bold{The run.} Train each loss on the corrupted training matrix and score MSE
 and MAE against the clean test labels; sweep @racket["huber_slope"] to find a

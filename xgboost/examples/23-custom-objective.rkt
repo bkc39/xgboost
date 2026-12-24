@@ -54,18 +54,18 @@ returns a hash of the prediction count and the before/after MSE:
 @chunk[<r23-run>
 (define (run-example)
   (define dtrain
-    (make-dmatrix features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
+    (dmatrix features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
   (define baseline (train dtrain #:max-depth 3 #:eta 0.2 #:verbosity 0 #:rounds 0))
   (define initial-mse
     (mse (predict baseline dtrain #:output 'margin #:as 'f32vector)))
-  (define booster
+  (define model
     (train dtrain
            #:objective-fn squared-error
            #:max-depth 3
            #:eta 0.2
            #:verbosity 0
            #:rounds 20))
-  (define final-preds (predict booster dtrain #:as 'f32vector))
+  (define final-preds (predict model dtrain #:as 'f32vector))
   (define final-mse (mse final-preds))
   (hash 'prediction-count (f32vector-length final-preds)
         'initial-mse initial-mse

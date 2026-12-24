@@ -32,7 +32,7 @@ as sequences (lists, vectors, or @racket[f32vector?] values), one entry per row:
     (f32vector-set! grad i (- (f32vector-ref preds i) y)))
   (values grad hess))
 
-(define booster
+(define model
   (train dtrain
          #:objective-fn squared-error
          #:max-depth 3
@@ -52,9 +52,9 @@ a single round from gradient and Hessian vectors you supply directly:
 
 @racketblock[
 (for ([iter (in-range 20)])
-  (define preds (predict booster iter-dtrain #:output 'margin #:as 'f32vector))
+  (define preds (predict model iter-dtrain #:output 'margin #:as 'f32vector))
   (define-values (grad hess) (squared-error preds iter-dtrain))
-  (booster-train-one-iter! booster iter iter-dtrain grad hess))
+  (booster-train-one-iter! model iter iter-dtrain grad hess))
 ]
 
 This is the building block @racket[#:objective-fn] uses under the hood; reach

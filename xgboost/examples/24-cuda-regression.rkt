@@ -31,13 +31,13 @@ prediction count and training MSE:
 (define labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
 
 (define (run-example)
-  (define dtrain (make-dmatrix features #:nrow 8 #:ncol 3 #:labels labels))
-  (define booster
+  (define dtrain (dmatrix features #:nrow 8 #:ncol 3 #:labels labels))
+  (define model
     (train dtrain
            #:objective "reg:squarederror"
            #:params '((device . "cuda") (tree_method . "hist"))
            #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 50))
-  (define preds (predict booster dtrain #:as 'f32vector))
+  (define preds (predict model dtrain #:as 'f32vector))
   (define n (f32vector-length labels))
   (define mse
     (/ (for/sum ([i (in-range n)])

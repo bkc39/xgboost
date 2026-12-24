@@ -12,7 +12,7 @@ This chapter trains a classifier on the classic
 mirroring XGBoost's
 @hyperlink["https://xgboost.readthedocs.io/en/release_3.2.0/get_started.html"]{Python
 Getting Started}. We read the data with @racketmodname[polars] and train
-straight off the @tech{DataFrame}: @racket[make-dmatrix], @racket[train], and
+straight off the @tech{DataFrame}: @racket[dmatrix], @racket[train], and
 @racket[predict] accept a Polars @racket[dataframe?] anywhere a @tech{DMatrix} is
 expected (see @racket[dataframe->dmatrix]).
 

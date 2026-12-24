@@ -2,7 +2,7 @@
 
 ;; High-level prediction.
 ;;
-;; `predict` runs against a DMatrix; the `predict-from-*` variants take raw
+;; `predict` runs against a DMatrix; the `inplace-predict*` variants take raw
 ;; Racket data (nested rows, CSR triples, columnar f32vectors) for
 ;; serving-style inference.  `#:as` selects the result shape — a plain list
 ;; (default) or the underlying f32vector.
@@ -12,9 +12,9 @@
          "coerce.rkt")
 
 (provide predict
-         predict-from-dense
-         predict-from-csr
-         predict-from-columnar)
+         inplace-predict
+         inplace-predict-csr
+         inplace-predict-columns)
 
 (define (preds->shape preds as)
   (case as
@@ -32,13 +32,13 @@
                              #:iteration-end iteration-end))
   (preds->shape preds as))
 
-(define (predict-from-dense b data
-                            #:nrow [nrow #f]
-                            #:ncol [ncol #f]
-                            #:missing [missing +nan.0]
-                            #:output [output 'value]
-                            #:iteration-end [iter-end 0]
-                            #:as [as 'list])
+(define (inplace-predict b data
+                         #:nrow [nrow #f]
+                         #:ncol [ncol #f]
+                         #:missing [missing +nan.0]
+                         #:output [output 'value]
+                         #:iteration-end [iter-end 0]
+                         #:as [as 'list])
   (define-values (vec rows cols) (coerce-matrix data nrow ncol))
   (preds->shape
    (foreign:booster-predict-from-dense b vec rows cols
@@ -47,11 +47,11 @@
                                        #:iteration-end iter-end)
    as))
 
-(define (predict-from-csr b indptr indices data ncol
-                          #:missing [missing +nan.0]
-                          #:output [output 'value]
-                          #:iteration-end [iter-end 0]
-                          #:as [as 'list])
+(define (inplace-predict-csr b indptr indices data ncol
+                             #:missing [missing +nan.0]
+                             #:output [output 'value]
+                             #:iteration-end [iter-end 0]
+                             #:as [as 'list])
   (preds->shape
    (foreign:booster-predict-from-csr b indptr indices data ncol
                                      #:missing missing
@@ -59,11 +59,11 @@
                                      #:iteration-end iter-end)
    as))
 
-(define (predict-from-columnar b columns
-                               #:missing [missing +nan.0]
-                               #:output [output 'value]
-                               #:iteration-end [iter-end 0]
-                               #:as [as 'list])
+(define (inplace-predict-columns b columns
+                                 #:missing [missing +nan.0]
+                                 #:output [output 'value]
+                                 #:iteration-end [iter-end 0]
+                                 #:as [as 'list])
   (preds->shape
    (foreign:booster-predict-from-columnar b columns
                                           #:missing missing

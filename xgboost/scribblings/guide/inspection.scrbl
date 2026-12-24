@@ -27,16 +27,16 @@ draw the tree:
 @racketblock[
 (require xgboost)
 
-(booster-dump booster)                    (code:comment "list of text trees")
-(booster-dump booster #:format "json")
-(define dots (booster-dump booster #:format "dot"))
+(booster-dump model)                      (code:comment "list of text trees")
+(booster-dump model #:format "json")
+(define dots (booster-dump model #:format "dot"))
 ]
 
 Passing @racket[#:feature-names] (and @racket[#:feature-types]) substitutes
 readable names into the dump in place of @tt{f0}, @tt{f1}, … :
 
 @racketblock[
-(booster-dump booster
+(booster-dump model
               #:format "text"
               #:feature-names '("x0" "x1" "x2")
               #:feature-types '("q" "q" "q"))
@@ -52,7 +52,7 @@ with @racket[#:importance-type] — @racket["weight"] (the default, split counts
 
 @racketblock[
 (define scores
-  (booster-feature-score booster
+  (booster-feature-score model
                          #:importance-type "weight"
                          #:feature-names '("x0" "x1" "x2")))
 

@@ -31,6 +31,7 @@
     ("tests/foreign-booster-test.rkt" 300)
     ("tests/foreign-dmatrix-test.rkt" 300)
     ("tests/foreign-safety-test.rkt" 300)
+    ("tests/input-test.rkt" 300)
     ("tests/native-test.rkt" 300)
     ("tests/python-test.rkt" 300)
     ("private/lifetime-test.rkt" 300)))
