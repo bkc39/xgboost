@@ -38,11 +38,6 @@ jobs:
             platform: linux-aarch64
             racket_arch: arm64
             racket: "stable"
-            # polars has no aarch64-linux native lib yet, so xgboost (which now
-            # requires polars) can't be installed/tested here. Skip the
-            # polars-dependent install+test step until bkc39/rkt-polars#28 ships
-            # an aarch64 candidate; the portability check still runs.
-            skip-polars-test: true
           - os: macos-latest
             platform: darwin
             racket_arch: arm64
@@ -59,71 +54,7 @@ jobs:
           version: ${{ matrix.racket }}
           architecture: ${{ matrix.racket_arch }}
 
-      - name: Portability check (Linux — ldd)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          CANDIDATE_DIR="xgboost/native-libs/candidates/${{ matrix.platform }}"
-          for lib in "$CANDIDATE_DIR"/lib*.so*; do
-            [ -f "$lib" ] || continue
-            echo "=== $lib ===" && ldd "$lib" || true
-            if ldd "$lib" 2>&1 | grep -q '/nix/store/'; then
-              echo "ERROR: Nix store path in ldd output for $lib" >&2
-              exit 1
-            fi
-          done
-          # libxgboost.so and libxgbcompat.so must carry RUNPATH=$ORIGIN so
-          # the bundled libstdc++.so.6 / libgomp.so.1 resolve from the same
-          # directory at load time (on hosts with older system libstdc++).
-          for lib in "$CANDIDATE_DIR/libxgboost.so" "$CANDIDATE_DIR/libxgbcompat.so"; do
-            [ -f "$lib" ] || continue
-            if ! readelf -d "$lib" | grep -E 'R(UN)?PATH' | grep -q '\$ORIGIN'; then
-              echo "ERROR: $lib missing RUNPATH=\$ORIGIN" >&2
-              readelf -d "$lib" | grep -E 'R(UN)?PATH' || echo "  (no RPATH/RUNPATH entry)" >&2
-              exit 1
-            fi
-          done
-          # A bundled libstdc++.so.6 must be present so older hosts have a
-          # GLIBCXX symbol set compatible with libxgboost.so.
-          if [ ! -f "$CANDIDATE_DIR/libstdc++.so.6" ]; then
-            echo "ERROR: $CANDIDATE_DIR/libstdc++.so.6 not staged" >&2
-            exit 1
-          fi
-          echo "Portability check passed"
-
-      - name: Portability check (macOS — otool)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          CANDIDATE_DIR="xgboost/native-libs/candidates/${{ matrix.platform }}"
-          for lib in "$CANDIDATE_DIR"/lib*.dylib; do
-            [ -f "$lib" ] || continue
-            echo "=== $lib ===" && otool -L "$lib"
-            BAD=$(otool -L "$lib" | tail -n +2 | awk '{print $1}' \
-              | grep -v '^@loader_path/' \
-              | grep -v '^@rpath/' \
-              | grep -v '^/usr/lib/' \
-              | grep -v '^/System/' \
-              || true)
-            if [ -n "$BAD" ]; then
-              echo "ERROR: unexpected lib refs in $lib:" >&2
-              echo "$BAD" >&2
-              exit 1
-            fi
-          done
-          echo "Portability check passed"
-
-      - name: Skip install+test (polars unsupported on this platform)
-        if: ${{ matrix.skip-polars-test }}
-        shell: bash
-        run: |
-          echo "Skipping install+test: polars has no ${{ matrix.platform }} native library."
-          echo "Tracked in bkc39/rkt-polars#28; re-enable once an aarch64 candidate ships."
-
       - name: Install and test
-        if: ${{ !matrix.skip-polars-test }}
         shell: bash
         run: bash scripts/test-local.sh
 

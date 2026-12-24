@@ -1,10 +1,10 @@
 result
 result-*
 .racket-user/
+.scratch/
 cpp/build/
-xgboost/native-libs/libxgbcompat.*
-xgboost/native-libs/libxgboost.*
-xgboost/native-libs/candidates/linux-cuda/
+xgboost/native-libs/*
+!xgboost/native-libs/.gitkeep
 **/compiled/
 
 # Scribble-rendered documentation output (source is xgboost/scribblings/).
@@ -22,4 +22,5 @@ plans/
 /scribble*.js
 /doc-site.*
 /doc/
+/dist/
 .racket-user-cuda/

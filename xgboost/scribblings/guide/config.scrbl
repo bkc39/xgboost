@@ -79,6 +79,6 @@ gracefully on CPU-only builds:
          #:rounds 50))
 ]
 
-Whether @racket[cuda-available?] is @racket[#t] depends on the native build:
-the package prefers a CUDA-enabled library on Linux when one is present and
-falls back to the CPU build otherwise.
+The native packages that @exec{raco pkg install xgboost} brings are CPU builds,
+where @racket[cuda-available?] is @racket[#f]. To train on a GPU, point
+@envvar{XGBOOST_NATIVE_LIB_PATH} at a CUDA build of the native library.

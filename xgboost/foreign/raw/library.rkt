@@ -1,18 +1,28 @@
 #lang racket/base
 
 ;; Native library handle and FFI definer shared by every raw module.
-;;
-;; `native-libs-dir` is resolved relative to this file, which lives at
-;; xgboost/foreign/raw/ — two directories below the collection root — so the
-;; path to xgboost/native-libs/ climbs two levels.
 
-(require ffi/unsafe
-         ffi/unsafe/define
-         racket/runtime-path)
+(require (for-syntax racket/base
+                     (only-in "../../private/native-location.rkt" native-package-modules))
+         (only-in ffi/unsafe/define define-ffi-definer)
+         (only-in racket/path path-only)
+         racket/runtime-path
+         (only-in "../../private/native-library.rkt" load-native-library missing-export)
+         (only-in "../../private/native-location.rkt" locate-native-library native-package-modules))
 
 (provide define-xgb)
 
-(define-runtime-path native-libs-dir "../../native-libs")
+(define-runtime-path staged-dir "../../native-libs")
+(define-runtime-path xgboost-info "../../info.rkt")
+
+;; `raco exe` and `raco distribute` carry what the compile-time value names, so
+;; it must resolve; at run time the same name finds the carried copy.
+(define-runtime-path-list package-modules
+                          #:runtime?-id runtime?
+                          (native-package-modules #:installed? (not runtime?)))
+
+(define location (locate-native-library staged-dir package-modules))
 
 (define-ffi-definer define-xgb
-  (ffi-lib (build-path native-libs-dir "libxgbcompat")))
+                    (load-native-library location (path-only xgboost-info))
+                    #:default-make-fail (missing-export location))

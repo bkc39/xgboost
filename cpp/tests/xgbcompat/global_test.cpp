@@ -26,6 +26,10 @@ TEST(XgbCompatTest, VersionLooksLikeSemver) {
   EXPECT_TRUE(std::regex_match(v, semver)) << "got: " << v;
 }
 
+TEST(XgbCompatTest, AbiVersionIsTheHeaders) {
+  EXPECT_EQ(xgb_abi_version(), XGB_ABI_VERSION);
+}
+
 TEST(XgbCompatTest, ExternCVersionMatchesCpp) {
   const std::string cpp_v = xgbcompat::version();
   const char* c_v = xgb_version();

@@ -1,0 +1,209 @@
+#lang racket/base
+
+(require (only-in racket/match match)
+         (only-in racket/path path-only)
+         (only-in setup/getinfo get-info/full)
+         (only-in threading ~>)
+         (only-in version/utils valid-version? version<?))
+
+(provide (struct-out broken)
+         (struct-out embedded)
+         (struct-out missing)
+         (struct-out native-location)
+         (struct-out override)
+         (struct-out packaged)
+         (struct-out staged)
+         current-native-platform
+         library-file
+         locate-native-library
+         missing-export-message
+         native-library-problem
+         native-package-modules
+         shadowed-package-message
+         wrong-abi-message
+         unloadable-message)
+
+(struct native-location (dir) #:transparent)
+(struct override native-location () #:transparent)
+(struct staged native-location () #:transparent)
+(struct packaged native-location (root version) #:transparent)
+(struct embedded native-location () #:transparent)
+(struct broken native-location (cause) #:transparent)
+(struct missing native-location () #:transparent)
+
+(define override-variable "XGBOOST_NATIVE_LIB_PATH")
+
+(define native-platforms '("x86_64-linux" "aarch64-linux" "aarch64-macosx"))
+
+(define current-native-platform
+  (make-parameter
+   (~> (system-library-subpath #f) path->string (regexp-replace #rx"-natipkg$" _ ""))))
+
+(define (native-package)
+  (define platform (current-native-platform))
+  (and (member platform native-platforms) (string-append "xgboost-" platform)))
+
+(define library-file
+  (string-append "libxgbcompat" (bytes->string/utf-8 (system-type 'so-suffix))))
+
+(define (holds-library? dir)
+  (file-exists? (build-path dir library-file)))
+
+(define (info-field dir key)
+  (define info (get-info/full dir))
+  (and info (info key (lambda () #f))))
+
+(define (override-location)
+  (match (getenv override-variable)
+    [(or #f "") #f]
+    [dir
+     (~> (build-path dir "lib") path->complete-path simplify-path override)]))
+
+(define (staged-location dir)
+  (and (holds-library? dir) (staged dir)))
+
+(define (package-main package)
+  (collection-file-path "main.rkt" package #:fail (lambda (_) #f)))
+
+(define (package-location)
+  (define package (native-package))
+  (match (and package (package-main package))
+    [#f #f]
+    [main
+     (define root (simplify-path (path-only main)))
+     (with-handlers ([exn:fail? (lambda (e) (broken root (exn-message e)))])
+       (packaged (simplify-path (dynamic-require main 'native-libs-dir))
+                 root
+                 (info-field root 'version)))]))
+
+(define (native-package-modules #:installed? installed?)
+  (match (native-package)
+    [(? string? package)
+     #:when (or (not installed?) (package-main package))
+     `((module (lib ,(string-append package "/main.rkt")) #f))]
+    [_ '()]))
+
+(define (embedded-location modules)
+  (match modules
+    [(list module)
+     (with-handlers ([exn:missing-module? (lambda (_) #f)])
+       (embedded (dynamic-require module 'native-libs-dir)))]
+    [_ #f]))
+
+(define (locate-native-library staged-dir [embedded-modules '()])
+  (define staged-libs (~> staged-dir path->complete-path simplify-path))
+  (or (override-location)
+      (staged-location staged-libs)
+      ;; A fetched CUDA library goes here, ahead of the CPU one in the package.
+      (package-location)
+      (embedded-location embedded-modules)
+      (missing staged-libs)))
+
+(define override-advice
+  (format "to use a libxgbcompat built by hand, set ~a to the directory whose lib/ holds it"
+          override-variable))
+
+(define (update-advice package)
+  (format "update both with `raco pkg update xgboost ~a`" package))
+
+(define (reinstall-advice package)
+  (format "reinstall it with `raco pkg remove --force ~a` and `raco pkg install ~a`" package package))
+
+(define (missing-message dir)
+  (match (native-package)
+    [#f
+     (format (string-append "libxgbcompat is not installed: xgboost ships it for x86_64 Linux, "
+                            "aarch64 Linux and arm64 macOS, not ~a\n  looked in: ~a\n  ~a")
+             (current-native-platform)
+             dir
+             override-advice)]
+    [package
+     (format (string-append "libxgbcompat is not installed: the package ~a is missing\n"
+                            "  looked in: ~a\n  install it with `raco pkg install ~a`; ~a")
+             package
+             dir
+             package
+             override-advice)]))
+
+(define (older-version? found wanted)
+  (and (valid-version? found) (valid-version? wanted) (version<? found wanted)))
+
+(define (native-library-problem location xgboost-dir)
+  (define package (native-package))
+  (match location
+    [(missing dir) (missing-message dir)]
+    [(broken root cause)
+     (format "the package ~a is installed but would not load\n  found in: ~a\n  it said: ~a\n  ~a"
+             package
+             root
+             cause
+             (reinstall-advice package))]
+    [(override dir)
+     #:when (not (holds-library? dir))
+     (format "libxgbcompat is not where ~a points\n  looked in: ~a\n  unset it, or ~a"
+             override-variable
+             dir
+             override-advice)]
+    [(packaged dir _ _)
+     #:when (not (holds-library? dir))
+     (format "the package ~a holds no libxgbcompat\n  looked in: ~a\n  ~a"
+             package
+             dir
+             (reinstall-advice package))]
+    [(packaged _ root found)
+     (define wanted (info-field xgboost-dir 'native-version))
+     (and (older-version? found wanted)
+          (format (string-append "the package ~a is version ~a, but this xgboost needs version ~a "
+                                 "or later\n  found in: ~a\n  ~a")
+                  package
+                  found
+                  wanted
+                  root
+                  (update-advice package)))]
+    [_ #f]))
+
+(define (shadowed-package-message location)
+  (match (package-location)
+    [(packaged dir root _)
+     #:when (holds-library? dir)
+     (format (string-append "a staged libxgbcompat is loaded instead of the package ~a\n"
+                            "  found in: ~a\n  the package is in: ~a\n  "
+                            "delete the staged one to use the package")
+             (native-package)
+             (native-location-dir location)
+             root)]
+    [_ #f]))
+
+(define (rebuild-advice location)
+  (match location
+    [(? packaged?) (update-advice (native-package))]
+    [(? embedded?) "build the executable again, with matching versions of the packages"]
+    [(? override?) (format "rebuild the library ~a names, or unset it" override-variable)]
+    [(? staged?) "rebuild it, or delete it to use the native package"]))
+
+(define libstdc++-advice
+  (string-append "it needs the system's libstdc++, which a Racket from Nix does not look for: "
+                 "set LD_LIBRARY_PATH to a directory that holds libstdc++.so.6"))
+
+(define (unloadable-message location reason)
+  (format "libxgbcompat was found but would not load\n  found in: ~a\n  the loader said: ~a\n  ~a"
+          (native-location-dir location)
+          reason
+          (if (regexp-match? #rx"libstdc[+][+].*No such file" reason)
+              libstdc++-advice
+              (rebuild-advice location))))
+
+(define (wrong-abi-message location found wanted)
+  (format "libxgbcompat has ~a, but this xgboost needs ABI version ~a\n  found in: ~a\n  ~a"
+          (if found
+              (format "ABI version ~a" found)
+              "no ABI version")
+          wanted
+          (native-location-dir location)
+          (rebuild-advice location)))
+
+(define (missing-export-message location name)
+  (format "libxgbcompat lacks the export for ~a\n  found in: ~a\n  ~a"
+          name
+          (native-location-dir location)
+          (rebuild-advice location)))

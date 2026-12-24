@@ -38,9 +38,15 @@ Use `(require xgboost/foreign)` for the contracted low-level DMatrix/Booster wra
 raco pkg install xgboost
 ```
 
-The package ships a prebuilt native library and picks the right one for your
-platform at install time. On Linux it prefers a CUDA-enabled build when one is
-available and falls back to the CPU build otherwise.
+This also installs the native package for your platform, `xgboost-x86_64-linux`,
+`xgboost-aarch64-linux` or `xgboost-aarch64-macosx` (macOS 12 or later). It
+holds the XGBoost project's own CPU build, so you need no XGBoost, compiler or
+CUDA toolkit. On Linux it needs glibc 2.17 or later and the system's
+`libstdc++`; a Racket from Nix does not look for that one, and needs
+`LD_LIBRARY_PATH` to name a directory that holds it.
+
+To use another build, set `XGBOOST_NATIVE_LIB_PATH` to a directory whose `lib/`
+holds `libxgbcompat`.
 
 ## Development
 
@@ -76,21 +82,15 @@ Every new public API or user-visible feature should land with an
 example-backed E2E test unless that is impractical for runtime, platform, or
 dependency reasons.
 
-### Building the native library locally
-
-`scripts/build-so.sh` builds `libxgbcompat` plus its bundled dependencies and
-stages them under `xgboost/native-libs/candidates/<platform>/`, so a plain
-`raco pkg install` works afterwards without Nix. Run it from inside `nix
-develop`:
+### Installing a checkout without Nix
 
 ```bash
-./scripts/build-so.sh darwin        # macOS (CPU)         → candidates/darwin/
-./scripts/build-so.sh linux         # Linux CPU           → candidates/linux-cpu/
-./scripts/build-so.sh linux-cuda    # Linux CUDA (x86_64) → candidates/linux-cuda/
-
-# Then install from the local checkout:
-raco pkg install --name xgboost ./xgboost
+scripts/install-checkout.sh
 ```
+
+builds the native package for this machine and installs it and the checkout.
+It needs Racket, `curl` and `unzip`, and Docker on Linux or the Xcode command
+line tools and `zstd` on macOS.
 
 ### Linters
 
@@ -115,7 +115,8 @@ The `Nix checks` CI workflow runs Resyntax over the whole package as a gate.
 - `xgboost/main.rkt` - high-level root API for `(require xgboost)`.
 - `xgboost/foreign.rkt` - contracted low-level Racket wrappers.
 - `xgboost/foreign/raw.rkt` - direct C FFI bindings.
-- `xgboost/private/` - native library installer implementation.
+- `xgboost/private/` - native library lookup, checks and installer.
+- `native/` - the per-platform native packages; `scripts/release/` builds them.
 - `flake.nix` - `cpp` and `racket` derivations.
 
 See `AGENTS.md` for architecture notes and the full set of build/test commands.

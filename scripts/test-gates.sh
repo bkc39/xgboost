@@ -82,5 +82,7 @@ expect pass review-run-example-only review_gate lp2 \
 expect fail review-finding review_gate finding \
   "echo \"\$1:3:9:warning:identifier 'y' is never used\"; exit 1"
 
+expect pass release-scripts raco test "$gates/release/release-test.rkt"
+
 [ "$failures" -eq 0 ] || { echo "$failures gate test(s) failed."; exit 1; }
 echo "Gate scripts: all cases behave."

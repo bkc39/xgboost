@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "$*" >>"$GH_LOG"
+[ "$2" != list ] || printf '%s' "$GH_DRAFTS"

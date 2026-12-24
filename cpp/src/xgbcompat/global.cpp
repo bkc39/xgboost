@@ -32,6 +32,10 @@ std::string version() {
 
 extern "C" {
 
+int xgb_abi_version(void) {
+  return XGB_ABI_VERSION;
+}
+
 const char* xgb_version(void) {
   try {
     xgbcompat::g_version_cache = xgbcompat::version();

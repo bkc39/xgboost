@@ -21,7 +21,7 @@
       # builds the C++ library alone (as glmnet does).
       hasPolars = system: builtins.elem system [ "x86_64-linux" "aarch64-darwin" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
-      version = "0.1.0";
+      version = "0.2.0";
 
       # Branch `fast` of bkc39/resyntax: upstream, faster, with --jobs, --cache and --make.
       resyntaxRev = "f6f1c61a90ca472bc95f2ffedf4d8a1f5477f951";
@@ -31,40 +31,6 @@
       packages = forAllSystems (system:
         let
           pkgs = import nixpkgs { inherit system; };
-
-          # polyfill-glibc rewrites ELF binaries built against a newer glibc
-          # so they resolve only symbols available on a chosen older target.
-          # Used by scripts/build-so.sh to make our Linux candidates portable
-          # back to glibc 2.35 (Ubuntu 22.04 / pkg-build.racket-lang.org).
-          # Not in nixpkgs; pinned to a known-good upstream commit.
-          polyfill-glibc = pkgs.stdenv.mkDerivation {
-            pname = "polyfill-glibc";
-            version = "unstable-2025-dd59051";
-            src = pkgs.fetchFromGitHub {
-              owner = "corsix";
-              repo = "polyfill-glibc";
-              rev = "dd59051faaa10ee63c1b96f1b47bf9fcd3770ee2";
-              hash = "sha256-Qkzy33dIGnv9BOmRwql+LpYaEukZZIADSux09Fz3h7E=";
-            };
-            nativeBuildInputs = [ pkgs.ninja ];
-            dontConfigure = true;
-            buildPhase = ''
-              runHook preBuild
-              ninja polyfill-glibc
-              runHook postBuild
-            '';
-            installPhase = ''
-              runHook preInstall
-              install -Dm755 polyfill-glibc $out/bin/polyfill-glibc
-              runHook postInstall
-            '';
-            meta = {
-              description = "Patch ELF binaries to require an older glibc version";
-              homepage = "https://github.com/corsix/polyfill-glibc";
-              license = pkgs.lib.licenses.mit;
-              platforms = [ "x86_64-linux" "aarch64-linux" ];
-            };
-          };
 
           cpp = pkgs.stdenv.mkDerivation {
             pname = "xgboost-cpp";
@@ -227,6 +193,9 @@
               mkdir -p ./xgboost/native-libs
               cp ${cpp}/lib/libxgbcompat.* ./xgboost/native-libs/
 
+              # The native packages are this checkout's, without binaries: the
+              # tests load XGBOOST_NATIVE_LIB_PATH's.
+              raco pkg install --batch --no-setup --copy --scope user ./native/xgboost-*
               raco pkg install --batch --deps fail --no-setup --copy --scope user \
                 --name xgboost ./xgboost
 
@@ -335,29 +304,6 @@
             '';
           };
 
-          hasAarch64Cross = system == "x86_64-linux";
-          pkgsCross-aarch64 = import nixpkgs {
-            localSystem = system;
-            crossSystem = nixpkgs.lib.systems.examples.aarch64-multiplatform;
-          };
-          cpp-aarch64 = if hasAarch64Cross then
-            pkgsCross-aarch64.stdenv.mkDerivation {
-              pname = "xgboost-cpp-aarch64";
-              inherit version;
-              src = ./cpp;
-              nativeBuildInputs = [
-                pkgsCross-aarch64.buildPackages.cmake
-                pkgsCross-aarch64.buildPackages.ninja
-              ];
-              buildInputs = [ pkgsCross-aarch64.xgboost ];
-              cmakeFlags = [
-                "-DBUILD_TESTING=OFF"
-                "-DCMAKE_CXX_STANDARD=20"
-              ];
-              doCheck = false;
-            }
-          else throw "cpp-aarch64 requires an x86_64-linux host";
-
           hasCuda = system == "x86_64-linux";
           pkgs-cuda = import nixpkgs {
             inherit system;
@@ -397,10 +343,6 @@
           racket-review = racketReview;
         } // nixpkgs.lib.optionalAttrs (hasPolars system) {
           inherit docs racket;
-        } // nixpkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
-          inherit polyfill-glibc;
-        } // nixpkgs.lib.optionalAttrs hasAarch64Cross {
-          inherit cpp-aarch64;
         } // nixpkgs.lib.optionalAttrs hasCuda {
           inherit cpp-cuda copy-native-libs-cuda;
         });
@@ -451,12 +393,14 @@
               export XGBOOST_NATIVE_LIB_PATH="${cpp}"
               export PLTUSERHOME="$PWD/.racket-user"
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-docs"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-docs-native"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
                 mkdir -p ./xgboost/native-libs
                 cp ${cpp}/lib/libxgbcompat.* ./xgboost/native-libs/ 2>/dev/null || true
+                raco pkg install --batch --no-setup --link --scope user --skip-installed \
+                  "$PWD"/native/xgboost-*
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 raco setup --no-docs --pkgs xgboost
@@ -503,12 +447,14 @@
                 unset _nvidia_stub
               fi
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-native"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, CUDA build, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
                 mkdir -p ./xgboost/native-libs
                 cp ${cpp-cuda}/lib/libxgbcompat.* ./xgboost/native-libs/ 2>/dev/null || true
+                raco pkg install --batch --no-setup --link --scope user --skip-installed \
+                  "$PWD"/native/xgboost-*
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 raco setup --no-docs --pkgs xgboost

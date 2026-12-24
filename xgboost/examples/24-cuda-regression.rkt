@@ -10,8 +10,7 @@ This is @secref["ex-train-regression"] moved onto the GPU: the same synthetic
 data and the same high-level @racket[train] / @racket[predict], but with
 @racket["device=cuda"] and @racket["tree_method=hist"] passed through
 @racket[#:params] so tree construction runs on an NVIDIA GPU. Running it needs a
-CUDA-enabled native library (@exec{./scripts/build-so.sh linux-cuda} or
-@exec{nix build .#cpp-cuda}) and a physical GPU; @racket[cuda-available?] gates
+CUDA-enabled native library (@exec{nix build .#cpp-cuda}) and a physical GPU; @racket[cuda-available?] gates
 the work so the example skips gracefully on CPU-only builds.
 
 @chunk[<r24-require>
