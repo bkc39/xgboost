@@ -3,131 +3,129 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in racket/list append* last range remove-duplicates)
-           (only-in racket/match match-define)
+           (only-in racket/dict dict-keys dict-ref in-dict)
+           (only-in racket/list first last make-list)
+           (only-in racket/match match-define match-lambda)
            rackunit
+           (only-in threading ~> ~>>)
            "../main.rkt"
            "python-fixture.rkt")
-
-  (define maximized '("auc"))
 
   (define (fixture->evals fixture)
     (for/list ([set (in-list '("train" "eval"))])
       (define field (string->symbol set))
       (cons set
             (make-dmatrix (fixture-ref fixture field 'rows)
-                          #:labels (fixture-ref fixture field 'labels)))))
+                          #:labels (fixture-ref fixture field 'labels)
+                          #:weights (fixture-weights fixture field)))))
 
   (define (fixture-params fixture)
-    (for/list ([param (in-list (fixture-ref fixture 'params))])
-      (match-define (list key value) param)
-      (cons key value)))
+    (map (match-lambda [(list key value) (cons key value)]) (fixture-ref fixture 'params)))
 
   (define (train-with-scores fixture evals rounds)
-    (match-define (list (cons _ dtrain) _) evals)
+    (define dtrain (dict-ref evals "train"))
     (define booster
       (train dtrain #:params (fixture-params fixture) #:rounds 0 #:evals evals))
+    (define by-round
+      (for/list ([round (in-range rounds)])
+        (booster-update-one-iter! booster round dtrain)
+        (~> booster (eval-one-iter round evals) parse-eval-line)))
     (values booster
-            (for/list ([round (in-range rounds)])
-              (booster-update-one-iter! booster round dtrain)
-              (parse-eval-line (eval-one-iter booster round evals)))))
+            (for/hash ([key (in-hash-keys (last by-round))])
+              (values key (map (λ (scores) (hash-ref scores key +nan.0)) by-round)))))
 
-  (define (check-history name expected scores)
-    (define keys
-      (for/list ([series (in-list expected)])
-        (match-define (list* set metric python) series)
-        (define key (string-append set "-" metric))
-        (define racket (map (lambda (round) (hash-ref round key +nan.0)) scores))
-        (check-false (python-difference (string-append name " " key) python racket #:position "round"))
-        key))
-    (check-equal? (sort (hash-keys (last scores)) string<?) (sort keys string<?)))
+  (define (mean numbers)
+    (/ (apply + numbers) (length numbers)))
 
-  (define (check-rounds name series rounds)
-    (check-true (positive? (length series)) name)
-    (for ([scores (in-list series)])
-      (check-equal? (length scores) rounds name)
-      (check-true (andmap rational? scores) name)))
+  (define (population-std numbers)
+    (define center (mean numbers))
+    (~> (map (λ (number) (expt (- number center) 2)) numbers) mean sqrt))
 
-  (define (best-round metric scores)
-    (define best (apply (if (member metric maximized) max min) scores))
-    (for/first ([score (in-list scores)]
-                [round (in-naturals)]
-                #:when (= score best))
-      round))
+  (define (cross-validate fixture rounds)
+    (define dtrain (~> fixture fixture->evals (dict-ref "train")))
+    (define folds
+      (for/list ([fold (in-list (fixture-ref fixture 'cv 'folds))])
+        (define evals
+          (for/list ([set (in-list '("train" "test"))])
+            (cons set (~>> set string->symbol (fixture-ref fold) (dmatrix-slice dtrain)))))
+        (define-values (_booster scores) (train-with-scores fixture evals rounds))
+        scores))
+    (for*/hash ([key (in-hash-keys (first folds))]
+                [(suffix statistic) (in-hash (hash "-mean" mean "-std" population-std))])
+      (define by-fold (map (λ (scores) (hash-ref scores key)) folds))
+      (values (string-append key suffix)
+              (apply map (λ scores (statistic scores)) by-fold))))
 
-  (define (check-comparable name fixture)
+  (define (history->table history)
+    (map (match-lambda [(list* set metric scores) (cons (string-append set "-" metric) scores)])
+         history))
+
+  (define (table-rounds table)
+    (match-define (cons (cons _key scores) _) table)
+    (length scores))
+
+  (define (check-scores name python racket)
+    (for ([(key scores) (in-dict python)])
+      (check-false (python-difference (string-append name " " key)
+                                      scores
+                                      (hash-ref racket key '())
+                                      #:position "round")))
+    (check-equal? (~> racket hash-keys (sort string<?))
+                  (~> python dict-keys (sort string<?))))
+
+  (define (check-fixture name)
+    (define fixture (read-fixture name))
+
+    (test-case (string-append name ": the fixture is of the XGBoost under test")
+      (check-equal? (fixture-value fixture 'case) name)
+      (check-equal? (fixture-value fixture 'xgboost) (xgboost-version)))
+
     (test-case (string-append name ": training and scores equal Python's")
       (define evals (fixture->evals fixture))
-      (match-define (list (cons _ dtrain) _) evals)
       (define rounds (fixture-value fixture 'training 'rounds))
       (define at-once
-        (train dtrain #:params (fixture-params fixture) #:rounds rounds #:evals evals))
-      (for ([entry (in-list evals)])
-        (match-define (cons set matrix) entry)
+        (~> evals
+            (dict-ref "train")
+            (train #:params (fixture-params fixture) #:rounds rounds #:evals evals)))
+      (for ([(set matrix) (in-dict evals)])
         (check-false (python-difference
                       (string-append name " " set)
                       (fixture-ref fixture 'training 'predictions (string->symbol set))
                       (predict at-once matrix))))
       (define-values (_booster scores) (train-with-scores fixture evals rounds))
-      (check-history name (fixture-ref fixture 'training 'history) scores))
+      (check-scores name (~> fixture (fixture-ref 'training 'history) history->table) scores))
 
-    (test-case (string-append name ": predictions of the best iteration equal Python's")
+    (test-case (string-append name ": the best iteration's and all rounds' results equal Python's")
       (define evals (fixture->evals fixture))
-      (match-define (list _ (cons _ deval)) evals)
-      (define history (fixture-ref fixture 'early-stopping 'history))
-      (define-values (booster scores)
-        (train-with-scores fixture evals (length (cddr (last history)))))
-      (check-history name history scores)
+      (define deval (dict-ref evals "eval"))
+      (define best (fixture-value fixture 'early-stopping 'best-iteration))
+      (define table (~> fixture (fixture-ref 'early-stopping 'history) history->table))
+      (define-values (booster scores) (train-with-scores fixture evals (table-rounds table)))
+      (check-scores (string-append name " with early stopping") table scores)
+      (match-define (cons deciding _) (last table))
+      (check-false (python-difference
+                    (string-append name " best score")
+                    (fixture-ref fixture 'early-stopping 'best-score)
+                    (~> scores (hash-ref deciding) (list-ref best) list)))
       (check-false (python-difference
                     (string-append name " eval at the best iteration")
-                    (fixture-ref fixture 'early-stopping 'predictions 'eval)
-                    (predict booster
-                             deval
-                             #:iteration-end
-                             (add1 (fixture-value fixture 'early-stopping 'best-iteration)))))))
+                    (fixture-ref fixture 'early-stopping 'predictions 'eval-best-iteration)
+                    (predict booster deval #:iteration-end (add1 best))))
+      (check-false (python-difference
+                    (string-append name " eval after all rounds")
+                    (fixture-ref fixture 'early-stopping 'predictions 'eval-all-rounds)
+                    (predict booster deval))))
 
-  (define (check-read-only name fixture)
-    (test-case (string-append name ": the best iteration and score are read, not yet compared")
-      (define best (fixture-value fixture 'early-stopping 'best-iteration))
-      (define patience (fixture-value fixture 'early-stopping 'patience))
-      (define history (fixture-ref fixture 'early-stopping 'history))
-      (check-rounds name (map cddr history) (+ best patience 1))
-      (check-true (< (+ best patience 1) (fixture-value fixture 'early-stopping 'rounds)))
-      (match-define (list* set metric scores) (last history))
-      (check-equal? set "eval")
-      (check-equal? (best-round metric scores) best)
-      (check-equal? (list-ref scores best) (fixture-value fixture 'early-stopping 'best-score)))
-
-    (test-case (string-append name ": cv folds and scores are read, not yet compared")
-      (define rows (range (length (fixture-ref fixture 'train 'rows))))
-      (define folds (fixture-ref fixture 'cv 'folds))
-      (for ([fold (in-list folds)])
-        (check-equal? (sort (append (fixture-ref fold 'train) (fixture-ref fold 'test)) <) rows))
-      (check-equal? (sort (append* (map (lambda (fold) (fixture-ref fold 'test)) folds)) <) rows)
-      (define metrics (remove-duplicates (map cadr (fixture-ref fixture 'training 'history))))
-      (define keys
-        (for*/list ([set (in-list '("train" "test"))]
-                    [metric (in-list metrics)]
-                    [statistic (in-list '("mean" "std"))])
-          (string-append set "-" metric "-" statistic)))
-      (define scores (fixture-ref fixture 'cv 'scores))
+    (test-case (string-append name ": cross-validation scores equal Python's")
+      (check-scores (string-append name " cv")
+                    (fixture-ref fixture 'cv 'scores)
+                    (cross-validate fixture (fixture-value fixture 'cv 'rounds)))
       (define stopped (fixture-ref fixture 'cv 'early-stopping 'scores))
-      (for ([table (in-list (list scores stopped))])
-        (check-equal? (sort (map car table) string<?) (sort keys string<?)))
-      (check-rounds name (map cdr scores) (fixture-value fixture 'cv 'rounds))
-      (define metric (last metrics))
-      (define means (cdr (assoc (string-append "test-" metric "-mean") stopped)))
-      (check-rounds name (map cdr stopped) (add1 (best-round metric means)))
-      (check-true (< (+ (length means) (fixture-value fixture 'cv 'early-stopping 'patience))
-                     (fixture-value fixture 'cv 'early-stopping 'rounds)))))
+      (check-scores (string-append name " cv with early stopping")
+                    stopped
+                    (cross-validate fixture (table-rounds stopped)))))
 
-  (for ([name (in-list fixture-names)])
-    (define fixture (read-fixture name))
-    (test-case (string-append name ": the fixture is of the XGBoost under test")
-      (check-equal? (fixture-value fixture 'case) name)
-      (check-equal? (fixture-value fixture 'xgboost) (xgboost-version)))
-    (check-comparable name fixture)
-    (check-read-only name fixture))
+  (for-each check-fixture fixture-names)
 
   (test-case "an input has missing values"
     (define (missing? fixture set)
@@ -136,4 +134,16 @@
         (eqv? value +nan.0)))
     (check-true (for*/and ([name (in-list '("regression" "binary"))]
                            [set (in-list '(train eval))])
-                  (missing? (read-fixture name) set)))))
+                  (missing? (read-fixture name) set))))
+
+  (test-case "scores without the weights of either set are not Python's"
+    (define fixture (read-fixture "binary"))
+    (define python (~> fixture (fixture-ref 'training 'history) history->table))
+    (for ([set (in-list '("train" "eval"))])
+      (define evals (fixture->evals fixture))
+      (define matrix (dict-ref evals set))
+      (dmatrix-set-weight! matrix (make-list (dmatrix-rows matrix) 1.0))
+      (define-values (_booster scores) (train-with-scores fixture evals (table-rounds python)))
+      (define key (string-append set "-logloss"))
+      (check-regexp-match #rx"; 12 of 12 differ"
+                          (python-difference key (dict-ref python key) (hash-ref scores key))))))

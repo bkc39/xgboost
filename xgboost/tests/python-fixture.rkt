@@ -3,17 +3,23 @@
 (require (only-in racket/format ~a)
          (only-in racket/list flatten)
          (only-in racket/match match)
-         racket/runtime-path)
+         (only-in racket/path path-has-extension?)
+         racket/runtime-path
+         (only-in threading ~>))
 
 (provide fixture-names
          fixture-ref
          fixture-value
+         fixture-weights
          python-difference
          read-fixture)
 
 (define-runtime-path fixtures "python")
 
-(define fixture-names '("regression" "binary" "multiclass-softprob" "multiclass-softmax"))
+(define fixture-names
+  (for/list ([file (in-list (directory-list fixtures))]
+             #:when (path-has-extension? file #".rktd"))
+    (~> file (path-replace-extension #"") path->string)))
 
 (define (read-fixture name)
   (call-with-input-file* (build-path fixtures (string-append name ".rktd")) read))
@@ -22,6 +28,11 @@
   (for/fold ([fields fixture]) ([key (in-list path)])
     (cdr (or (assq key fields)
              (raise-arguments-error 'fixture-ref "no such field" "field" key "path" path)))))
+
+(define (fixture-weights fixture set)
+  (match (assq 'weights (fixture-ref fixture set))
+    [(cons _ weights) weights]
+    [#f #f]))
 
 (define (fixture-value fixture . path)
   (match (apply fixture-ref fixture path)
@@ -54,6 +65,7 @@
         (~a position " " (quotient i classes) ", class " (remainder i classes))
         (~a position " " i)))
   (cond
+    [(null? numbers) (~a what ": Python has no numbers to compare with")]
     [(not (= (length numbers) (length actual)))
      (~a what ": Python has " (length numbers) " numbers, Racket " (length actual))]
     [else
@@ -71,7 +83,9 @@
   (define softprob (read-fixture "multiclass-softprob"))
   (define predictions (fixture-ref regression 'training 'predictions 'eval))
   (define probabilities (fixture-ref softprob 'training 'predictions 'eval))
-  (define scores (cddr (last (fixture-ref regression 'training 'history))))
+  (define scores
+    (match (~> regression (fixture-ref 'training 'history) last)
+      [(list* _set _metric scores) scores]))
 
   (define (off-by numbers i relative)
     (define number (list-ref numbers i))
@@ -111,5 +125,15 @@
       (check-regexp-match #rx"^eval: Python has 80 numbers, Racket (0|79|81)$"
                           (python-difference "eval" predictions actual))))
 
+  (test-case "nothing to compare is reported"
+    (for ([nothing (in-list '(() (())))])
+      (check-equal? (python-difference "eval" nothing '())
+                    "eval: Python has no numbers to compare with")))
+
+  (test-case "weights are read where a fixture has them"
+    (define weights (fixture-weights (read-fixture "binary") 'eval))
+    (check-equal? (length weights) 80)
+    (check-false (fixture-weights regression 'eval)))
+
   (test-case "a missing field is an error that names it"
-    (check-exn #rx"no such field.*field: 'nothing" (lambda () (fixture-ref regression 'cv 'nothing)))))
+    (check-exn #rx"no such field.*field: 'nothing" (λ () (fixture-ref regression 'cv 'nothing)))))

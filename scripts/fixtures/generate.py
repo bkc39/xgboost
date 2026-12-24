@@ -23,6 +23,7 @@ EVAL_ROWS = 80
 COLUMNS = 5
 # Few enough that each bin of a node has rows: an empty one ties two splits.
 LEVELS = np.arange(-4, 5) / 4
+WEIGHTS = np.arange(1, 7) / 2
 FOLDS = 4
 ROUNDS = 12
 ROUND_LIMIT = 200
@@ -39,6 +40,7 @@ class Case:
     params: dict
     label: object
     missing: float = 0.0
+    weighted: bool = False
 
 
 def regression_label(x, rng):
@@ -83,6 +85,7 @@ CASES = [
         },
         label=binary_label,
         missing=0.1,
+        weighted=True,
     ),
     Case(
         name="multiclass-softprob",
@@ -125,10 +128,10 @@ def draw(case, rng, rows):
     x = rng.choice(LEVELS, (rows, COLUMNS))
     y = case.label(x, rng)
     x[rng.random(x.shape) < case.missing] = np.nan
-    return x, y
+    return x, y, rng.choice(WEIGHTS, rows) if case.weighted else None
 
 
-def matrix(x, y, weight=None):
+def matrix(x, y, weight):
     return xgb.DMatrix(
         x.astype(np.float32), label=y.astype(np.float32), weight=weight, nthread=1
     )
@@ -155,12 +158,14 @@ def splits(booster):
     return [shape(json.loads(tree)) for tree in booster.get_dump(dump_format="json")]
 
 
-def refuse_fragile(params, x, y, rounds, rng):
+def refuse_fragile(params, x, y, weight, stopped_rounds, rng):
     """Another platform rounds differently; it must still choose the same splits."""
-    expected = splits(xgb.train(params, matrix(x, y), rounds))
+    rounds = max(ROUNDS, stopped_rounds)
+    weight = np.ones(len(x)) if weight is None else weight
+    expected = splits(xgb.train(params, matrix(x, y, weight), rounds))
     for _ in range(NOISE_TRIALS):
-        weight = 1 + NOISE * rng.normal(0, 1, len(x))
-        if splits(xgb.train(params, matrix(x, y, weight), rounds)) != expected:
+        noisy = weight * (1 + NOISE * rng.normal(0, 1, len(x)))
+        if splits(xgb.train(params, matrix(x, y, noisy), rounds)) != expected:
             raise Unsuitable("rounding changes a split")
 
 
@@ -176,13 +181,18 @@ def cv_scores(results):
     return [[key, *map(float, values)] for key, values in results.items()]
 
 
+def data(name, x, y, weight):
+    weights = [] if weight is None else [("weights", *weight.tolist())]
+    return (name, ("labels", *y.tolist()), *weights, ("rows", *x.tolist()))
+
+
 def generate(case, version):
     rng = np.random.default_rng(case.seed)
-    x, y = draw(case, rng, TRAIN_ROWS)
-    eval_x, eval_y = draw(case, rng, EVAL_ROWS)
+    x, y, weight = draw(case, rng, TRAIN_ROWS)
+    eval_x, eval_y, eval_weight = draw(case, rng, EVAL_ROWS)
     folds = draw_folds(rng)
     params = {**case.params, "nthread": 1, "seed": 0}
-    dtrain, deval = matrix(x, y), matrix(eval_x, eval_y)
+    dtrain, deval = matrix(x, y, weight), matrix(eval_x, eval_y, eval_weight)
     evals = [(dtrain, "train"), (deval, "eval")]
 
     scores = {}
@@ -218,9 +228,10 @@ def generate(case, version):
     if not 1 < stopped_cv_rounds < ROUND_LIMIT - PATIENCE:
         raise Unsuitable(f"cv stops at round {stopped_cv_rounds}")
 
-    refuse_fragile(params, x, y, stopped.num_boosted_rounds(), rng)
+    refuse_fragile(params, x, y, weight, stopped.num_boosted_rounds(), rng)
     for train, _ in folds:
-        refuse_fragile(params, x[train], y[train], stopped_cv_rounds + PATIENCE, rng)
+        fold_weight = None if weight is None else weight[train]
+        refuse_fragile(params, x[train], y[train], fold_weight, stopped_cv_rounds + PATIENCE, rng)
 
     return [
         ("case", case.name),
@@ -233,8 +244,8 @@ def generate(case, version):
                 for value in (values if isinstance(values, list) else [values])
             ),
         ),
-        ("train", ("labels", *y.tolist()), ("rows", *x.tolist())),
-        ("eval", ("labels", *eval_y.tolist()), ("rows", *eval_x.tolist())),
+        data("train", x, y, weight),
+        data("eval", eval_x, eval_y, eval_weight),
         (
             "training",
             ("rounds", ROUNDS),
@@ -254,7 +265,11 @@ def generate(case, version):
             ("best-score", float(stopped.best_score)),
             (
                 "predictions",
-                ("eval", *stopped.predict(deval, iteration_range=(0, best + 1)).tolist()),
+                (
+                    "eval-best-iteration",
+                    *stopped.predict(deval, iteration_range=(0, best + 1)).tolist(),
+                ),
+                ("eval-all-rounds", *stopped.predict(deval).tolist()),
             ),
         ),
         (
@@ -310,6 +325,9 @@ def main():
         sys.exit(f"Python XGBoost is {xgb.__version__}; {PINS} has {version}")
     directory = Path(sys.argv[1]) if len(sys.argv) > 1 else FIXTURES
     directory.mkdir(parents=True, exist_ok=True)
+    stale = {file.stem for file in directory.glob("*.rktd")} - {case.name for case in CASES}
+    if stale:
+        sys.exit(f"{directory}: no case is named {', '.join(sorted(stale))}; delete the files")
     for case in CASES:
         try:
             fixture = generate(case, version)
