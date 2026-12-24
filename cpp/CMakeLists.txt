@@ -29,6 +29,7 @@ target_sources(xgbcompat
     src/xgbcompat/booster/training.cpp
     src/xgbcompat/detail/buffer.cpp
     src/xgbcompat/detail/error.cpp
+    src/xgbcompat/detail/sparse.cpp
     src/xgbcompat/dmatrix/create.cpp
     src/xgbcompat/dmatrix/info.cpp
     src/xgbcompat/dmatrix/io.cpp

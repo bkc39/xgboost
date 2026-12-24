@@ -45,19 +45,29 @@
    (xgb-handle 'dmatrix-create-from-dense-array-interface
                  (xgb-dmatrix-create-from-dense/raw data-json config))))
 
+;; The shim checks the offsets and the indices, in the memory XGBoost reads.
+(define (create-from-sparse who create indptr-json indices-json data-json size config)
+  (wrap-dmatrix (xgb-handle who (create indptr-json indices-json data-json size config))))
+
+(define (create-from-vectors who create indptr indices data size missing)
+  (with-array-interfaces ([indptr-json (u64-array-interface indptr)]
+                          [indices-json (u32-array-interface indices)]
+                          [data-json (f32-array-interface
+                                      data (list (f32vector-length data)))])
+    (create-from-sparse who create indptr-json indices-json data-json
+                        size (missing-config missing))))
+
 (define (dmatrix-create-from-csr-array-interface indptr-json indices-json data-json ncol
                                                  [config "{\"missing\":NaN}"])
-  (wrap-dmatrix
-   (xgb-handle 'dmatrix-create-from-csr-array-interface
-                 (xgb-dmatrix-create-from-csr/raw indptr-json indices-json
-                                                  data-json ncol config))))
+  (create-from-sparse 'dmatrix-create-from-csr-array-interface
+                      xgb-dmatrix-create-from-csr/raw
+                      indptr-json indices-json data-json ncol config))
 
 (define (dmatrix-create-from-csc-array-interface indptr-json indices-json data-json nrow
                                                  [config "{\"missing\":NaN}"])
-  (wrap-dmatrix
-   (xgb-handle 'dmatrix-create-from-csc-array-interface
-                 (xgb-dmatrix-create-from-csc/raw indptr-json indices-json
-                                                  data-json nrow config))))
+  (create-from-sparse 'dmatrix-create-from-csc-array-interface
+                      xgb-dmatrix-create-from-csc/raw
+                      indptr-json indices-json data-json nrow config))
 
 (define (dmatrix-create-from-columnar-array-interface data-json [config "{\"missing\":NaN}"])
   (wrap-dmatrix
@@ -75,38 +85,14 @@
                                                (missing-config missing))))
 
 (define (dmatrix-create-from-csr indptr indices data ncol [missing +nan.0])
-  (unless (= (u32vector-length indices) (f32vector-length data))
-    (error 'dmatrix-create-from-csr
-           "indices length ~a does not match data length ~a"
-           (u32vector-length indices)
-           (f32vector-length data)))
-  (unless (= (u64vector-ref indptr (sub1 (u64vector-length indptr)))
-             (f32vector-length data))
-    (error 'dmatrix-create-from-csr
-           "final indptr value must equal data length"))
-  (with-array-interfaces ([indptr-json (u64-array-interface indptr)]
-                          [indices-json (u32-array-interface indices)]
-                          [data-json (f32-array-interface
-                                      data (list (f32vector-length data)))])
-    (dmatrix-create-from-csr-array-interface indptr-json indices-json data-json
-                                             ncol (missing-config missing))))
+  (create-from-vectors 'dmatrix-create-from-csr
+                       xgb-dmatrix-create-from-csr/raw
+                       indptr indices data ncol missing))
 
 (define (dmatrix-create-from-csc indptr indices data nrow [missing +nan.0])
-  (unless (= (u32vector-length indices) (f32vector-length data))
-    (error 'dmatrix-create-from-csc
-           "indices length ~a does not match data length ~a"
-           (u32vector-length indices)
-           (f32vector-length data)))
-  (unless (= (u64vector-ref indptr (sub1 (u64vector-length indptr)))
-             (f32vector-length data))
-    (error 'dmatrix-create-from-csc
-           "final indptr value must equal data length"))
-  (with-array-interfaces ([indptr-json (u64-array-interface indptr)]
-                          [indices-json (u32-array-interface indices)]
-                          [data-json (f32-array-interface
-                                      data (list (f32vector-length data)))])
-    (dmatrix-create-from-csc-array-interface indptr-json indices-json data-json
-                                             nrow (missing-config missing))))
+  (create-from-vectors 'dmatrix-create-from-csc
+                       xgb-dmatrix-create-from-csc/raw
+                       indptr indices data nrow missing))
 
 (define (dmatrix-create-from-columnar columns [missing +nan.0])
   (when (null? columns)

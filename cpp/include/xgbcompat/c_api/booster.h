@@ -70,7 +70,8 @@ int xgb_booster_predict(xgb_booster_t handle, xgb_dmatrix_t dmat,
 
 /* CPU inplace prediction from array-interface inputs.  These mirror
  * `xgb_booster_predict`: XGBoost-owned prediction memory is copied into
- * caller-owned buffers, and rc=2 reports the required float count. */
+ * caller-owned buffers, and rc=2 reports the required float count.  CSR input
+ * is checked as in `xgb_dmatrix_create_from_csr`. */
 int xgb_booster_predict_from_dense(xgb_booster_t handle, const char* values,
                                    const char* config, xgb_dmatrix_t proxy,
                                    uint64_t buffer_capacity, float* out_buffer,

@@ -8,6 +8,7 @@
 ;; and decode the JSON XGBoost hands back.
 
 (require ffi/unsafe
+         ffi/unsafe/alloc
          ffi/vector
          json
          (only-in racket/match match ==)
@@ -47,11 +48,22 @@
           typestr
           (dims->json dims)))
 
-;; ffi/vector storage can move; a printed address must name non-moving memory.
+;; A printed address must name memory that stays in place. ffi/vector storage can
+;; move, and so does an 'atomic-interior block of 2 MB or more on Racket 9.0-9.3.
+;; A buffer lives until its string is released or collected.
 (define pinned-buffers (make-ephemeron-hasheq))
+(define free-pinned! ((deallocator) free))
+(define malloc-pinned ((allocator free-pinned!) (lambda (nbytes) (malloc nbytes 'raw))))
+
+(define (release-array-interface! json)
+  (match (hash-ref pinned-buffers json #f)
+    [(? list? parts) (for-each release-array-interface! parts)]
+    [(? cpointer? buf) (free-pinned! buf)]
+    [_ (void)])
+  (hash-remove! pinned-buffers json))
 
 (define (pinned-array-interface src nbytes typestr dims)
-  (define buf (malloc (max 1 nbytes) 'atomic-interior))
+  (define buf (malloc-pinned (max 1 nbytes)))
   (memcpy buf src nbytes)
   (define json (array-interface-json buf typestr dims))
   (hash-set! pinned-buffers json buf)
@@ -80,12 +92,15 @@
   (hash-set! pinned-buffers json parts)
   json)
 
+;; The buffers are freed on a normal return only: a log callback in `body` can
+;; escape and come back, as a generator does.  An escape leaves them to the
+;; collector, and `release-array-interface!` keeps the strings reachable.
 (define-syntax-parse-rule (with-array-interfaces ([name:id json:expr] ...)
                             body:expr ...+)
   (let ([name json] ...)
     ((current-pointer-window-hook))
     (begin0 (let () body ...)
-            (void/reference-sink name ...))))
+            (release-array-interface! name) ...)))
 
 (define (typestr-size typestr)
   (string->number (substring typestr 2)))

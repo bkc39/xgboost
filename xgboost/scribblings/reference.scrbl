@@ -19,8 +19,9 @@ DMatrix constructors for URI loading and for dense, CSR, CSC, and columnar
 input from @racketmodname[ffi/vector] buffers, intended for callers that
 already work with native-style buffers. Entry points that take raw XGBoost JSON
 array-interface strings read whatever address the string names, so they live
-in the @racketidfont{unsafe} submodule of @racketmodfont{xgboost/foreign}. It
-also exposes
+in the @racketidfont{unsafe} submodule of @racketmodfont{xgboost/foreign}: the
+offsets and indices of CSR and CSC input are checked there too, but nothing can
+check that the memory is there. @racketmodfont{xgboost/foreign} also exposes
 local DMatrix metadata and dataset operations such as feature names/types, uint
 info, row slicing, binary DMatrix saving, and quantile-cut inspection. Booster
 inspection APIs cover lifecycle queries, JSON config round-trips, attributes,
@@ -106,6 +107,11 @@ being copied.
 Creates a DMatrix from CSR storage: @racket[indptr] holds row offsets,
 @racket[indices] holds column indices, and @racket[data] holds the
 corresponding values. Missing entries materialize as @racket[missing].
+
+@racket[indptr] must start at @racket[0], never decrease and end at the length
+of @racket[data], which is also that of @racket[indices], and each index must be
+below @racket[ncol]; otherwise @racket[exn:fail:contract] is raised. A row may be
+empty, and @racket[(u64vector 0)] describes a matrix without rows.
 }
 
 @defproc[(make-dmatrix-from-csc [indptr u64vector?]
@@ -115,7 +121,8 @@ corresponding values. Missing entries materialize as @racket[missing].
                                 [missing real? +nan.0])
          dmatrix?]{
 Creates a DMatrix from CSC storage: @racket[indptr] holds column offsets,
-@racket[indices] holds row indices, and @racket[data] holds values.
+@racket[indices] holds row indices, and @racket[data] holds values. They are
+checked as in @racket[make-dmatrix-from-csr], each index against @racket[nrow].
 }
 
 @defproc[(make-dmatrix-from-columnar [columns (listof f32vector?)]
@@ -482,7 +489,7 @@ argument.
                                             exact-nonnegative-integer? 0]
                            [#:as as (or/c 'list 'f32vector) 'list])
          (or/c (listof real?) f32vector?)]{
-Predicts on CSR-encoded input.
+Predicts on CSR-encoded input, checked as in @racket[make-dmatrix-from-csr].
 }
 
 @defproc[(predict-from-columnar [booster booster?]
@@ -632,7 +639,8 @@ are delivered after the batch being delivered, in the order they were logged,
 never from inside the callback's own invocation. Lines logged while those
 lines are being delivered are dropped, so a callback that logs on every line
 still returns. A thread that the callback starts is not part of this: its calls
-deliver their own lines.
+deliver their own lines. So a callback must not wait for a thread whose own
+calls always log: each of those lines starts another such thread, without end.
 
 The queue is process-global: capture assumes one place calls XGBoost at a
 time, and a line logged by another place's call may be delivered with this

@@ -8,6 +8,9 @@
 ;;   (xgb-probe who call)   status may be 0 or 2 (size-or-fill probe); returns
 ;;                          every value, status first
 ;;   (xgb-handle who call)  the call returns a pointer; NULL is an error
+;;
+;; An argument the shim refuses raises exn:fail:contract; any other error is
+;; XGBoost's own, and raises exn:fail.
 
 (require (only-in racket/match match)
          syntax/parse/define
@@ -29,10 +32,12 @@
 (define (status-or-size-ok? status)
   (or (eqv? status xgb-ok) (eqv? status xgb-buffer-too-small)))
 
+;; The shim, not XGBoost, words the errors that start with "invalid argument: ".
 (define (raise-call-error who status message)
-  (when status
-    (error who "FFI call failed (rc=~a): ~a" status message))
-  (error who "XGBoost returned NULL: ~a" message))
+  (match message
+    [(regexp #rx"^invalid argument: (.*)$" (list _ problem)) (raise-arguments-error who problem)]
+    [_ #:when status (error who "FFI call failed (rc=~a): ~a" status message)]
+    [_ (error who "XGBoost returned NULL: ~a" message)]))
 
 (define (call-xgb who ok? thunk)
   (call-with-values

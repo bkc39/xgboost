@@ -194,6 +194,36 @@ TEST(XgbBoosterTest, PredictFromCSRMatchesDMatrix) {
   xgb_dmatrix_free(m.dtrain);
 }
 
+TEST(XgbBoosterTest, PredictFromCSRRefusesMalformedInput) {
+  TrainedModel m = train_small_regressor(2);
+  ASSERT_NE(m.booster, nullptr);
+  std::vector<float> preds(8, 0.0f);
+  std::uint64_t len = 0;
+  const auto predict = [&](const SparseInput& in) {
+    return xgb_booster_predict_from_csr(
+        m.booster, array_interface(in.indptr, "<u8").c_str(),
+        array_interface(in.indices, "<u4").c_str(),
+        array_interface(in.data, "<f4").c_str(), in.bound,
+        kInplacePredictConfig, nullptr, preds.size(), preds.data(), &len);
+  };
+  for (const auto& [input, error] : bad_sparse_inputs("ncol")) {
+    EXPECT_EQ(predict(input), 1) << error;
+    EXPECT_EQ(xgb_last_error(), "invalid argument: " + error);
+  }
+  // Its low 32 bits are the model's 3 features.
+  EXPECT_EQ(predict({{0, 1}, {3}, {1.0f}, (std::uint64_t{1} << 32) + 3}), 1);
+  EXPECT_STREQ(xgb_last_error(),
+               "invalid argument: indices[0] is 3, but ncol is 3");
+
+  EXPECT_EQ(predict({{0, 0, 1, 1}, {2}, {1.0f}, 3}), 0) << xgb_last_error();
+  EXPECT_EQ(len, 3u);
+  EXPECT_EQ(predict({{0}, {}, {}, 3}), 0) << xgb_last_error();
+  EXPECT_EQ(len, 0u);
+
+  xgb_booster_free(m.booster);
+  xgb_dmatrix_free(m.dtrain);
+}
+
 TEST(XgbBoosterTest, PredictFromColumnarMatchesDMatrix) {
   TrainedModel m = train_small_regressor(12);
   ASSERT_NE(m.booster, nullptr);

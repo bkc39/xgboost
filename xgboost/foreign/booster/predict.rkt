@@ -130,15 +130,6 @@
                                  #:iteration-end [iter-end 0]
                                  #:config [config #f]
                                  #:proxy [proxy #f])
-  (unless (= (u32vector-length indices) (f32vector-length data))
-    (error 'booster-predict-from-csr
-           "indices length ~a does not match data length ~a"
-           (u32vector-length indices)
-           (f32vector-length data)))
-  (unless (= (u64vector-ref indptr (sub1 (u64vector-length indptr)))
-             (f32vector-length data))
-    (error 'booster-predict-from-csr
-           "final indptr value must equal data length"))
   (define nrow (sub1 (u64vector-length indptr)))
   (define cfg
     (or config (build-predict-config #:output output
