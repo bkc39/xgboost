@@ -55,5 +55,5 @@ to a class.
 
 A complete, runnable, assertion-backed version --- including a reproducible
 train/test split and a Parquet round-trip --- is the @secref["ex-iris-polars"]
-example. For the demo-helper path that downloads the dataset and uses an explicit
+example. For the demo-helper path that reads a bundled dataset and uses an explicit
 DMatrix instead, see the @secref["ex-get-started"] example.

@@ -726,9 +726,8 @@ relies on.
                  (listof exact-nonnegative-integer?))]{
 Returns the iris dataset as @racket[(values X y)], where @racket[X] is a list of
 four-element feature rows and @racket[y] is a list of integer class labels
-(@racket[0], @racket[1], or @racket[2]). The data is downloaded from the UCI
-repository; if the network is unavailable, a copy bundled with the package is
-used instead, so the examples run offline.
+(@racket[0], @racket[1], or @racket[2]). The data is a copy of the UCI
+repository's, bundled with the package.
 }
 
 @deftogether[(@defproc[(load-diabetes) (listof (listof real?))]
@@ -740,8 +739,7 @@ objective-focused examples, returning the data rows with the header dropped.
 the continuous target). @racket[load-bikes] gives the UCI Bike Sharing daily
 rows in chronological order (eleven features then the count @tt{cnt}).
 @racket[load-veteran] gives the Veterans' lung-cancer rows as raw string cells,
-since the @tt{celltype} column is categorical. Unlike @racket[load-iris] these
-read straight from the bundled file with no network access.
+since the @tt{celltype} column is categorical.
 }
 
 @defproc[(train-test-split [X (listof (listof real?))]

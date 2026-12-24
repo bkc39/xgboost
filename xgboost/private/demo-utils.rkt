@@ -5,12 +5,9 @@
 ;; train/test split — so the examples can read like a line-for-line translation
 ;; of the upstream XGBoost quickstart.
 ;;
-;; This module is NOT part of the installed `xgboost` collection; it lives under
-;; examples/ purely to support the demos, so it adds no dependencies to the
-;; package itself.
+;; The datasets are the copies in data/: nothing here uses the network.
 
-(require net/url
-         racket/list
+(require racket/list
          racket/port
          racket/runtime-path
          racket/string)
@@ -21,32 +18,12 @@
          load-veteran
          train-test-split)
 
-;; The classic UCI iris dataset.  We try the network first and fall back to a
-;; committed copy so the examples run offline (nix sandbox, pkg-build CI).
-(define iris-url
-  "https://archive.ics.uci.edu/ml/machine-learning-databases/iris/iris.data")
-
-(define-runtime-path iris-fallback "data/iris.csv")
+(define-runtime-path iris-file "data/iris.csv")
 
 (define species->label
   (hash "Iris-setosa"     0
         "Iris-versicolor" 1
         "Iris-virginica"  2))
-
-;; Best-effort download; returns the CSV text, or #f on any failure/timeout.
-(define (try-download url #:timeout [timeout 5])
-  (with-handlers ([(lambda (_) #t) (lambda (_) #f)])
-    (define ch (make-channel))
-    (define worker
-      (thread
-       (lambda ()
-         (channel-put
-          ch
-          (with-handlers ([(lambda (_) #t) (lambda (_) #f)])
-            (port->string (get-pure-port (string->url url))))))))
-    (define result (sync/timeout timeout ch))
-    (unless result (kill-thread worker))
-    result))
 
 ;; Parse the iris CSV text into (values X y): X is a list of 4-element feature
 ;; lists, y is a list of integer class labels.  Trivial parse — iris has no
@@ -62,15 +39,12 @@
 ;; load-iris : -> (values X y)
 ;; Mirrors sklearn's `data = load_iris()` / `data['data'], data['target']`.
 (define (load-iris)
-  (define text (or (try-download iris-url)
-                   (call-with-input-file iris-fallback port->string)))
-  (parse-iris text))
+  (parse-iris (call-with-input-file iris-file port->string)))
 
-;; The following loaders read committed copies of three small public
-;; regression/survival datasets that several objective-focused examples share.
-;; Unlike iris these are read straight from disk (no network); the bundled file
-;; is the source of truth.  Each returns the data rows with the header dropped,
-;; leaving the per-example feature/label shaping to the example itself.
+;; The following loaders read three small public regression/survival datasets
+;; that several objective-focused examples share.  Each returns the data rows
+;; with the header dropped, leaving the per-example feature/label shaping to the
+;; example itself.
 
 (define-runtime-path diabetes-file "data/diabetes.tsv")
 (define-runtime-path bikes-file    "data/bike-sharing-daily.csv")
@@ -130,3 +104,24 @@
       (partition (lambda (e) (hash-ref test-set (car e) #f)) tagged))
     (values (map cadr train) (map cadr test)
             (map caddr train) (map caddr test))))
+
+(module+ test
+  (require rackunit)
+
+  (test-case "load-iris reads the bundled copy and opens no connection"
+    (define connections '())
+    (define guard
+      (make-security-guard (current-security-guard)
+                           void
+                           (lambda (_who host _port _mode)
+                             (set! connections (cons host connections))
+                             (error "no network"))))
+    (define-values (X y)
+      (parameterize ([current-security-guard guard])
+        (load-iris)))
+    (check-equal? connections '())
+    (check-equal? (length X) 150)
+    (for ([row (in-list X)])
+      (check-equal? (length row) 4)
+      (check-true (andmap real? row)))
+    (check-equal? y (append (make-list 50 0) (make-list 50 1) (make-list 50 2)))))
