@@ -347,7 +347,8 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
                 [#:evals evals (listof (cons/c string? any/c)) '()]
                 [#:objective objective (or/c #f any/c) #f]
                 [#:objective-fn objective-fn
-                                (or/c #f (-> f32vector? dmatrix? any)) #f]
+                                (or/c #f (-> f32vector? dmatrix? (values numbers/c numbers/c)))
+                                #f]
                 [#:eta eta (or/c #f any/c) #f]
                 [#:max-depth max-depth (or/c #f any/c) #f]
                 [#:num-class num-class (or/c #f any/c) #f]
@@ -484,7 +485,8 @@ absent.
               @defproc[(booster-feature-types [booster booster?])
                        (listof string?)])]{
 Read and write the feature-name and feature-type metadata stored on
-@racket[booster].
+@racket[booster]. The names must be as @racket[dmatrix-set-feature-names!] takes
+them, but their number is not checked; @racket['()] clears them.
 }
 
 @defproc[(booster-config [booster booster?]) string?]{

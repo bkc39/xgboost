@@ -73,6 +73,17 @@
     (define stump (train halves #:labels '(0 0 0 9) #:rounds 1 #:max-depth 1 #:verbosity 0))
     (check-regexp-match #rx"n<4\\.5" (first (booster-dump stump))))
 
+  (test-case "a booster takes names before it has features, and an empty list clears them"
+    (define b (booster))
+    (booster-set-feature-names! b names)
+    (check-equal? (booster-feature-names b) names)
+    (check-exn #rx"name \"a\" is there twice" (lambda () (booster-set-feature-names! b '("a" "a"))))
+    (check-exn #rx"booster-set-feature-names!: contract violation"
+               (lambda () (booster-set-feature-names! b #f)))
+    (check-equal? (booster-feature-names b) names)
+    (booster-set-feature-names! b '())
+    (check-equal? (booster-feature-names b) '()))
+
   (test-case "a name with a NUL, which XGBoost would cut short, is refused"
     (define cut '("a\0x" "b\0y"))
     ;; An old Polars, as in flake.nix, cuts the names itself.
@@ -83,6 +94,10 @@
                (lambda () (dmatrix rows #:feature-names cut)))
     (check-exn #rx"\"a\\\\u0000x\" has a NUL.*the names argument of"
                (lambda () (dmatrix-set-feature-names! (dmatrix rows) cut)))
+    (define model (fit rows #:labels ys))
+    (check-exn #rx"^booster-set-feature-names!: .*\"a\\\\u0000x\" has a NUL"
+               (lambda () (booster-set-feature-names! model cut)))
+    (check-equal? (booster-feature-names model) '())
     (for ([X (in-list (cons (dataset-table cut '((1.0) (2.0)))
                             (if (equal? (dataframe-names df) cut) (list df) '())))])
       (check-exn #rx"^dmatrix: X has a column whose name has a NUL.*column: \"a\\\\u0000x\""

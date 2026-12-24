@@ -89,6 +89,10 @@
   (define group-ptr (u32vector-length (dmatrix-get-uint-info dm "group_ptr")))
   (weights/c (data-source dm) #:groups (and (positive? group-ptr) (sub1 group-ptr))))
 
+(define objective/c
+  (->i ([margins f32vector?] [dm dmatrix?])
+       (values [gradient numbers/c] [hessian numbers/c])))
+
 (define inplace-output/c (or/c 'value 'margin))
 (define output/c
   (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
@@ -191,7 +195,7 @@
   [booster-attr (-> booster? string? (or/c #f string?))]
   [booster-attr-names (-> booster? (listof string?))]
   [booster-delete-attr! (-> booster? string? void?)]
-  [booster-set-feature-names! (-> booster? (listof string?) void?)]
+  [booster-set-feature-names! (-> booster? (and/c list? (feature-names/c)) void?)]
   [booster-set-feature-types! (-> booster? (listof string?) void?)]
   [booster-feature-names (-> booster? (listof string?))]
   [booster-feature-types (-> booster? (listof string?))]
@@ -235,7 +239,7 @@
           #:params [|#:params| params/c]
           #:rounds [|#:rounds| exact-nonnegative-integer?]
           #:objective [|#:objective| any/c]
-          #:objective-fn [|#:objective-fn| (or/c #f (-> f32vector? dmatrix? (values numbers/c numbers/c)))]
+          #:objective-fn [|#:objective-fn| (or/c #f objective/c)]
           #:eta [|#:eta| any/c]
           #:max-depth [|#:max-depth| any/c]
           #:num-class [|#:num-class| any/c]
