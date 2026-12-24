@@ -7,7 +7,6 @@
          "../array-interface.rkt"
          "../error.rkt"
          "../raw/booster.rkt"
-         "../raw/global.rkt"
          "../structs.rkt")
 
 (provide booster-create
@@ -26,39 +25,31 @@
 ;; booster struct's cache field pins those DMatrices alive for the booster's
 ;; lifetime; no out-of-band retention table is needed.
 (define (booster-create [cache '()])
-  (define h (xgb-booster-create/raw (map dmatrix-handle cache)))
-  (unless h
-    (error 'booster-create
-           "XGBoost returned NULL handle: ~a" (xgb-last-error/raw)))
-  (booster-impl h cache))
+  (booster-impl (xgb-handle 'booster-create
+                            (xgb-booster-create/raw (map dmatrix-handle cache)))
+                cache))
 
 (define (booster-reset! b)
-  (check-ok (xgb-booster-reset/raw b) 'booster-reset!))
+  (xgb-check 'booster-reset! (xgb-booster-reset/raw b)))
 
 (define (booster-slice b begin-layer end-layer [step 1])
-  (define sliced (xgb-booster-slice/raw b begin-layer end-layer step))
-  (unless sliced
-    (error 'booster-slice
-           "XGBoost returned NULL handle: ~a" (xgb-last-error/raw)))
   ;; A sliced booster is C-side independent and needs no Racket-side cache.
-  (booster-impl sliced '()))
+  (booster-impl (xgb-handle 'booster-slice
+                            (xgb-booster-slice/raw b begin-layer end-layer step))
+                '()))
 
 (define (booster-boosted-rounds h)
-  (define-values (rc out) (xgb-booster-boosted-rounds/raw h))
-  (check-ok rc 'booster-boosted-rounds)
-  out)
+  (xgb-check 'booster-boosted-rounds (xgb-booster-boosted-rounds/raw h)))
 
 (define (booster-num-feature h)
-  (define-values (rc out) (xgb-booster-num-feature/raw h))
-  (check-ok rc 'booster-num-feature)
-  out)
+  (xgb-check 'booster-num-feature (xgb-booster-num-feature/raw h)))
 
 (define (booster-set-param! h key value)
-  (check-ok (xgb-booster-set-param/raw h key value) 'booster-set-param!))
+  (xgb-check 'booster-set-param! (xgb-booster-set-param/raw h key value)))
 
 (define (booster-update-one-iter! h iter dtrain)
-  (check-ok (xgb-booster-update-one-iter/raw h iter dtrain)
-            'booster-update-one-iter!))
+  (xgb-check 'booster-update-one-iter!
+             (xgb-booster-update-one-iter/raw h iter dtrain)))
 
 (define (booster-train-one-iter! h iter dtrain grad hess)
   (unless (= (f32vector-length grad) (f32vector-length hess))
@@ -66,10 +57,9 @@
            "gradient length ~a does not match Hessian length ~a"
            (f32vector-length grad)
            (f32vector-length hess)))
-  (check-ok (xgb-booster-train-one-iter/raw
-             h
-             dtrain
-             iter
-             (f32-array-interface grad (list (f32vector-length grad)))
-             (f32-array-interface hess (list (f32vector-length hess))))
-            'booster-train-one-iter!))
+  (with-array-interfaces ([grad-json (f32-array-interface
+                                      grad (list (f32vector-length grad)))]
+                          [hess-json (f32-array-interface
+                                      hess (list (f32vector-length hess)))])
+    (xgb-check 'booster-train-one-iter!
+               (xgb-booster-train-one-iter/raw h dtrain iter grad-json hess-json))))

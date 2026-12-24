@@ -1,5 +1,6 @@
 /* A library that leaves the file $STUB_MARK when it is loaded. As libcuda.so.1
-   it answers the probe with the values it is compiled with. */
+   it answers the probe with the values it is compiled with, and with ABI as a
+   libxgbcompat of that version. */
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -14,6 +15,12 @@
 #endif
 #ifndef QUERY
 #define QUERY 0
+#endif
+
+#ifdef ABI
+int xgb_abi_version(void) {
+  return ABI;
+}
 #endif
 
 __attribute__((constructor)) static void leave_mark(void) {

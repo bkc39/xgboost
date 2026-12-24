@@ -34,6 +34,7 @@ target_sources(xgbcompat
     src/xgbcompat/dmatrix/io.cpp
     src/xgbcompat/dmatrix/query.cpp
     src/xgbcompat/global.cpp
+    src/xgbcompat/log.cpp
 )
 
 target_include_directories(xgbcompat
@@ -80,6 +81,7 @@ if(BUILD_TESTING)
     tests/xgbcompat/dmatrix/io_test.cpp
     tests/xgbcompat/dmatrix/query_test.cpp
     tests/xgbcompat/global_test.cpp
+    tests/xgbcompat/log_test.cpp
     $<TARGET_OBJECTS:xgbcompat_c_api_compile_test>
   )
 
@@ -92,6 +94,7 @@ if(BUILD_TESTING)
     PRIVATE
       xgbcompat
       GTest::gtest_main
+      ${CMAKE_DL_LIBS}
   )
 
   xgbcompat_enable_warnings(xgbcompat_tests)

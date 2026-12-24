@@ -22,7 +22,8 @@ using namespace xgbcompat_test_support;
 TEST(XgbBoosterTest, CreateFreeRoundTrip) {
   xgb_booster_t b = xgb_booster_create(nullptr, 0);
   ASSERT_NE(b, nullptr) << "last error: " << xgb_last_error();
-  xgb_booster_free(b);
+  EXPECT_EQ(xgb_booster_free(b), 0) << "last error: " << xgb_last_error();
+  EXPECT_EQ(xgb_booster_free(nullptr), 0);
 }
 
 TEST(XgbBoosterTest, CreateWithCacheRoundTrip) {

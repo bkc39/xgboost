@@ -3,8 +3,8 @@
 ;; Safe wrappers for the global XGBoost APIs: version, build info, global
 ;; config, and log-callback registration.
 
-(require ffi/unsafe
-         "error.rkt"
+(require "error.rkt"
+         "log.rkt"
          "raw/global.rkt")
 
 (provide xgboost-version
@@ -14,7 +14,7 @@
          xgboost-register-log-callback!)
 
 (define (xgboost-version)
-  (xgb-version/raw))
+  (xgb-handle 'xgboost-version (xgb-version/raw)))
 
 (define (xgboost-build-info)
   (copy-string-result 'xgboost-build-info xgb-build-info/raw))
@@ -23,15 +23,16 @@
   (copy-string-result 'xgboost-get-global-config xgb-get-global-config/raw))
 
 (define (xgboost-set-global-config! config)
-  (check-ok (xgb-set-global-config/raw config)
-            'xgboost-set-global-config!))
-
-;; Holds the most recently registered callback (proc + its fpointer) so the
-;; closure is not collected while XGBoost still holds the function pointer.
-(define current-log-callback #f)
+  (xgb-check 'xgboost-set-global-config! (xgb-set-global-config/raw config)))
 
 (define (xgboost-register-log-callback! proc)
-  (define callback-ptr (cast proc _xgb-log-callback _fpointer))
-  (check-ok (xgb-register-log-callback/raw callback-ptr)
-            'xgboost-register-log-callback!)
-  (set! current-log-callback (cons proc callback-ptr)))
+  (cond
+    [proc
+     (xgb-check 'xgboost-register-log-callback! (xgb-log-capture-begin/raw))
+     (set-log-sink! proc)]
+    [else
+     (define raised (deliver-log-lines!))
+     (set-log-sink! #f)
+     (xgb-check 'xgboost-register-log-callback! (xgb-log-capture-end/raw))
+     (when (pair? raised)
+       (raise (car raised)))]))

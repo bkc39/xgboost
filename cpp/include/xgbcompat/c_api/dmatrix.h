@@ -39,12 +39,15 @@ xgb_dmatrix_t xgb_dmatrix_create_from_csc(const char* indptr,
 xgb_dmatrix_t xgb_dmatrix_create_from_columnar(const char* data,
                                                const char* config);
 
-/* Create a new DMatrix by selecting row indices from an existing DMatrix. */
+/* Create a new DMatrix by selecting row indices from an existing DMatrix.
+ * Returns NULL, with `xgb_last_error()` set, when any index is outside
+ * [0, nrow). */
 xgb_dmatrix_t xgb_dmatrix_slice(xgb_dmatrix_t handle, const int32_t* indices,
                                 size_t len, int allow_groups);
 
-/* Release a DMatrix.  Safe to call on NULL. */
-void xgb_dmatrix_free(xgb_dmatrix_t handle);
+/* Release a DMatrix.  Safe to call on NULL.  Returns 0 on success,
+ * non-zero on failure (check `xgb_last_error()`). */
+int xgb_dmatrix_free(xgb_dmatrix_t handle);
 
 /* Attach a float-valued info field (e.g. "label", "weight") to a DMatrix.
  * Returns 0 on success, non-zero on failure (check `xgb_last_error()`). */

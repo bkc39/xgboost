@@ -65,17 +65,16 @@
 (define dmatrix-cols dmatrix-impl-cols)
 
 (define (wrap-dmatrix h)
-  (define-values (rc-r nrow) (xgb-dmatrix-num-row/raw h))
-  (check-ok rc-r 'wrap-dmatrix)
-  (define-values (rc-c ncol) (xgb-dmatrix-num-col/raw h))
-  (check-ok rc-c 'wrap-dmatrix)
-  (dmatrix-impl h nrow ncol))
+  (dmatrix-impl h
+                (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-row/raw h))
+                (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-col/raw h))))
 
 (define (dmatrix-free! dm)
   (define h (dmatrix-handle dm))
   (when (cpointer-has-tag? h 'DMatrix)
-    (xgb-dmatrix-free/raw h)
-    (set-cpointer-tag! h 'DMatrix-freed)))
+    (xgb-check 'dmatrix-free!
+               (begin0 (xgb-dmatrix-free/raw h)
+                       (set-cpointer-tag! h 'DMatrix-freed)))))
 
 (struct booster-impl (handle cache)
   #:reflection-name 'booster
@@ -93,5 +92,6 @@
 (define (booster-free! b)
   (define h (booster-handle b))
   (when (cpointer-has-tag? h 'Booster)
-    (xgb-booster-free/raw h)
-    (set-cpointer-tag! h 'Booster-freed)))
+    (xgb-check 'booster-free!
+               (begin0 (xgb-booster-free/raw h)
+                       (set-cpointer-tag! h 'Booster-freed)))))

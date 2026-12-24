@@ -40,8 +40,12 @@ const char* xgb_version(void) {
   try {
     xgbcompat::g_version_cache = xgbcompat::version();
     return xgbcompat::g_version_cache.c_str();
+  } catch (const std::exception& e) {
+    xgbcompat::g_last_error = e.what();
+    return nullptr;
   } catch (...) {
-    return "";
+    xgbcompat::g_last_error = "xgb_version: unknown exception";
+    return nullptr;
   }
 }
 
@@ -127,23 +131,6 @@ int xgb_set_global_config(const char* config) {
     return 1;
   } catch (...) {
     xgbcompat::g_last_error = "xgb_set_global_config: unknown exception";
-    return 1;
-  }
-}
-
-int xgb_register_log_callback(void (*callback)(const char*)) {
-  if (!callback) {
-    xgbcompat::g_last_error = "xgb_register_log_callback: callback is null";
-    return 1;
-  }
-  try {
-    xgbcompat::check(XGBRegisterLogCallback(callback),
-                     "XGBRegisterLogCallback");
-    return 0;
-  } catch (const std::exception&) {
-    return 1;
-  } catch (...) {
-    xgbcompat::g_last_error = "xgb_register_log_callback: unknown exception";
     return 1;
   }
 }

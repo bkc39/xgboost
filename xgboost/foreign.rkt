@@ -12,8 +12,9 @@
 ;; whose underlying C handles are GC-reclaimed.
 ;;
 ;; `(require (submod xgboost/foreign unsafe))` additionally exposes the
-;; explicit-free helpers `dmatrix-free!` / `booster-free!` — see the `unsafe`
-;; submodule below.
+;; explicit-free helpers `dmatrix-free!` / `booster-free!` and the entry
+;; points that take raw array-interface JSON — see the `unsafe` submodule
+;; below.
 ;;
 ;; Contracts are applied here, at the facade boundary, so this file is the
 ;; single authoritative description of the public surface.
@@ -23,7 +24,6 @@
          racket/contract
          "foreign/structs.rkt"
          "foreign/global.rkt"
-         "foreign/array-interface.rkt"
          "foreign/dmatrix/create.rkt"
          "foreign/dmatrix/metadata.rkt"
          "foreign/dmatrix/ops.rkt"
@@ -38,25 +38,13 @@
   [xgboost-build-info (-> string?)]
   [xgboost-get-global-config (-> string?)]
   [xgboost-set-global-config! (-> string? void?)]
-  [xgboost-register-log-callback! (-> (-> string? any/c) void?)]
+  [xgboost-register-log-callback! (-> (or/c #f (-> string? any/c)) void?)]
   [dmatrix? (-> any/c boolean?)]
   [dmatrix-create-from-mat
    (->* (f32vector? exact-nonnegative-integer? exact-nonnegative-integer?)
         (real?)
         dmatrix?)]
   [dmatrix-create-from-uri (-> string? dmatrix?)]
-  [dmatrix-create-from-dense-array-interface
-   (->* (string?) (string?) dmatrix?)]
-  [dmatrix-create-from-csr-array-interface
-   (->* (string? string? string? exact-nonnegative-integer?)
-        (string?)
-        dmatrix?)]
-  [dmatrix-create-from-csc-array-interface
-   (->* (string? string? string? exact-nonnegative-integer?)
-        (string?)
-        dmatrix?)]
-  [dmatrix-create-from-columnar-array-interface
-   (->* (string?) (string?) dmatrix?)]
   [dmatrix-create-from-dense
    (->* (f32vector? exact-positive-integer? exact-positive-integer?)
         (real?)
@@ -81,7 +69,6 @@
         dmatrix?)]
   [dmatrix-set-float-info! (-> dmatrix? string? f32vector? void?)]
   [dmatrix-set-uint-info! (-> dmatrix? string? u32vector? void?)]
-  [dmatrix-set-info-from-interface! (-> dmatrix? string? string? void?)]
   [dmatrix-set-feature-info! (-> dmatrix? string? (listof string?) void?)]
   [dmatrix-nrow (-> dmatrix? exact-nonnegative-integer?)]
   [dmatrix-ncol (-> dmatrix? exact-nonnegative-integer?)]
@@ -91,9 +78,9 @@
   [dmatrix-num-non-missing (-> dmatrix? exact-nonnegative-integer?)]
   [dmatrix->list (-> dmatrix? (listof (listof real?)))]
   [dmatrix-save-binary! (->* (dmatrix? path-string?) (#:silent? any/c) void?)]
-  [dmatrix-get-quantile-cut (->* (dmatrix?) (string?) (values string? string?))]
-  [array-interface->u64vector (-> string? u64vector?)]
-  [array-interface->f32vector (-> string? f32vector?)]
+  [dmatrix-get-quantile-cut
+   (->* (dmatrix?) (string?)
+        (values u64vector? f32vector?))]
   [dmatrix-show (->* (dmatrix?) (output-port?) void?)]
   [booster? (-> any/c boolean?)]
   [booster-create (->* () ((listof dmatrix?)) booster?)]
@@ -183,18 +170,38 @@
   [booster-handle (-> booster? cpointer?)]
   [booster-cache (-> booster? (listof dmatrix?))]))
 
-;; Explicit-free escape hatch.  The high-level `xgboost` API and the safe
-;; `xgboost/foreign` surface above rely on the GC: the raw layer registers a
-;; finalizer at allocation time, so handles are reclaimed automatically once
-;; unreachable.  These providers are for callers who need to release a handle
-;; on a deterministic schedule (long-lived processes, large in-flight
-;; DMatrices) or who are migrating from a legacy explicit-free codebase.
-;; Both are idempotent: they flip the cpointer tag so a second call raises an
-;; `exn:fail:contract` instead of double-freeing at the C level.
+;; Explicit frees, and entry points that trust the address a JSON string names.
 (module+ unsafe
-  (require racket/contract
+  (require (except-in ffi/unsafe ->)
+           ffi/vector
+           racket/contract
+           (only-in "foreign/array-interface.rkt"
+                    array-interface->f32vector
+                    array-interface->u64vector)
+           (only-in "foreign/dmatrix/create.rkt"
+                    dmatrix-create-from-columnar-array-interface
+                    dmatrix-create-from-csc-array-interface
+                    dmatrix-create-from-csr-array-interface
+                    dmatrix-create-from-dense-array-interface)
+           (only-in "foreign/dmatrix/metadata.rkt"
+                    dmatrix-set-info-from-interface!)
            (only-in "foreign/structs.rkt"
                     dmatrix? booster? dmatrix-free! booster-free!))
   (provide (contract-out
             [dmatrix-free! (-> dmatrix? void?)]
-            [booster-free! (-> booster? void?)])))
+            [booster-free! (-> booster? void?)]
+            [dmatrix-create-from-dense-array-interface
+             (->* (string?) (string?) dmatrix?)]
+            [dmatrix-create-from-csr-array-interface
+             (->* (string? string? string? exact-nonnegative-integer?)
+                  (string?)
+                  dmatrix?)]
+            [dmatrix-create-from-csc-array-interface
+             (->* (string? string? string? exact-nonnegative-integer?)
+                  (string?)
+                  dmatrix?)]
+            [dmatrix-create-from-columnar-array-interface
+             (->* (string?) (string?) dmatrix?)]
+            [dmatrix-set-info-from-interface! (-> dmatrix? string? string? void?)]
+            [array-interface->u64vector (-> string? u64vector?)]
+            [array-interface->f32vector (-> string? f32vector?)])))

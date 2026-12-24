@@ -8,6 +8,7 @@ This repository provides Racket bindings for XGBoost. The Racket package is now 
 - `(require xgboost/foreign)` is the contracted low-level wrapper layer. Returns `dmatrix` / `booster` wrapper structs over cpointers tagged `_DMatrix` / `_Booster`. The raw layer wires `(allocator … (deallocator))` so handles are still GC-reclaimed; the safe surface no longer exports explicit-free helpers.
 - `(require (submod xgboost/foreign unsafe))` exposes `dmatrix-free!` and `booster-free!` for callers that need deterministic release (long-lived processes, very large in-flight matrices, migration from legacy explicit-free code). Both are idempotent: a second call hits the cpointer tag guard and raises `exn:fail:contract` instead of double-freeing.
 - `(require xgboost/foreign/raw)` is the direct C FFI layer.
+- Every native call in the safe layer returns through `xgb-check` / `xgb-probe` / `xgb-handle` (`foreign/error.rkt`), which checks the status and delivers queued log lines; the GC finalizer path (the `*-free/raw` deallocators) is the only call outside them.
 
 The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and linked against `pkgs.xgboost`.
 
@@ -142,8 +143,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   `dmatrix`, `booster`, `train`, `predict`, `persist`.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.
-- `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `structs`,
-  `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
+- `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
+  `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
   `booster/{core,predict,persist,inspect}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster}.rkt` (`define-ffi-definer`
@@ -258,13 +259,17 @@ decides whether a newer one fits.
 
 ### Releasing
 
+0. For the first native release only: on pkgs.racket-lang.org, point `xgboost` at
+   `https://github.com/bkc39/xgboost.git?path=xgboost#v0.1` before merging. It
+   serves `#master`, which would need native packages the catalog does not have.
 1. Set the same new version in `native-version` (`xgboost/info.rkt`) and in the
    three `native/*/info.rkt`; merge.
 2. Tag that commit `v<native-version>` and push the tag. `release.yml` builds,
    gates and installs the three packages and drafts a GitHub Release. Running it
    again replaces the draft's files; it refuses to touch a published release.
 3. The owner publishes the draft.
-4. On pkgs.racket-lang.org, point each `xgboost-<platform>` at
+4. On pkgs.racket-lang.org, point each `xgboost-<platform>` (the first time,
+   create the three) at
    `https://github.com/bkc39/xgboost/releases/download/v<native-version>/xgboost-<platform>.zip`,
    and only then `xgboost` at the tag
    (`https://github.com/bkc39/xgboost.git?path=xgboost#v<native-version>`).

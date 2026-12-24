@@ -1,47 +1,78 @@
 #lang racket/base
 
-;; Shared error-handling and result-copying helpers for the safe layer.
+;; Every native call in the safe layer returns through `call-xgb`, which reads
+;; XGBoost's error message before delivering queued log lines (a sink may call
+;; XGBoost and overwrite it).
 ;;
-;; Most XGBoost C functions follow one of two contracts:
-;;   - return an integer status code (0 ok), with `xgb_last_error` holding
-;;     the message — `check-ok` turns a non-zero code into a Racket error.
-;;   - a "size-or-fill" probe: a first call with a zero-capacity buffer
-;;     reports the required size via rc=2, then a second call fills it.
-;;     `copy-string-result` / `copy-nul-separated-result` drive that dance.
+;;   (xgb-check who call)   status must be 0; returns the call's other values
+;;   (xgb-probe who call)   status may be 0 or 2 (size-or-fill probe); returns
+;;                          every value, status first
+;;   (xgb-handle who call)  the call returns a pointer; NULL is an error
 
-(require "raw/global.rkt")
+(require (only-in racket/match match)
+         syntax/parse/define
+         "log.rkt"
+         (only-in "pointer.rkt" current-pointer-window-hook)
+         "raw/global.rkt")
 
-(provide check-ok
-         check-handle
+(provide xgb-check
+         xgb-probe
+         xgb-handle
+         xgb-ok ;; noqa
          copy-string-result
          copy-nul-separated-result
          nul-separated-bytes->strings)
 
-(define (check-ok rc who)
-  (unless (zero? rc)
-    (error who "FFI call failed (rc=~a): ~a" rc (xgb-last-error/raw))))
+(define (status-ok? status)
+  (eqv? status xgb-ok))
 
-(define (check-handle who h)
-  (unless h
-    (error who "XGBoost returned NULL handle: ~a" (xgb-last-error/raw)))
-  h)
+(define (status-or-size-ok? status)
+  (or (eqv? status xgb-ok) (eqv? status xgb-buffer-too-small)))
 
-;; Drive a size-or-fill probe whose raw call has the shape
-;;   (raw capacity buf) -> (values rc out-len)
-;; and return the filled buffer decoded as a UTF-8 string.
+(define (raise-call-error who status message)
+  (when status
+    (error who "FFI call failed (rc=~a): ~a" status message))
+  (error who "XGBoost returned NULL: ~a" message))
+
+(define (call-xgb who ok? thunk)
+  (call-with-values
+   thunk
+   (lambda results
+     (define status (car results))
+     (define failed? (not (ok? status)))
+     (define message (and failed? (xgb-last-error/raw)))
+     ((current-pointer-window-hook))
+     (define raised (deliver-log-lines!))
+     (cond
+       [failed? (raise-call-error who status message)]
+       [(pair? raised) (raise (car raised))]
+       [else results]))))
+
+(define (rest-values results)
+  (match (cdr results)
+    ['() (void)]
+    [vs (apply values vs)]))
+
+(define-syntax-parse-rule (xgb-check who call)
+  (rest-values (call-xgb who status-ok? (lambda () call))))
+
+(define-syntax-parse-rule (xgb-probe who call)
+  (apply values (call-xgb who status-or-size-ok? (lambda () call))))
+
+(define-syntax-parse-rule (xgb-handle who call)
+  (car (call-xgb who values (lambda () call))))
+
+;; `raw` is a size-or-fill call (raw capacity buf) -> (values rc out-len ...).
 (define (copy-string-result who raw)
-  (define-values (rc len)
-    (raw 0 (make-bytes 0)))
+  (define-values (rc len) (xgb-probe who (raw 0 (make-bytes 0))))
   (cond
-    [(zero? rc) ""]
-    [(= rc 2)
+    [(= rc xgb-ok) ""]
+    [else
      (define buf (make-bytes len))
-     (define-values (rc2 len2) (raw len buf))
-     (check-ok rc2 who)
+     (define len2 (xgb-check who (raw len buf)))
      (unless (= len2 len)
        (error who "expected ~a bytes, got ~a" len len2))
-     (bytes->string/utf-8 buf #f 0 len)]
-    [else (check-ok rc who)]))
+     (bytes->string/utf-8 buf #f 0 len)]))
 
 (define (nul-separated-bytes->strings bs count)
   (define len (bytes-length bs))
@@ -59,18 +90,13 @@
              (add1 i)
              (cons (bytes->string/utf-8 bs #f start end) acc))])))
 
-;; Size-or-fill probe whose raw call has the shape
-;;   (raw capacity buf) -> (values rc out-len out-count)
-;; returning a list of NUL-separated strings.
 (define (copy-nul-separated-result who raw)
-  (define-values (rc len _count) (raw 0 (make-bytes 0)))
+  (define-values (rc len _count) (xgb-probe who (raw 0 (make-bytes 0))))
   (cond
-    [(zero? rc) '()]
-    [(= rc 2)
+    [(= rc xgb-ok) '()]
+    [else
      (define buf (make-bytes len))
-     (define-values (rc2 len2 count2) (raw len buf))
-     (check-ok rc2 who)
+     (define-values (len2 count2) (xgb-check who (raw len buf)))
      (unless (= len2 len)
        (error who "expected ~a bytes, got ~a" len len2))
-     (nul-separated-bytes->strings buf count2)]
-    [else (check-ok rc who)]))
+     (nul-separated-bytes->strings buf count2)]))

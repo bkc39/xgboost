@@ -172,6 +172,17 @@ xgb_dmatrix_t xgb_dmatrix_slice(xgb_dmatrix_t handle, const int32_t* indices,
   try {
     static_assert(sizeof(int32_t) == sizeof(int),
                   "XGBoost row indices must be 32-bit ints");
+    bst_ulong nrow = 0;
+    xgbcompat::check(XGDMatrixNumRow(static_cast<DMatrixHandle>(handle), &nrow),
+                     "XGDMatrixNumRow");
+    for (size_t i = 0; i < len; ++i) {
+      if (indices[i] < 0 || static_cast<bst_ulong>(indices[i]) >= nrow) {
+        xgbcompat::g_last_error =
+            "xgb_dmatrix_slice: row index " + std::to_string(indices[i]) +
+            " out of range for " + std::to_string(nrow) + " rows";
+        return nullptr;
+      }
+    }
     xgbcompat::check(XGDMatrixSliceDMatrixEx(
                          static_cast<DMatrixHandle>(handle),
                          reinterpret_cast<const int*>(indices),
@@ -190,11 +201,19 @@ xgb_dmatrix_t xgb_dmatrix_slice(xgb_dmatrix_t handle, const int32_t* indices,
   }
 }
 
-void xgb_dmatrix_free(xgb_dmatrix_t handle) {
-  if (handle) {
-    // XGDMatrixFree returns an rc, but we have nowhere to surface it on a
-    // destructor path; swallow and never throw.
-    XGDMatrixFree(static_cast<DMatrixHandle>(handle));
+int xgb_dmatrix_free(xgb_dmatrix_t handle) {
+  if (!handle) {
+    return 0;
+  }
+  try {
+    xgbcompat::check(XGDMatrixFree(static_cast<DMatrixHandle>(handle)),
+                     "XGDMatrixFree");
+    return 0;
+  } catch (const std::exception&) {
+    return 1;
+  } catch (...) {
+    xgbcompat::g_last_error = "xgb_dmatrix_free: unknown exception";
+    return 1;
   }
 }
 

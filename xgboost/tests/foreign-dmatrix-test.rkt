@@ -6,13 +6,13 @@
 
 (module+ test
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in (except-in ffi/unsafe ->) cast _pointer _uintptr)
            ffi/vector
            racket/file
            (only-in racket/list first second third)
            rackunit
            "../foreign.rkt"
-           (submod "../foreign.rkt" unsafe))
+           (submod "../foreign.rkt" unsafe)
+           (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces))
 
   ;; --- Global APIs --------------------------------------------------------
   (check-regexp-match #rx"^[0-9]+\\.[0-9]+\\.[0-9]+$" (xgboost-version))
@@ -321,11 +321,8 @@
 
   (test-case "dmatrix-set-info-from-interface! drives label round-trip"
     (define dm (dmatrix-create-from-mat (make-data) 2 3))
-    (define labels (f32vector 0.25 0.75))
-    (dmatrix-set-info-from-interface!
-     dm "label"
-     (format "{\"data\":[~a,false],\"typestr\":\"<f4\",\"shape\":[2],\"version\":3}"
-             (cast (f32vector->cpointer labels) _pointer _uintptr)))
+    (with-array-interfaces ([labels-json (f32-array-interface (f32vector 0.25 0.75) '(2))])
+      (dmatrix-set-info-from-interface! dm "label" labels-json))
     (define got (dmatrix-get-float-info dm "label"))
     (check-equal? (f32vector-length got) 2)
     (check-= (f32vector-ref got 0) 0.25 1e-6)
@@ -353,6 +350,16 @@
                  (dmatrix-slice dm '(-1))))
     (dmatrix-free! dm))
 
+  (test-case "dmatrix-slice rejects row indices outside [0, nrow) in every form"
+    (define dm (dmatrix-create-from-mat (make-data) 2 3))
+    (for ([rows (list '(2) (vector 0 2) (s32vector 2) (s32vector -1)
+                      (list (expt 2 31)))])
+      (check-exn #rx"dmatrix-slice: row index is out of range"
+                 (lambda () (dmatrix-slice dm rows))
+                 (format "~s" rows)))
+    (check-exn exn:fail:contract? (lambda () (dmatrix-slice dm (s32vector 5))))
+    (dmatrix-free! dm))
+
   (test-case "dmatrix-save-binary! writes a file XGBoost can reload"
     (define dm (dmatrix-create-from-mat (make-data) 2 3))
     (define tmp (make-temporary-file "xgboost-dmat-~a.buffer"))
@@ -369,7 +376,7 @@
       (lambda () (when (file-exists? tmp) (delete-file tmp))))
     (dmatrix-free! dm))
 
-  (test-case "dmatrix-get-quantile-cut returns array-interface JSON after training"
+  (test-case "dmatrix-get-quantile-cut returns copied cut vectors after training"
     ;; Quantile cuts are computed during training on a hist-method booster.
     (define dm
       (dmatrix-create-from-mat
@@ -385,8 +392,8 @@
     (booster-set-param! b "max_depth" "2")
     (booster-set-param! b "verbosity" "0")
     (booster-update-one-iter! b 0 dm)
-    (define-values (indptr-json data-json) (dmatrix-get-quantile-cut dm))
-    (check-true (regexp-match? #rx"\"shape\"" indptr-json))
-    (check-true (regexp-match? #rx"\"shape\"" data-json))
+    (define-values (indptr data) (dmatrix-get-quantile-cut dm))
+    (check-equal? (u64vector-length indptr) 4)
+    (check-equal? (u64vector-ref indptr 3) (f32vector-length data))
     (booster-free! b)
     (dmatrix-free! dm)))

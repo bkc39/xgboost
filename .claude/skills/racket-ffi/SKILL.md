@@ -135,9 +135,16 @@ API.
 
 Use SRFI-4 vectors from `ffi/vector`:
 
-- `_f32vector` — contiguous `float*`, malloc-backed, non-moving under GC.
+- `_f32vector` — contiguous `float*`, allocated `'atomic`: the collector
+  **may move it**. Passed as a foreign-call argument it is valid for that
+  call only, and only while nothing re-enters Racket mid-call.
 - `_f64vector` — same for `double*`.
 - `_s32vector`, `_u64vector`, etc.
+
+Never print a vector's address into a string (XGBoost's
+`__array_interface__` JSON): the collector cannot see it. Copy into
+`(malloc n 'atomic-interior)` memory and keep that buffer reachable past the
+call, as `foreign/array-interface.rkt` does with `with-array-interfaces`.
 
 ```racket
 (define-xgb xgb-dmatrix-set-float-info/raw

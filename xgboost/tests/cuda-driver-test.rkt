@@ -7,7 +7,12 @@
            (only-in "../private/cuda-setup.rkt" probe-driver probe-timeout setup-cuda!)
            (only-in "../private/native-location.rkt" library-file)
            (only-in "cuda-machine.rkt" call-with-machine library-path said)
-           (only-in "fixtures.rkt" call-with-temporary-directory compile-stub! put! write-program!))
+           (only-in "fixtures.rkt"
+                    call-with-temporary-directory
+                    compile-stub!
+                    put!
+                    stubs?
+                    write-program!))
 
   (define-runtime-path native-library "../private/native-library.rkt")
   (define-runtime-path native-location "../private/native-location.rkt")
@@ -35,7 +40,16 @@
                                      (parameterize ([probe-timeout 1])
                                        (check-equal? (probe-with dir '(sync never-evt)) 'timeout)))))
 
-  (define stubs? (and (eq? (system-type 'os*) 'linux) (find-executable-path "cc") #t))
+  (test-case "the time limit covers reading an answer whose end never comes"
+    (define sleep-program (find-executable-path "sleep"))
+    (call-with-temporary-directory
+     (lambda (dir)
+       (parameterize ([probe-timeout 5])
+         (check-equal? (probe-with dir
+                                   `(let ([sleeper ,(path->string sleep-program)])
+                                      (subprocess (current-output-port) #f #f sleeper "20")
+                                      (write 'none)))
+                       'timeout)))))
 
   (unless stubs?
     (displayln "cuda-driver-test: skipping the stub libraries, which need Linux and cc"))

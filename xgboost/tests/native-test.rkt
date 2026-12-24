@@ -9,6 +9,7 @@
                     file->string
                     make-parent-directory*
                     write-to-file)
+           (only-in racket/list check-duplicates)
            (only-in racket/match match match-define)
            racket/runtime-path
            (only-in racket/system system*)
@@ -45,7 +46,7 @@
                     packaged?
                     staged
                     staged?)
-           (only-in "fixtures.rkt" call-with-temporary-directory))
+           (only-in "fixtures.rkt" call-with-temporary-directory compile-stub! stubs?))
 
   (define-runtime-path xgboost-dir "..")
 
@@ -151,6 +152,11 @@
                         [_ #f]))
       (match-define (cons name _) dep)
       name))
+
+  (test-case "no package has two platform entries, which fail `raco pkg update --all-platforms`"
+    (check-false (check-duplicates (for/list ([dep (in-list ((get-info/full xgboost-dir) 'deps))]
+                                              #:when (pair? dep))
+                                     (car dep)))))
 
   (test-case "every name of a platform brings its package, and finds it"
     (for ([subpath (in-list '("x86_64-linux" "x86_64-linux-natipkg"
@@ -260,6 +266,17 @@
                                abi-version))
                (lambda () (load-native-library installed-library xgboost-dir #:abi 99))))
 
+  ;; ABI 1 has the same free functions, but they return no status.
+  (when stubs?
+    (test-case "a staged library of ABI version 1 is refused"
+      (call-with-temporary-directory
+       (lambda (dir)
+         (compile-stub! (build-path dir library-file) "-DABI=1")
+         (check-exn (regexp (format "has ABI version 1, but this xgboost needs ABI version ~a.*~a"
+                                    abi-version
+                                    "delete it to use the native package"))
+                    (lambda () (load-native-library (staged dir) xgboost-dir)))))))
+
   (test-case "a file that is no library says what the loader said"
     (call-with-environment
      #f
@@ -299,6 +316,20 @@
       (system* program))
     (get-output-string out))
 
+  ;; Racket's `raco distribute` takes a -darwin system, as a Racket from Nix
+  ;; calls macOS, for one with ELF executables, and crashes.
+  (define distributes?
+    (not (regexp-match? #rx"-darwin$" (path->string (system-library-subpath #f)))))
+
+  (unless distributes?
+    (displayln "native-test: testing the program of `raco exe`, as `raco distribute` crashes on -darwin"))
+
+  (define (distribute! dir collects exe)
+    (raco "distribute" (build-path dir "bundle") exe)
+    (for ([gone (in-list (list collects exe))])
+      (delete-directory/files gone))
+    (build-path dir "bundle" "bin" "program"))
+
   (test-case "a distributed program loads the library it carries, or the override's"
     (call-with-environment
      #f
@@ -323,12 +354,12 @@
                        (environment-variables-copy (current-environment-variables))])
          (putenv "PLTCOLLECTS" (format "~a:" collects))
          (raco "exe" "-o" exe (build-path dir "program.rkt")))
-       (raco "distribute" (build-path dir "bundle") exe)
-       (for ([gone (in-list (list collects exe))])
-         (delete-directory/files gone))
+       (define program
+         (if distributes?
+             (distribute! dir collects exe)
+             exe))
        (put-false-cuda-library! (build-path dir "addon"))
        (putenv "PLTADDONDIR" (path->string (build-path dir "addon")))
-       (define program (build-path dir "bundle" "bin" "program"))
        (check-regexp-match #px"^\\d+[.]\\d+[.]\\d+$" (run program))
        (putenv override-variable (path->string (build-path dir "elsewhere")))
        (check-regexp-match #rx"not where XGBOOST_NATIVE_LIB_PATH points.*elsewhere/lib" (run program))

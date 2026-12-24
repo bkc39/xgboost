@@ -29,6 +29,12 @@
 
 (define probe-timeout (make-parameter 20))
 
+(define (read-state out)
+  (with-handlers ([exn:fail:read? (lambda (_) 'crashed)])
+    (match (read out)
+      [(? eof-object?) 'crashed]
+      [state state])))
+
 ;; In a process of its own, since a broken driver can hang or crash.
 (define (probe-driver #:program [program driver-program])
   (call-with-custodian
@@ -38,12 +44,11 @@
        (parameterize ([current-subprocess-custodian-mode 'kill])
          (subprocess #f #f discard (find-exe) program)))
      (close-output-port in)
-     (if (sync/timeout (probe-timeout) process)
-         (with-handlers ([exn:fail:read? (lambda (_) 'crashed)])
-           (match (read out)
-             [(? eof-object?) 'crashed]
-             [state state]))
-         'timeout))))
+     (define answer (make-channel))
+     (thread (lambda ()
+               (sync process)
+               (channel-put answer (read-state out))))
+     (or (sync/timeout (probe-timeout) answer) 'timeout))))
 
 (define current-probe (make-parameter probe-driver))
 

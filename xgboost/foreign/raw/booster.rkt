@@ -49,7 +49,7 @@
 (define-cpointer-type _Booster)
 
 (define-xgb xgb-booster-free/raw
-  (_fun _Booster -> _void)
+  (_fun _Booster -> _int)
   #:c-id xgb_booster_free
   #:wrap (deallocator))
 

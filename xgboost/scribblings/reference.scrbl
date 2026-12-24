@@ -15,9 +15,12 @@ This is the complete contract reference for the high-level
 @secref["getting-started"] chapter of the @secref["user-guide"] above.
 
 The @racketmodfont{xgboost/foreign} module additionally exposes lower-level
-DMatrix constructors for URI loading, dense array-interface input, CSR, CSC,
-and columnar array-interface input, intended for callers that already work with
-native-style buffers or XGBoost JSON array-interface strings. It also exposes
+DMatrix constructors for URI loading and for dense, CSR, CSC, and columnar
+input from @racketmodname[ffi/vector] buffers, intended for callers that
+already work with native-style buffers. Entry points that take raw XGBoost JSON
+array-interface strings read whatever address the string names, so they live
+in the @racketidfont{unsafe} submodule of @racketmodfont{xgboost/foreign}. It
+also exposes
 local DMatrix metadata and dataset operations such as feature names/types, uint
 info, row slicing, binary DMatrix saving, and quantile-cut inspection. Booster
 inspection APIs cover lifecycle queries, JSON config round-trips, attributes,
@@ -88,6 +91,10 @@ DMatrix lifetimes are managed by Racket's GC: the underlying XGBoost handle
 is reclaimed once the wrapper is unreachable. There is no public free
 operation; if you need deterministic release for a long-lived workload,
 import @racket[(submod xgboost/foreign unsafe)].
+
+Do not change a DMatrix while another thread reads it: reading a field takes a
+native call and then a copy, and a change between the two can free the memory
+being copied.
 }
 
 @defproc[(make-dmatrix-from-csr [indptr u64vector?]
@@ -191,7 +198,8 @@ Writes a human-readable rendering of @racket[dm] to @racket[port].
          dmatrix?]{
 Returns a fresh DMatrix containing the rows of @racket[dm] selected by
 @racket[indices]. Pass @racket[#:allow-groups? #t] to slice a DMatrix that
-carries ranking group information.
+carries ranking group information. An index outside @racket[dm]'s rows raises
+@racket[exn:fail:contract].
 }
 
 @defproc[(dmatrix-save-binary! [dm dmatrix?]
@@ -604,12 +612,31 @@ Returns XGBoost's process-global configuration as a JSON string.
 Sets XGBoost's process-global configuration from a JSON string.
 }
 
-@defproc[(xgboost-register-log-callback! [callback (-> string? any/c)])
+@defproc[(xgboost-register-log-callback! [callback (or/c #f (-> string? any/c))])
          void?]{
-Registers a process-global XGBoost log callback.
+Registers a process-global XGBoost log callback, replacing any earlier one.
+Passing @racket[#f] unregisters it and restores XGBoost's default sink, which
+writes to standard error.
 
-The callback receives log messages as strings. Since the registration is
-process-global, callers should treat it as shared mutable process state.
+The callback receives log messages as strings. XGBoost never calls it
+directly: lines are queued while a native call runs and delivered, in order,
+on the calling Racket thread after that call returns, before the
+@racketmodname[xgboost] function that made it returns. Every queued line is
+delivered even if the callback raises. If the native call failed, its error is
+raised and the callback's exceptions are dropped; otherwise the callback's
+first exception is re-raised after the last line. Lines logged by XGBoost's own
+worker threads go to its default sink.
+
+A callback may call @racketmodname[xgboost] itself. The lines those calls log
+are delivered after the batch being delivered, in the order they were logged,
+never from inside the callback's own invocation. Lines logged while those
+lines are being delivered are dropped, so a callback that logs on every line
+still returns. A thread that the callback starts is not part of this: its calls
+deliver their own lines.
+
+The queue is process-global: capture assumes one place calls XGBoost at a
+time, and a line logged by another place's call may be delivered with this
+one's.
 }
 
 @section{Demo Helpers}
