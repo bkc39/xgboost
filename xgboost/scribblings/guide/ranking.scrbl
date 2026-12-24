@@ -18,19 +18,22 @@ rather than to predict an absolute target.
 
 A ranking DMatrix carries the usual features and per-row relevance
 @racket[#:labels], plus a @emph{group} layout: how many consecutive rows belong
-to each query. Set it with @racket[dmatrix-set-group!], passing one row count
-per query (the rows must already be laid out query-by-query):
+to each query. Give @racket[#:group] one row count per query (the rows must
+already be laid out query-by-query):
 
 @racketblock[
 (require xgboost ffi/vector)
 
 (code:comment "12 rows = three queries of four documents each")
 (define dranking
-  (dmatrix features #:nrow 12 #:ncol 3
-           #:labels '(0 1 2 3   0 1 2 3   0 1 2 3)))
-
-(dmatrix-set-group! dranking '(4 4 4))
+  (dmatrix features #:ncol 3
+           #:labels '(0 1 2 3   0 1 2 3   0 1 2 3)
+           #:group '(4 4 4)))
 ]
+
+If the data has a query id per row instead, pass it as @racket[#:qid]: a sequence
+of non-decreasing integers, or the name of a column. In either case
+@racket[#:weights] has one weight per query, not per row.
 
 XGBoost stores the cumulative offsets internally; read them back with
 @racket[dmatrix-group-ptr], which returns @racket['(0 4 8 12)] for the example

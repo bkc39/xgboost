@@ -30,12 +30,12 @@ dataset --- eight training rows, four evaluation rows:
     (dmatrix (f32vector 1.0 2.0 0.5   2.0 1.0 1.5   3.0 0.5 0.0
                         0.5 3.0 2.0   4.0 2.0 1.0   1.5 1.5 0.5
                         2.5 3.5 1.5   0.0 1.0 0.0)
-             #:nrow 8 #:ncol 3
+             #:ncol 3
              #:labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0)))
   (define deval
     (dmatrix (f32vector 2.0 0.5 0.5   1.0 1.0 1.0
                         3.5 1.0 0.5   0.5 0.5 0.5)
-             #:nrow 4 #:ncol 3
+             #:ncol 3
              #:labels (f32vector 4.0 2.0 7.5 1.0)))]
 
 @bold{Set up the booster.} Training with @racket[#:rounds 0] and an

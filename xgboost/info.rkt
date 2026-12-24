@@ -8,6 +8,7 @@
 (define native-abi-versions '((1 "0.2") (2 "0.3")))
 (define deps
   `(("base" #:version "9.0")
+    ("datasets-core" #:version "0.4")
     "net-lib"
     "polars"
     "scribble-lib"
@@ -28,10 +29,13 @@
   '(("tests/core-test.rkt" 300)
     ("tests/cuda-driver-test.rkt" 300)
     ("tests/cuda-test.rkt" 300)
+    ("tests/feature-names-test.rkt" 300)
     ("tests/foreign-booster-test.rkt" 300)
     ("tests/foreign-dmatrix-test.rkt" 300)
     ("tests/foreign-safety-test.rkt" 300)
+    ("tests/input-error-test.rkt" 300)
     ("tests/input-test.rkt" 300)
+    ("tests/keyword-test.rkt" 300)
     ("tests/native-test.rkt" 300)
     ("tests/python-test.rkt" 300)
     ("private/lifetime-test.rkt" 300)))

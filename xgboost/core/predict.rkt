@@ -2,71 +2,101 @@
 
 ;; High-level prediction.
 ;;
-;; `predict` runs against a DMatrix; the `inplace-predict*` variants take raw
-;; Racket data (nested rows, CSR triples, columnar f32vectors) for
-;; serving-style inference.  `#:as` selects the result shape — a plain list
-;; (default) or the underlying f32vector.
+;; `predict` runs against a DMatrix, which it makes from raw data; the
+;; `inplace-predict*` variants do without one.  `#:as` selects the result shape —
+;; a plain list (default) or the underlying f32vector.
 
-(require ffi/vector
+(require (only-in ffi/vector f32vector f32vector->list)
          (prefix-in foreign: "../foreign.rkt")
-         "coerce.rkt")
+         "dmatrix.rkt"
+         "features.rkt"
+         "input.rkt")
 
-(provide predict
-         inplace-predict
+(provide inplace-predict
+         inplace-predict-columns
          inplace-predict-csr
-         inplace-predict-columns)
+         predict)
 
-(define (preds->shape preds as)
-  (case as
-    [(f32vector) preds]
-    [(list) (f32vector->list preds)]
-    [else (raise-argument-error 'predict "'list or 'f32vector" as)]))
+(define (shaped predictions as)
+  (if (eq? as 'list) (f32vector->list predictions) predictions))
 
-(define (predict b dmat
+;; Reads X for the model: its columns are the model's, or X has no names.
+(define (read-for-model s b X ncol columns missing validate-features?)
+  (define names (and (named-data? X) (feature-names X columns '())))
+  (when (and names validate-features?)
+    (check-names s (model-names b) names))
+  (define data
+    (data->dense s X #:ncol ncol #:columns columns #:exclude '() #:missing missing))
+  (check-width s (foreign:booster-num-feature b) (dense-ncol data))
+  data)
+
+(define (matrix-for-model s b X ncol columns missing validate-features?)
+  (cond
+    [(foreign:dmatrix? X)
+     (when validate-features?
+       (check-names s (model-names b) (matrix-names X)))
+     (check-width s (foreign:booster-num-feature b) (foreign:dmatrix-cols X) #:narrower? #t)
+     X]
+    [else
+     (dense->dmatrix (read-for-model s b X ncol columns missing validate-features?) missing)]))
+
+(define (predict b X
+                 #:ncol [ncol #f]
+                 #:columns [columns #f]
+                 #:missing [missing +nan.0]
+                 #:validate-features? [validate-features? #t]
                  #:output [output 'value]
                  #:iteration-end [iteration-end 0]
                  #:as [as 'list])
-  (define preds
-    (foreign:booster-predict b dmat
-                             #:output output
-                             #:iteration-end iteration-end))
-  (preds->shape preds as))
+  (define dm
+    (matrix-for-model (subject 'predict "X" '()) b X ncol columns missing validate-features?))
+  (shaped (foreign:booster-predict b dm #:output output #:iteration-end iteration-end) as))
 
-(define (inplace-predict b data
-                         #:nrow [nrow #f]
+(define (inplace-predict b X
                          #:ncol [ncol #f]
+                         #:columns [columns #f]
                          #:missing [missing +nan.0]
+                         #:validate-features? [validate-features? #t]
                          #:output [output 'value]
-                         #:iteration-end [iter-end 0]
+                         #:iteration-end [iteration-end 0]
                          #:as [as 'list])
-  (define-values (vec rows cols) (coerce-matrix data nrow ncol))
-  (preds->shape
-   (foreign:booster-predict-from-dense b vec rows cols
-                                       #:missing missing
-                                       #:output output
-                                       #:iteration-end iter-end)
-   as))
+  (define s (subject 'inplace-predict "X" '()))
+  (define data (read-for-model s b X ncol columns missing validate-features?))
+  (shaped (if (zero? (dense-nrow data))
+              (f32vector)
+              (foreign:booster-predict-from-dense b
+                                                  (dense-values data)
+                                                  (dense-nrow data)
+                                                  (dense-ncol data)
+                                                  #:missing (missing->flonum missing)
+                                                  #:output output
+                                                  #:iteration-end iteration-end))
+          as))
 
-(define (inplace-predict-csr b indptr indices data ncol
+(define (inplace-predict-csr b indptr indices values ncol
                              #:missing [missing +nan.0]
                              #:output [output 'value]
-                             #:iteration-end [iter-end 0]
+                             #:iteration-end [iteration-end 0]
                              #:as [as 'list])
-  (preds->shape
-   (foreign:booster-predict-from-csr b indptr indices data ncol
-                                     #:missing missing
-                                     #:output output
-                                     #:iteration-end iter-end)
-   as))
+  (define who 'inplace-predict-csr)
+  (check-values (subject who "values" '()) values missing)
+  (check-width (subject who "the matrix" '()) (foreign:booster-num-feature b) ncol)
+  (shaped (foreign:booster-predict-from-csr b indptr indices values ncol
+                                            #:missing (missing->flonum missing)
+                                            #:output output
+                                            #:iteration-end iteration-end)
+          as))
 
 (define (inplace-predict-columns b columns
                                  #:missing [missing +nan.0]
                                  #:output [output 'value]
-                                 #:iteration-end [iter-end 0]
+                                 #:iteration-end [iteration-end 0]
                                  #:as [as 'list])
-  (preds->shape
-   (foreign:booster-predict-from-columnar b columns
-                                          #:missing missing
-                                          #:output output
-                                          #:iteration-end iter-end)
-   as))
+  (define s (subject 'inplace-predict-columns "columns" '()))
+  (check-columns s columns missing)
+  (check-width s (foreign:booster-num-feature b) (length columns))
+  (shaped (foreign:booster-predict-from-columnar b columns
+                                                 #:missing (missing->flonum missing)
+                                                 #:output output
+                                                 #:iteration-end iteration-end)
+          as))

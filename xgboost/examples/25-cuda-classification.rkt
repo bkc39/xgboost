@@ -28,7 +28,7 @@ CPU-only builds.
 (define labels (f32vector 0.0 1.0 0.0 1.0 0.0 1.0 0.0 1.0 0.0 1.0))
 
 (define (run-example)
-  (define dtrain (dmatrix features #:nrow 10 #:ncol 4 #:labels labels))
+  (define dtrain (dmatrix features #:ncol 4 #:labels labels))
   (define model
     (train dtrain
            #:objective "binary:logistic"

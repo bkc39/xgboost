@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "datasets": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797950418,
+        "narHash": "sha256-P+pXriGyYY2Bc8vtJgS4FBFKbirPWTxz6i4N4egZ9j0=",
+        "owner": "bkc39",
+        "repo": "datasets",
+        "rev": "15ce5eba7134847767b940df1f8cecd5c369637f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "bkc39",
+        "repo": "datasets",
+        "rev": "15ce5eba7134847767b940df1f8cecd5c369637f",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1776329215,
@@ -53,6 +70,7 @@
     },
     "root": {
       "inputs": {
+        "datasets": "datasets",
         "nixpkgs": "nixpkgs",
         "rkt-polars": "rkt-polars"
       }

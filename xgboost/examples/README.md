@@ -5,10 +5,10 @@ Runnable programs that exercise the `xgboost` Racket bindings. Each example is a
 code you read in the [published manual](https://docs.racket-lang.org/xgboost/)
 are the *same source* that lives here, so the walkthroughs never drift from
 working code. Most synthesize their own data and assert their own behavior with
-RackUnit so they double as end-to-end tests. `27-get-started.rkt` downloads the
-iris dataset, falling back to a bundled copy when offline; the download and the
-train/test split live in the `xgboost/private/demo-utils` helper (with the
-fallback CSV at `xgboost/private/data/iris.csv`).
+RackUnit so they double as end-to-end tests. `27-get-started.rkt` reads the
+iris dataset with the `xgboost/private/demo-utils` helper, which also has the
+train/test split; the data is bundled at `xgboost/private/data/iris.csv`. No
+example uses the network.
 
 Every example is a literate `#lang scribble/lp2` program (mirroring the sister
 [`scs`](https://github.com/bkc39/scs) package): it exposes a `run-example` thunk
@@ -47,12 +47,13 @@ Racket counterpart of XGBoost's
 
 | File | Shows | Upstream analogue |
 | --- | --- | --- |
-| `27-get-started.rkt` | iris: download → train/test split → multiclass train → predict | [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) |
+| `27-get-started.rkt` | iris: load → train/test split → multiclass train → predict | [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) |
 | `00-print-dmatrix.rkt` | Smallest end-to-end exercise of the DMatrix primitives | — |
 | `01-train-regression.rkt` | End-to-end regression training run | `demo/guide-python` |
 | `02-train-classifier.rkt` | End-to-end binary-classification training run | `demo/guide-python` |
 | `04-train-multiclass.rkt` | Three-class classification on a synthetic dataset | `demo/multiclass_classification` |
 | `05-train-with-eval.rkt` | Training while watching loss on a held-out eval set | `demo/guide-python` (eval watchlist) |
+| `30-iris-polars.rkt` | Iris from a Polars DataFrame: labels and features by column name | [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) |
 | `06-iris.rkt` | Batteries-included Iris classification (embedded CSV) | `demo/multiclass_classification` |
 
 ### Objectives (built-in and custom)
@@ -88,7 +89,7 @@ Racket counterpart of XGBoost's
 
 | File | Shows | Upstream analogue |
 | --- | --- | --- |
-| `12-dmatrix-constructors.rkt` | Every high-level DMatrix constructor (dense/CSR/CSC/columnar/URI) | [Text Input Format](https://xgboost.readthedocs.io/en/stable/tutorials/input_format.html) |
+| `12-dmatrix-constructors.rkt` | Every high-level DMatrix constructor (rows, table, DataFrame, flat, CSR, CSC, columnar, URI) | [Text Input Format](https://xgboost.readthedocs.io/en/stable/tutorials/input_format.html) |
 | `14-dmatrix-metadata.rkt` | Label/weight/group/feature-info round-trips | — |
 | `15-dmatrix-slicing-binary.rkt` | Row slicing and binary DMatrix serialization | — |
 | `16-quantile-cuts.rkt` | Quantile-cut inspection (`hist` tree method) | — |

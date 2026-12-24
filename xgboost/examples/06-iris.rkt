@@ -68,7 +68,7 @@ species) goes to test --- a deterministic, class-balanced 120/30 split:
       (for ([v (in-list (car row))] [j (in-naturals)])
         (f32vector-set! features (+ (* i ncol) j) (exact->inexact v)))
       (f32vector-set! labels i (exact->inexact (cdr row))))
-    (values (dmatrix features #:nrow n #:ncol ncol #:labels labels) labels))]
+    (values (dmatrix features #:ncol ncol #:labels labels) labels))]
 
 @bold{The run.} Set up the booster with both matrices watched, iterate while
 collecting @racket["mlogloss"] history, then predict on the test set, take the

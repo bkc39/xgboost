@@ -35,7 +35,7 @@ columns, a trained booster, and an approximate equality:
          (for/and ([i (in-range (f32vector-length a))])
            (< (abs (- (f32vector-ref a i) (f32vector-ref b i))) 1e-4))))
   (define (make-trained)
-    (define dtrain (dmatrix dense-features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
+    (define dtrain (dmatrix dense-features #:ncol 3 #:missing -1.0 #:labels labels))
     (values (train dtrain #:objective "reg:squarederror"
                    #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 20)
             dtrain))]

@@ -3,16 +3,22 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    # rkt-polars, the catalog package `polars` that core/dataframe.rkt adapts.
+    # rkt-polars, the catalog package `polars` that core/input.rkt reads.
     # The sandboxed builds cannot reach the package catalog, so they install
     # it from this source, with the prebuilt native library committed at this
     # revision, and its Racket dependencies from the flake's own fixed-output
     # `racket-deps`, whose hash rkt-polars maintains. Pinned to the revision
     # glmnet uses; AGENTS.md says what to do when `racket-deps` stops matching.
     rkt-polars.url = "github:bkc39/rkt-polars/9d1555e1515837b5bfd7ae7e829dfc996e81eb23";
+    # The catalog package `datasets-core`, whose tables core/input.rkt reads,
+    # from source for the same reason. It needs nothing but Racket.
+    datasets = {
+      url = "github:bkc39/datasets/15ce5eba7134847767b940df1f8cecd5c369637f";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, rkt-polars }:
+  outputs = { self, nixpkgs, rkt-polars, datasets }:
     let
       supportedSystems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
 
@@ -183,6 +189,8 @@
               chmod -R u+w $TMPDIR/polars
               raco pkg install --batch --no-setup --copy --no-docs --scope user \
                 --name polars $TMPDIR/polars
+              raco pkg install --batch --deps fail --no-setup --copy --no-docs --scope user \
+                --name datasets-core ${datasets}/datasets-core
 
               # Stage polars' native lib explicitly via its supported override.
               # nixpkgs' darwin racket runs `raco setup` as a cross-installation,
@@ -203,13 +211,13 @@
               raco pkg install --batch --deps fail --no-setup --copy --scope user \
                 --name xgboost ./xgboost
 
-              # Compile xgboost, polars, and tzdata (installed above as sources
+              # Compile xgboost, polars, datasets-core, and tzdata (installed above as sources
               # only). Setting up polars fires its pre-install, which
               # stages the platform's libcompat; tzdata must be set up so its
               # committed zoneinfo collection is resolvable (gregor/tzinfo need
               # it at load time, and the sandbox has no /usr/share/zoneinfo).
               # gregor/tzinfo/cldr-* compile on first use.
-              raco setup --no-docs --pkgs xgboost polars tzdata
+              raco setup --no-docs --pkgs xgboost polars datasets-core tzdata
           '';
 
           racket = pkgs.stdenv.mkDerivation {
@@ -266,7 +274,7 @@
             buildPhase = ''
               runHook preBuild
               ${installRacketPackages}
-              raco setup -j 2 --pkgs polars
+              raco setup -j 2 --pkgs polars datasets-core
               bash scripts/docs-gate.sh
               runHook postBuild
             '';
@@ -394,7 +402,7 @@
               export XGBOOST_NATIVE_LIB_PATH="${cpp}"
               export PLTUSERHOME="$PWD/.racket-user"
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-docs-native"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-datasets-docs-native"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
@@ -402,10 +410,12 @@
                 cp ${cpp}/lib/libxgbcompat.* ./xgboost/native-libs/ 2>/dev/null || true
                 raco pkg install --batch --no-setup --link --scope user --skip-installed \
                   "$PWD"/native/xgboost-*
+                raco pkg install --batch --auto --no-setup --scope user --skip-installed \
+                  datasets-core
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 raco setup --no-docs --pkgs xgboost
-                raco setup -j 2 --pkgs polars
+                raco setup -j 2 --pkgs polars datasets-core
                 echo "Installing the pinned Resyntax..."
                 # No --no-setup here: let `raco pkg install` run its own setup,
                 # which is scoped to the new user-scope packages.  A bare
@@ -448,7 +458,7 @@
                 unset _nvidia_stub
               fi
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-native"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-datasets-native"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, CUDA build, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
@@ -456,6 +466,8 @@
                 cp ${cpp-cuda}/lib/libxgbcompat.* ./xgboost/native-libs/ 2>/dev/null || true
                 raco pkg install --batch --no-setup --link --scope user --skip-installed \
                   "$PWD"/native/xgboost-*
+                raco pkg install --batch --auto --no-setup --scope user --skip-installed \
+                  datasets-core
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 raco setup --no-docs --pkgs xgboost

@@ -38,7 +38,7 @@ alternate.
                4.0 4.5 5.0 4.0))
   (define labels (f32vector 0.0 1.0 0.0 1.0 0.0 1.0 0.0 1.0 0.0 1.0))
   (define dtrain
-    (dmatrix features #:nrow 10 #:ncol 4 #:labels labels))]
+    (dmatrix features #:ncol 4 #:labels labels))]
 
 @bold{Training.} The only change from @secref["ex-train-regression"] is
 @racket[#:objective], now @racket["binary:logistic"]:

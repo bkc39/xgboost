@@ -23,6 +23,6 @@ racket scripts/release/build.rkt "$dist"
 
 echo "--- installing it, then xgboost ---"
 raco pkg install --batch "$dist"/xgboost-*.zip
-# --auto installs the catalog dependencies (polars) without asking, as the
-# catalog's build host does.
+# --auto installs the catalog dependencies (polars, datasets-core) without
+# asking, as the catalog's build host does.
 raco pkg install --batch --auto --name xgboost ./xgboost

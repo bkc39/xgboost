@@ -32,7 +32,7 @@ queries.
   (define labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
   (define (json-object? s) (hash? (with-input-from-string s read-json)))
   (define (make-trained-booster rounds)
-    (define dm (dmatrix features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
+    (define dm (dmatrix features #:ncol 3 #:missing -1.0 #:labels labels))
     (values (train dm #:objective "reg:squarederror"
                    #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds rounds)
             dm))]

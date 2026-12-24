@@ -37,7 +37,7 @@ rows per class, centered at @tt{(0,0)}, @tt{(6,0)}, and @tt{(3,6)}.
                             1.0 1.0 1.0 1.0 1.0 1.0
                             2.0 2.0 2.0 2.0 2.0 2.0))
   (define dtrain
-    (dmatrix features #:nrow 18 #:ncol 2 #:labels labels))]
+    (dmatrix features #:ncol 2 #:labels labels))]
 
 @bold{Training both objectives.} A small helper trains the shared data under a
 given objective; the @racket[#:num-class] is what makes it multiclass:

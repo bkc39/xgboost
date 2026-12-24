@@ -24,6 +24,7 @@
          u64-array-interface
          u32-array-interface
          columnar-array-interface
+         pinned-buffer-count
          with-array-interfaces
          parse-array-interface
          array-interface->u64vector
@@ -54,6 +55,10 @@
 (define pinned-buffers (make-ephemeron-hasheq))
 (define free-pinned! ((deallocator) free))
 (define malloc-pinned ((allocator free-pinned!) (lambda (nbytes) (malloc nbytes 'raw))))
+
+;; For tests; `hash-count` includes the keys of an ephemeron table that are gone.
+(define (pinned-buffer-count)
+  (length (hash-keys pinned-buffers)))
 
 (define (release-array-interface! json)
   (match (hash-ref pinned-buffers json #f)

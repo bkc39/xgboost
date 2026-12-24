@@ -25,7 +25,7 @@ reloads the slice.
 (define (run-example)
   (define dm
     (dmatrix (f32vector 1.0 2.0  3.0 4.0  5.0 6.0)
-             #:nrow 3 #:ncol 2 #:missing -1.0))
+             #:ncol 2 #:missing -1.0))
   (define sliced (dmatrix-slice dm '(2 0)))
   (define sliced-values (dmatrix->list sliced))
   (define tmp (make-temporary-file "xgboost-dmatrix-~a.buffer"))

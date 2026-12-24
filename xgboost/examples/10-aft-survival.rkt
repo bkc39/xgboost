@@ -11,10 +11,9 @@ Accelerated Failure Time regression (@racket["survival:aft"]) handles
 @deftech{right-censored} survival times --- observations where we know a subject
 was still alive at time @tt{t} but follow-up ended before death. The label is an
 @emph{interval}, not a number: @tt{[t, t]} for an observed death and
-@tt{[t, +inf]} for a censored row. XGBoost reads these from the
-@racket[dmatrix-set-label-lower-bound!] / @racket[dmatrix-set-label-upper-bound!]
-info fields --- no new API; just two calls on the DMatrix. This example fits the
-Veterans' lung-cancer data and watches @racket["aft-nloglik"].
+@tt{[t, +inf]} for a censored row. They are the
+@racket[#:label-lower-bound] and @racket[#:label-upper-bound] of @racket[dmatrix].
+This example fits the Veterans' lung-cancer data and watches @racket["aft-nloglik"].
 
 @chunk[<r10-require>
 (require ffi/vector
@@ -42,7 +41,7 @@ marks a censored row:
     (ex features (exact->inexact time) (if (= status 1) (exact->inexact time) +inf.0)))]
 
 @bold{Building DMatrices.} Pack features row-major and attach the censoring
-bounds via the two info fields:
+bounds:
 
 @chunk[<r10-build>
   (define ncol 9)
@@ -60,10 +59,7 @@ bounds via the two info fields:
         (f32vector-set! features (+ (* i ncol) j) (exact->inexact v)))
       (f32vector-set! lower i (ex-lower x))
       (f32vector-set! upper i (ex-upper x)))
-    (define dm (dmatrix features #:nrow n #:ncol ncol))
-    (dmatrix-set-label-lower-bound! dm lower)
-    (dmatrix-set-label-upper-bound! dm upper)
-    dm)]
+    (dmatrix features #:ncol ncol #:label-lower-bound lower #:label-upper-bound upper))]
 
 @bold{The run.} Train with a normal AFT loss, iterating by hand to collect the
 per-round @racket["aft-nloglik"] on both splits, then predict expected survival

@@ -2,16 +2,19 @@
 
 ;; High-level DMatrix construction and metadata.
 ;;
-;; `dmatrix` accepts ordinary Racket data (nested rows or flat
-;; sequences) and optional labels/weights.  The remaining constructors cover
-;; CSR / CSC / columnar / URI inputs, and the metadata accessors expose
-;; labels, weights, group info, and feature names/types as Racket values.
+;; `dmatrix` reads rows, tables, DataFrames and flat vectors; the remaining
+;; constructors cover CSR / CSC / columnar / URI inputs.  The metadata accessors
+;; expose labels, weights, group info, and feature names/types as Racket values.
 
-(require ffi/vector
+(require (for-syntax racket/base)
+         ffi/vector
+         (only-in racket/match match-define)
+         syntax/parse/define
          (prefix-in foreign: "../foreign.rkt")
-         "coerce.rkt")
+         "input.rkt")
 
-(provide dmatrix
+(provide dense->dmatrix
+         dmatrix
          csr->dmatrix
          csc->dmatrix
          columns->dmatrix
@@ -36,36 +39,103 @@
          dmatrix-feature-types
          dmatrix-quantile-cut)
 
-(define (dmatrix data
-                 #:nrow [nrow #f]
-                 #:ncol [ncol #f]
-                 #:missing [missing +nan.0]
-                 #:labels [labels #f]
-                 #:weights [weights #f])
-  (define-values (vec rows cols) (coerce-matrix data nrow ncol))
-  (define dm (foreign:dmatrix-create-from-mat vec rows cols missing))
-  (when labels
-    (define label-vec (sequence->f32vector 'dmatrix labels))
-    (unless (= (f32vector-length label-vec) rows)
-      (error 'dmatrix "label length ~a does not match row count ~a"
-             (f32vector-length label-vec) rows))
-    (foreign:dmatrix-set-float-info! dm "label" label-vec))
-  (when weights
-    (define weight-vec (sequence->f32vector 'dmatrix weights))
-    (unless (= (f32vector-length weight-vec) rows)
-      (error 'dmatrix "weight length ~a does not match row count ~a"
-             (f32vector-length weight-vec) rows))
-    (foreign:dmatrix-set-float-info! dm "weight" weight-vec))
-  dm)
+(define (set-floats! s dm field v X accept)
+  (define values (row-values->f32vector s v X accept))
+  (unless (zero? (f32vector-length values))
+    (foreign:dmatrix-set-float-info! dm field values)))
 
-(define (csr->dmatrix indptr indices data ncol [missing +nan.0])
-  (foreign:dmatrix-create-from-csr indptr indices data ncol missing))
+(define (set-integers! s dm field v X #:nondecreasing? [nondecreasing? #f])
+  (define values (row-values->u32vector s v X #:nondecreasing? nondecreasing?))
+  (unless (zero? (u32vector-length values))
+    (foreign:dmatrix-set-uint-info! dm field values)))
 
-(define (csc->dmatrix indptr indices data nrow [missing +nan.0])
-  (foreign:dmatrix-create-from-csc indptr indices data nrow missing))
+(define (check-column-names s names)
+  (for ([name (in-list names)])
+    (define problem (name-problem name))
+    (when problem
+      (refuse s (string-append "has a column whose name " problem ", which XGBoost does not allow")
+              "column" name))))
 
-(define (columns->dmatrix columns [missing +nan.0])
-  (foreign:dmatrix-create-from-columnar columns missing))
+;; Defines a function that creates a DMatrix and gives it the metadata of its
+;; keywords. `s` is bound to the subject of errors about the matrix, which are of
+;; the argument `about`. With #:columns-of, the keywords may name columns of `X`:
+;; `used` is bound to those, and `create` gives the names and types of the others
+;; after the matrix.
+(define-syntax-parse-rule (define-constructor (name:id formal ...) ;; noqa
+                            #:subject (s:id about:str)
+                            (~optional (~seq #:columns-of X:expr used:id))
+                            create:expr ...+)
+  (define (name formal ... ;; noqa
+                #:subject [s (subject 'name about '())]
+                #:labels [labels #f]
+                #:weights [weights #f]
+                #:base-margin [base-margin #f]
+                #:group [group #f]
+                #:qid [qid #f]
+                #:label-lower-bound [lower #f]
+                #:label-upper-bound [upper #f]
+                #:feature-names [names #f]
+                #:feature-types [types #f]
+                #:feature-weights [feature-weights #f])
+    (define-values (dm column-names column-types)
+      (~? (let ([used (used-columns labels weights base-margin qid lower upper)]) ;; noqa
+            create ...)
+          (values (let () create ...) #f #f)))
+    (define data (~? X #f))
+    (define (argument keyword)
+      (struct-copy subject s [what keyword]))
+    (define (set-when! keyword field v accept)
+      (when v
+        (set-floats! (argument keyword) dm field v data accept)))
+    (when (and column-names (not names))
+      (check-column-names s column-names))
+    (set-when! "#:labels" "label" labels 'finite)
+    (when group
+      (set-integers! (argument "#:group") dm "group" group data))
+    (when qid
+      (set-integers! (argument "#:qid") dm "qid" qid data #:nondecreasing? #t))
+    (set-when! "#:weights" "weight" weights 'nonnegative)
+    (set-when! "#:base-margin" "base_margin" base-margin 'finite)
+    (set-when! "#:label-lower-bound" "label_lower_bound" lower 'bound)
+    (set-when! "#:label-upper-bound" "label_upper_bound" upper 'bound)
+    (set-when! "#:feature-weights" "feature_weights" feature-weights 'nonnegative)
+    (for ([field (in-list '("feature_name" "feature_type"))]
+          [info (in-list (list (or names column-names) (or types column-types)))]
+          #:when info)
+      (foreign:dmatrix-set-feature-info! dm field info))
+    dm))
+
+;; XGBoost refuses a dense matrix without rows, but not a sparse one.
+(define (dense->dmatrix data missing)
+  (match-define (dense values nrow ncol _names _types) data)
+  (if (zero? nrow)
+      (foreign:dmatrix-create-from-csr (u64vector 0) (u32vector) (f32vector) ncol)
+      (foreign:dmatrix-create-from-mat values nrow ncol (missing->flonum missing))))
+
+(define-constructor (dmatrix X
+                             #:ncol [ncol #f]
+                             #:columns [columns #f]
+                             #:missing [missing +nan.0])
+  #:subject (s "X")
+  #:columns-of X used
+  (define data
+    (data->dense s X #:ncol ncol #:columns columns #:exclude used #:missing missing))
+  (values (dense->dmatrix data missing) (dense-names data) (dense-types data)))
+
+(define-constructor (csr->dmatrix indptr indices values ncol #:missing [missing +nan.0])
+  #:subject (s "values")
+  (check-values s values missing)
+  (foreign:dmatrix-create-from-csr indptr indices values ncol (missing->flonum missing)))
+
+(define-constructor (csc->dmatrix indptr indices values nrow #:missing [missing +nan.0])
+  #:subject (s "values")
+  (check-values s values missing)
+  (foreign:dmatrix-create-from-csc indptr indices values nrow (missing->flonum missing)))
+
+(define-constructor (columns->dmatrix columns #:missing [missing +nan.0])
+  #:subject (s "columns")
+  (check-columns s columns missing)
+  (foreign:dmatrix-create-from-columnar columns (missing->flonum missing)))
 
 (define (uri->dmatrix uri-or-path
                       #:format [fmt #f]
@@ -90,23 +160,18 @@
 (define (dmatrix-save-binary! dm path #:silent? [silent? #t])
   (foreign:dmatrix-save-binary! dm path #:silent? silent?))
 
-(define (set-float-info! who dm field xs)
-  (foreign:dmatrix-set-float-info! dm field (sequence->f32vector who xs)))
+(define-syntax-parse-rule (define-float-setter name:id field:str accept:expr) ;; noqa
+  (define (name dm xs) ;; noqa
+    (set-floats! (subject 'name "xs" '()) dm field xs #f accept)))
 
-(define (dmatrix-set-label! dm xs) (set-float-info! 'dmatrix-set-label! dm "label" xs))
-(define (dmatrix-set-weight! dm xs) (set-float-info! 'dmatrix-set-weight! dm "weight" xs))
-(define (dmatrix-set-base-margin! dm xs)
-  (set-float-info! 'dmatrix-set-base-margin! dm "base_margin" xs))
-
-(define (dmatrix-set-label-lower-bound! dm xs)
-  (set-float-info! 'dmatrix-set-label-lower-bound! dm "label_lower_bound" xs))
-
-(define (dmatrix-set-label-upper-bound! dm xs)
-  (set-float-info! 'dmatrix-set-label-upper-bound! dm "label_upper_bound" xs))
+(define-float-setter dmatrix-set-label! "label" 'finite)
+(define-float-setter dmatrix-set-weight! "weight" 'nonnegative)
+(define-float-setter dmatrix-set-base-margin! "base_margin" 'finite)
+(define-float-setter dmatrix-set-label-lower-bound! "label_lower_bound" 'bound)
+(define-float-setter dmatrix-set-label-upper-bound! "label_upper_bound" 'bound)
 
 (define (dmatrix-set-group! dm sizes)
-  (foreign:dmatrix-set-uint-info! dm "group"
-                                  (sequence->u32vector 'dmatrix-set-group! sizes)))
+  (set-integers! (subject 'dmatrix-set-group! "sizes" '()) dm "group" sizes #f))
 
 (define (dmatrix-set-feature-names! dm names)
   (foreign:dmatrix-set-feature-info! dm "feature_name" names))

@@ -1,8 +1,10 @@
 #lang scribble/manual
 
-@(require (for-label ffi/vector
+@(require (for-label (only-in datasets/core dataset-missing load-dataset-table)
+                     ffi/vector
                      racket/base
                      racket/contract
+                     (only-in racket/flonum flvector)
                      (only-in polars dataframe?)
                      "../../main.rkt"))
 
@@ -13,106 +15,102 @@ matrix together with optional per-row metadata such as labels and weights. In
 the high-level API a DMatrix is an opaque Racket value whose native handle is
 reclaimed by the garbage collector; you never free it by hand.
 
-@section{Building a DMatrix from Racket data}
+@section[#:tag "guide-input"]{Building a DMatrix}
 
-The most direct constructor is @racket[dmatrix]. It accepts a list of row
-lists, a vector of row vectors, or a flat row-major sequence when you also pass
-@racket[#:nrow] and @racket[#:ncol]:
+@racket[dmatrix] accepts rows, a @racketmodname[datasets/core] table, a Polars
+@deftech{DataFrame}, or row-major numbers with @racket[#:ncol]:
 
 @racketblock[
-(require xgboost)
+(require ffi/vector
+         xgboost
+         (only-in datasets/core load-dataset-table)
+         (only-in polars read-csv))
 
-(code:comment "nested rows — shape is inferred")
 (dmatrix '((1.0 2.0 0.5)
            (2.0 1.0 1.5)
            (3.0 0.5 0.0)))
 
-(code:comment "flat row-major data — shape supplied explicitly")
-(require ffi/vector)
 (dmatrix (f32vector 1.0 2.0 3.0
                     4.0 5.0 6.0)
-         #:nrow 2 #:ncol 3)
+         #:ncol 3)
+
+(dmatrix (load-dataset-table 'mtcars) #:labels "mpg" #:columns '("wt" "hp"))
+
+(dmatrix (read-csv "houses.csv") #:labels "price")
 ]
 
-You can attach labels (and weights) at construction time:
+Every column of a table or DataFrame is a feature, except those that another
+argument names. @racket[#:columns] selects and orders the features. They must be
+numeric; the names of the columns become feature names.
+
+NaN, @racket[dataset-missing] and a Polars null are missing. If your data marks
+missing values with a number, say so:
 
 @racketblock[
-(dmatrix '((1.0 2.0 0.5)
-           (2.0 1.0 1.5)
-           (3.0 0.5 0.0)
-           (0.5 3.0 2.0))
-         #:labels '(3.5 3.5 6.5 2.0))
+(dmatrix '((1.0 2.0) (-1.0 4.0)) #:missing -1.0)
 ]
 
-@section[#:tag "guide-polars"]{Polars DataFrames}
+@racket[train] and @racket[predict] accept the same data without a DMatrix. For an
+end-to-end model from a DataFrame, see the @secref["ex-iris-polars"] example.
 
-A Polars @deftech{DataFrame} (a @racket[dataframe?] from
-@racketmodname[polars]) can be used wherever a DMatrix is expected:
-@racket[dmatrix], @racket[train], and @racket[predict] all detect a
-DataFrame and route it through @racket[dataframe->dmatrix]. Every column becomes a
-feature unless you name a label (or weight) column:
+@section[#:tag "guide-row-values"]{Labels and other values per row}
+
+Labels, weights and the like are sequences with one entry per row, or names of
+columns:
 
 @racketblock[
-(require xgboost
-         (only-in polars read-csv select))
+(dmatrix '((1.0 2.0) (3.0 4.0)) #:labels '(0 1) #:weights '(1 2))
 
-(code:comment "label by column name — \"species\" is pulled out of the features")
-(define df (read-csv "iris.csv"))
-(dmatrix df #:labels "species")
-
-(code:comment "or supply labels as a sequence alongside a feature-only frame")
-(define features
-  '("sepal_length" "sepal_width" "petal_length" "petal_width"))
-(dmatrix (select df features) #:labels '(0 1 2 0))
+(dmatrix houses #:labels "price" #:weights "area")
 ]
 
-Columns must be numeric: a string column (such as a raw class label) raises
-unless excluded via @racket[#:labels] or a feature selection. For the full bridge
-contract, including @racket[#:feature-columns] and @racket[#:weights], see
-@racket[dataframe->dmatrix]; for an end-to-end model see the
-@secref["ex-iris-polars"] example.
+@itemlist[
+ @item{@racket[#:labels] and @racket[#:weights] are the target and importance of
+  each row.}
+ @item{@racket[#:base-margin] is the raw score to start from, such as the
+  @racket['margin] prediction of another model.}
+ @item{@racket[#:group] or @racket[#:qid] says which rows belong to a query: see
+  @secref["ranking"].}
+ @item{@racket[#:label-lower-bound] and @racket[#:label-upper-bound] are the
+  interval of a survival time: see the @secref["ex-aft-survival"] example.}
+ @item{@racket[#:feature-names], @racket[#:feature-types] and
+  @racket[#:feature-weights] have one entry per feature.}]
 
-@section{Missing values}
-
-XGBoost represents a missing entry with a sentinel value. By default that
-sentinel is @racket[+nan.0]; pass @racket[#:missing] to choose a different
-marker. Here @racket[-1.0] marks the holes, so the materialized matrix shows
-@racket[+nan.0] where the data had @racket[-1.0] (or, for sparse inputs, where
-no entry was supplied):
+Each has a setter, such as @racket[dmatrix-set-label!], for a DMatrix that exists,
+and most have a getter:
 
 @racketblock[
-(dmatrix (f32vector 1.0 2.0 3.0
-                    4.0 5.0 6.0)
-         #:nrow 2 #:ncol 3
-         #:missing -1.0)
+(define dm (dmatrix '((1.0 2.0) (3.0 4.0)) #:feature-names '("height" "weight")))
+(dmatrix-set-label! dm '(0.25 0.75))
+
+(dmatrix-feature-names dm)  (code:comment "=> '(\"height\" \"weight\")")
+(dmatrix-label dm)          (code:comment "=> '(0.25 0.75)")
 ]
 
 @section{Sparse and columnar inputs}
 
-For data that is already in a native layout, build directly from CSR, CSC, or
-column-major storage. All three matrices below describe the same 2×3 data with
-two missing cells:
+@racket[csr->dmatrix], @racket[csc->dmatrix] and @racket[columns->dmatrix] take
+data that is already in such a layout, with the keywords above. The first two
+matrices are the same, with two missing cells:
 
 @racketblock[
-(code:comment "CSR: row offsets, column indices, values, ncol")
+(code:comment "row offsets, column indices, values, number of columns")
 (csr->dmatrix (u64vector 0 2 4)
               (u32vector 0 2 1 2)
               (f32vector 1.0 3.0 5.0 6.0)
               3
-              -1.0)
+              #:labels '(0 1))
 
-(code:comment "CSC: column offsets, row indices, values, nrow")
+(code:comment "column offsets, row indices, values, number of rows")
 (csc->dmatrix (u64vector 0 1 2 4)
               (u32vector 0 1 0 1)
               (f32vector 1.0 5.0 3.0 6.0)
-              2
-              -1.0)
+              2)
 
-(code:comment "Columnar: one f32vector per column")
+(code:comment "one f32vector per column")
 (columns->dmatrix (list (f32vector 1.0 4.0)
                         (f32vector 2.0 5.0)
-                        (f32vector 3.0 6.0))
-                  -1.0)
+                        (f32vector 3.0 6.0)))
 ]
 
 @section{Loading from a file}
@@ -134,28 +132,3 @@ A DMatrix can also be written to XGBoost's binary buffer format with
 @racket[dmatrix->list] materializes the contents as nested lists (missing cells
 appear as @racket[+nan.0]), and @racket[dmatrix-show] prints a human-readable
 rendering.
-
-@section{Labels, weights, and feature metadata}
-
-Metadata can be set after construction. Setters accept lists, vectors, or typed
-vectors and coerce internally; getters read the fields back as Racket data:
-
-@racketblock[
-(define dm
-  (dmatrix (f32vector 1.0 2.0
-                      3.0 4.0)
-           #:nrow 2 #:ncol 2))
-
-(dmatrix-set-label! dm '(0.25 0.75))
-(dmatrix-set-feature-names! dm '("height" "weight"))
-(dmatrix-set-feature-types! dm '("q" "q"))
-
-(dmatrix-feature-names dm)  (code:comment "=> '(\"height\" \"weight\")")
-(dmatrix-label dm)          (code:comment "=> '(0.25 0.75)")
-]
-
-Other well-known fields have dedicated setters: @racket[dmatrix-set-weight!],
-@racket[dmatrix-set-base-margin!], @racket[dmatrix-set-group!] (for ranking),
-and @racket[dmatrix-set-label-lower-bound!] /
-@racket[dmatrix-set-label-upper-bound!] (for AFT survival objectives). Each
-identifier above links to its full contract in the @secref["reference"].

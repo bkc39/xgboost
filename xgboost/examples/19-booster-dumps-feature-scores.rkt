@@ -34,7 +34,7 @@ JSON, and name-annotated) and @racket[booster-feature-score] (importance by
 
 @chunk[<r19-run>
 (define (run-example)
-  (define dm (dmatrix features #:nrow 8 #:ncol 3 #:missing -1.0 #:labels labels))
+  (define dm (dmatrix features #:ncol 3 #:missing -1.0 #:labels labels))
   (dmatrix-set-feature-names! dm feature-names)
   (dmatrix-set-feature-types! dm feature-types)
   (define model
