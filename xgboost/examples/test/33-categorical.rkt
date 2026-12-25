@@ -1,11 +1,11 @@
 #lang racket/base
 
-;; Runner + tests for the literate example ../32-categorical.rkt.
+;; Runner + tests for the literate example ../33-categorical.rkt.
 ;; The example is a #lang scribble/lp2 program; main/test live here and require
 ;; its `run-example` provide (lp2 submodules can't see chunk-level bindings).
 
 (require (only-in racket/format ~r)
-         "../32-categorical.rkt")
+         "../33-categorical.rkt")
 
 (define (money x)
   (~r x #:precision '(= 2)))

@@ -13,19 +13,19 @@ on such a column directly: one side of a split gets some of the makers, and the 
 side the rest. This example trains on a column of text, and then predicts the prices of
 other cars, one of them by a maker that is new.
 
-@chunk[<r32-require>
+@chunk[<r33-require>
 (require (only-in polars dataframe series)
          racket/file
          racket/list
          xgboost)]
 
-@chunk[<r32-provide>
+@chunk[<r33-provide>
 (provide run-example)]
 
 @bold{The data.} Prices, in thousands, that depend on the maker and fall with the age.
 Every fourth car is held out:
 
-@chunk[<r32-data>
+@chunk[<r33-data>
   (define makers '("Skoda" "Audi" "Fiat" "Volvo" "Opel"))
   (define new-prices (hash "Skoda" 24.0 "Audi" 42.0 "Fiat" 15.0 "Volvo" 38.0 "Opel" 20.0))
   (define (maker i)
@@ -44,7 +44,7 @@ Every fourth car is held out:
 @bold{Training.} @racket[#:categorical #t] makes every column of text a categorical
 feature. Without it, text is an error. To compare, a second model knows only the age:
 
-@chunk[<r32-train>
+@chunk[<r33-train>
   (define (fit columns)
     (train (cars others)
            #:labels "price"
@@ -60,14 +60,13 @@ feature. Without it, text is an error. To compare, a second model knows only the
 @bold{Predicting.} The model keeps the makers that it has seen, and reads later tables by
 them. So a table with one car gives the same price as one with all of them:
 
-@chunk[<r32-predict>
+@chunk[<r33-predict>
   (define (mean-error trained)
     (define predictions
       (predict trained (cars held-out) #:columns (booster-feature-names trained)))
-    (define errors
-      (for/list ([prediction (in-list predictions)] [i (in-list held-out)])
-        (abs (- prediction (price i)))))
-    (/ (apply + errors) (length errors)))
+    (/ (for/sum ([prediction (in-list predictions)] [i (in-list held-out)])
+         (abs (- prediction (price i))))
+       (length held-out)))
   (define (price-of trained name years)
     (first (predict trained
                     (dataframe (list (series (list name) #:name "maker")
@@ -79,21 +78,21 @@ them. So a table with one car gives the same price as one with all of them:
 
 @bold{Saving.} The categories are saved with the model:
 
-@chunk[<r32-save>
+@chunk[<r33-save>
   (define file (make-temporary-file "cars-~a.ubj"))
   (save-model model file)
   (define loaded (load-model file))
   (delete-file file)]
 
-The harness @filepath{test/32-categorical.rkt} prints the categories and the errors of
+The harness @filepath{test/33-categorical.rkt} prints the categories and the errors of
 both models.
 
-@chunk[<r32-run>
+@chunk[<r33-run>
 (define (run-example)
-  <r32-data>
-  <r32-train>
-  <r32-predict>
-  <r32-save>
+  <r33-data>
+  <r33-train>
+  <r33-predict>
+  <r33-save>
   (hash 'categories (booster-categories loaded)
         'error (mean-error model)
         'error-without-maker (mean-error age-model)
@@ -102,6 +101,6 @@ both models.
         'new-maker (price-of loaded "Tatra" 2)))]
 
 @chunk[<*>
-  <r32-require>
-  <r32-provide>
-  <r32-run>]
+  <r33-require>
+  <r33-provide>
+  <r33-run>]

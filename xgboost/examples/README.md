@@ -54,7 +54,7 @@ Racket counterpart of XGBoost's
 | `04-train-multiclass.rkt` | Three-class classification on a synthetic dataset | `demo/multiclass_classification` |
 | `05-train-with-eval.rkt` | Scores of a held-out set each round, and early stopping | `demo/guide-python` (eval watchlist) |
 | `30-iris-polars.rkt` | Iris from a Polars DataFrame: labels and features by column name | [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) |
-| `32-categorical.rkt` | Text columns as categorical features: training, tables read by the model's categories, a new category | [Categorical Data](https://xgboost.readthedocs.io/en/stable/tutorials/categorical.html), `demo/guide-python/categorical.py` |
+| `33-categorical.rkt` | Text columns as categorical features: training, tables read by the model's categories, a new category | [Categorical Data](https://xgboost.readthedocs.io/en/stable/tutorials/categorical.html), `demo/guide-python/categorical.py` |
 | `06-iris.rkt` | Batteries-included Iris classification (embedded CSV) | `demo/multiclass_classification` |
 
 ### Objectives (built-in and custom)
