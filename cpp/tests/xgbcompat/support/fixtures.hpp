@@ -74,18 +74,6 @@ struct RegressionFixture {
   std::uint64_t ncol;
 };
 
-// XGBoost requires `type` in the predict config; "{}" triggers a fatal
-// "Argument `type` is required".  This is the standard inference config.
-constexpr const char* kPredictConfig =
-    "{\"type\":0,\"training\":false,"
-    "\"iteration_begin\":0,\"iteration_end\":0,"
-    "\"strict_shape\":false}";
-
-constexpr const char* kInplacePredictConfig =
-    "{\"type\":0,\"training\":false,"
-    "\"iteration_begin\":0,\"iteration_end\":0,"
-    "\"strict_shape\":false,\"missing\":-1.0}";
-
 inline RegressionFixture make_regression_fixture() {
   return {
       /*features=*/{
@@ -137,8 +125,8 @@ inline std::vector<float> predict_with_dmatrix(xgb_booster_t booster,
                                                std::size_t nrow) {
   return predicted(nrow,
                    [&](auto... out) {
-                     return xgb_booster_predict(booster, dmat, kPredictConfig,
-                                                out...);
+                     return xgb_booster_predict(booster, XGB_OUTPUT_VALUE, 0, 0,
+                                                dmat, 0, out...);
                    })
       .values;
 }

@@ -1,11 +1,15 @@
 #include <xgboost/c_api.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <limits>
+#include <locale>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <string_view>
 
 #include "xgbcompat/detail/array_interface.hpp"
 #include "xgbcompat/detail/error.hpp"
@@ -80,6 +84,107 @@ int predict_into(const char* where, const Output& out, const Predict& predict) {
   }
 }
 
+// Rounds `begin` up to `end`, where an end of 0 is the last round.
+struct Rounds {
+  std::uint64_t begin;
+  std::uint64_t end;
+};
+
+struct BaseMargin {
+  const float* values;
+  std::uint64_t length;
+};
+
+// XGBoost escapes the quotes in a string of its config, so only the parameter
+// itself matches.
+bool is_booster(BoosterHandle booster, const std::string& name) {
+  bst_ulong length = 0;
+  const char* config = nullptr;
+  xgbcompat::check(XGBoosterSaveJsonConfig(booster, &length, &config),
+                   "XGBoosterSaveJsonConfig");
+  return std::string_view(config, length)
+             .find("\"booster\":\"" + name + "\"") != std::string_view::npos;
+}
+
+// Returns the number of boosted rounds.  XGBoost follows a range past them out
+// of bounds, returns whatever its buffer holds for an empty one, and ignores
+// the bounds that a gblinear booster or an output does not support.
+std::uint64_t check_rounds(BoosterHandle booster, int output, Rounds range) {
+  int boosted = 0;
+  xgbcompat::check(XGBoosterBoostedRounds(booster, &boosted),
+                   "XGBoosterBoostedRounds");
+  const auto rounds = static_cast<std::uint64_t>(boosted);
+  if (range.begin == 0 && range.end == 0) {
+    return rounds;
+  }
+  const std::string given = "iteration range (" + std::to_string(range.begin) +
+                            ", " + std::to_string(range.end) + ")";
+  const std::uint64_t end = range.end == 0 ? rounds : range.end;
+  if (range.begin >= end || end > rounds) {
+    xgbcompat::refuse(given + " is empty or past the last of " +
+                      std::to_string(rounds) + " boosted rounds");
+  }
+  if (range.begin != 0 && output > XGB_OUTPUT_MARGIN) {
+    xgbcompat::refuse(given +
+                      " does not begin at 0, as contributions, interactions "
+                      "and leaves require; slice the booster instead");
+  }
+  if (end - range.begin < rounds && is_booster(booster, "gblinear")) {
+    xgbcompat::refuse(given + " leaves out some of the " +
+                      std::to_string(rounds) +
+                      " rounds, which a gblinear booster cannot");
+  }
+  return rounds;
+}
+
+std::string predict_config(int output, Rounds range, bool training) {
+  return "\"type\":" + std::to_string(output) +
+         ",\"iteration_begin\":" + std::to_string(range.begin) +
+         ",\"iteration_end\":" + std::to_string(range.end) +
+         ",\"training\":" + (training ? "true" : "false") +
+         ",\"strict_shape\":false";
+}
+
+std::string json_number(float value) {
+  if (std::isnan(value)) {
+    return "NaN";
+  }
+  if (std::isinf(value)) {
+    return value < 0 ? "-Infinity" : "Infinity";
+  }
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out.precision(std::numeric_limits<float>::max_digits10);
+  out << value;
+  return out.str();
+}
+
+std::string dmatrix_config(BoosterHandle booster, int output, Rounds range,
+                           bool training) {
+  if (output < XGB_OUTPUT_VALUE || output > XGB_OUTPUT_LEAF) {
+    xgbcompat::refuse("there is no output " + std::to_string(output));
+  }
+  check_rounds(booster, output, range);
+  return "{" + predict_config(output, range, training) + "}";
+}
+
+std::string inplace_config(BoosterHandle booster, int output, Rounds range,
+                           float missing) {
+  if (output != XGB_OUTPUT_VALUE && output != XGB_OUTPUT_MARGIN) {
+    xgbcompat::refuse("output " + std::to_string(output) +
+                      " needs a DMatrix; only values and margins are "
+                      "predicted in place");
+  }
+  if (check_rounds(booster, output, range) == 0 &&
+      is_booster(booster, "dart")) {
+    xgbcompat::refuse(
+        "a dart booster without rounds cannot predict in place; predict from "
+        "a DMatrix");
+  }
+  return "{" + predict_config(output, range, false) +
+         ",\"missing\":" + json_number(missing) + "}";
+}
+
 struct FreeDMatrix {
   void operator()(void* handle) const {
     XGDMatrixFree(handle);
@@ -88,10 +193,11 @@ struct FreeDMatrix {
 using OwnedDMatrix = std::unique_ptr<void, FreeDMatrix>;
 
 // XGBoost takes the base margin of an inplace prediction from a proxy DMatrix,
-// which is NULL without one.
-OwnedDMatrix margin_proxy(const float* base_margin, std::uint64_t length,
+// which is NULL without one.  Of dart, it adds the margin once per tree.
+OwnedDMatrix margin_proxy(BoosterHandle booster, BaseMargin base_margin,
                           std::uint64_t nrow) {
-  if (!base_margin && length == 0) {
+  const auto [values, length] = base_margin;
+  if (!values && length == 0) {
     return nullptr;
   }
   const bool divides =
@@ -103,8 +209,13 @@ OwnedDMatrix margin_proxy(const float* base_margin, std::uint64_t length,
   if (nrow == 0) {
     return nullptr;
   }
+  if (is_booster(booster, "dart")) {
+    xgbcompat::refuse(
+        "a dart booster cannot predict in place with a base_margin; set it on "
+        "a DMatrix and predict from that");
+  }
   const std::string margin = xgbcompat::array_interface(
-      "base_margin", base_margin, {nrow, length / nrow});
+      "base_margin", values, {nrow, length / nrow});
   DMatrixHandle handle = nullptr;
   xgbcompat::check(XGProxyDMatrixCreate(&handle), "XGProxyDMatrixCreate");
   OwnedDMatrix proxy(handle);
@@ -118,94 +229,104 @@ OwnedDMatrix margin_proxy(const float* base_margin, std::uint64_t length,
 
 extern "C" {
 
-int xgb_booster_predict(xgb_booster_t handle, xgb_dmatrix_t dmat,
-                        const char* config, uint64_t buffer_capacity,
-                        float* out_buffer, uint64_t* out_shape,
-                        uint64_t* out_dim) {
-  if (!handle || !dmat || !config) {
-    return invalid("xgb_booster_predict");
+int xgb_booster_predict(xgb_booster_t handle, int output,
+                        uint64_t iteration_begin, uint64_t iteration_end,
+                        xgb_dmatrix_t dmat, int training,
+                        uint64_t buffer_capacity, float* out_buffer,
+                        uint64_t* out_shape, uint64_t* out_dim) {
+  const char* const where = "xgb_booster_predict";
+  if (!handle || !dmat) {
+    return invalid(where);
   }
   return predict_into(
-      "xgb_booster_predict", {buffer_capacity, out_buffer, out_shape, out_dim},
-      [&](Prediction& out) {
+      where, {buffer_capacity, out_buffer, out_shape, out_dim},
+      [&, booster = static_cast<BoosterHandle>(handle)](Prediction& out) {
+        const std::string config = dmatrix_config(
+            booster, output, {iteration_begin, iteration_end}, training != 0);
         xgbcompat::check(XGBoosterPredictFromDMatrix(
-                             static_cast<BoosterHandle>(handle),
-                             static_cast<DMatrixHandle>(dmat), config,
-                             &out.shape, &out.dim, &out.values),
+                             booster, static_cast<DMatrixHandle>(dmat),
+                             config.c_str(), &out.shape, &out.dim, &out.values),
                          "XGBoosterPredictFromDMatrix");
       });
 }
 
-int xgb_booster_predict_from_dense(xgb_booster_t handle, const float* values,
-                                   uint64_t nrow, uint64_t ncol,
-                                   const float* base_margin,
-                                   uint64_t n_base_margin, const char* config,
-                                   uint64_t buffer_capacity, float* out_buffer,
-                                   uint64_t* out_shape, uint64_t* out_dim) {
-  if (!handle || !config) {
-    return invalid("xgb_booster_predict_from_dense");
+int xgb_booster_predict_from_dense(
+    xgb_booster_t handle, int output, uint64_t iteration_begin,
+    uint64_t iteration_end, const float* values, uint64_t nrow, uint64_t ncol,
+    float missing, const float* base_margin, uint64_t n_base_margin,
+    uint64_t buffer_capacity, float* out_buffer, uint64_t* out_shape,
+    uint64_t* out_dim) {
+  const char* const where = "xgb_booster_predict_from_dense";
+  if (!handle) {
+    return invalid(where);
   }
   return predict_into(
-      "xgb_booster_predict_from_dense",
-      {buffer_capacity, out_buffer, out_shape, out_dim}, [&](Prediction& out) {
+      where, {buffer_capacity, out_buffer, out_shape, out_dim},
+      [&, booster = static_cast<BoosterHandle>(handle)](Prediction& out) {
         const std::string array =
             xgbcompat::array_interface("values", values, {nrow, ncol});
-        const auto proxy = margin_proxy(base_margin, n_base_margin, nrow);
-        xgbcompat::check(
-            XGBoosterPredictFromDense(static_cast<BoosterHandle>(handle),
-                                      array.c_str(), config, proxy.get(),
-                                      &out.shape, &out.dim, &out.values),
-            "XGBoosterPredictFromDense");
+        const std::string config = inplace_config(
+            booster, output, {iteration_begin, iteration_end}, missing);
+        const auto proxy =
+            margin_proxy(booster, {base_margin, n_base_margin}, nrow);
+        xgbcompat::check(XGBoosterPredictFromDense(
+                             booster, array.c_str(), config.c_str(),
+                             proxy.get(), &out.shape, &out.dim, &out.values),
+                         "XGBoosterPredictFromDense");
       });
 }
 
-int xgb_booster_predict_from_csr(xgb_booster_t handle, const uint64_t* indptr,
-                                 uint64_t n_indptr, const uint32_t* indices,
-                                 const float* values, uint64_t nnz,
-                                 uint64_t ncol, const float* base_margin,
-                                 uint64_t n_base_margin, const char* config,
-                                 uint64_t buffer_capacity, float* out_buffer,
-                                 uint64_t* out_shape, uint64_t* out_dim) {
-  if (!handle || !config) {
-    return invalid("xgb_booster_predict_from_csr");
+int xgb_booster_predict_from_csr(
+    xgb_booster_t handle, int output, uint64_t iteration_begin,
+    uint64_t iteration_end, const uint64_t* indptr, uint64_t n_indptr,
+    const uint32_t* indices, const float* values, uint64_t nnz, uint64_t ncol,
+    float missing, const float* base_margin, uint64_t n_base_margin,
+    uint64_t buffer_capacity, float* out_buffer, uint64_t* out_shape,
+    uint64_t* out_dim) {
+  const char* const where = "xgb_booster_predict_from_csr";
+  if (!handle) {
+    return invalid(where);
   }
   return predict_into(
-      "xgb_booster_predict_from_csr",
-      {buffer_capacity, out_buffer, out_shape, out_dim}, [&](Prediction& out) {
+      where, {buffer_capacity, out_buffer, out_shape, out_dim},
+      [&, booster = static_cast<BoosterHandle>(handle)](Prediction& out) {
         // XGBoost narrows ncol to 32 bits before it compares it with the
         // model's.
         const auto arrays = xgbcompat::checked_interfaces(
             {indptr, n_indptr, indices, values, nnz}, "ncol",
             static_cast<uint32_t>(ncol));
+        const std::string config = inplace_config(
+            booster, output, {iteration_begin, iteration_end}, missing);
         const auto proxy =
-            margin_proxy(base_margin, n_base_margin, n_indptr - 1);
+            margin_proxy(booster, {base_margin, n_base_margin}, n_indptr - 1);
         xgbcompat::check(
             XGBoosterPredictFromCSR(
-                static_cast<BoosterHandle>(handle), arrays.indptr.c_str(),
-                arrays.indices.c_str(), arrays.values.c_str(),
-                static_cast<bst_ulong>(ncol), config, proxy.get(), &out.shape,
-                &out.dim, &out.values),
+                booster, arrays.indptr.c_str(), arrays.indices.c_str(),
+                arrays.values.c_str(), static_cast<bst_ulong>(ncol),
+                config.c_str(), proxy.get(), &out.shape, &out.dim, &out.values),
             "XGBoosterPredictFromCSR");
       });
 }
 
-int xgb_booster_predict_from_columnar(xgb_booster_t handle, const char* values,
-                                      uint64_t nrow, const float* base_margin,
-                                      uint64_t n_base_margin,
-                                      const char* config,
-                                      uint64_t buffer_capacity,
-                                      float* out_buffer, uint64_t* out_shape,
-                                      uint64_t* out_dim) {
-  if (!handle || !values || !config) {
-    return invalid("xgb_booster_predict_from_columnar");
+int xgb_booster_predict_from_columnar(
+    xgb_booster_t handle, int output, uint64_t iteration_begin,
+    uint64_t iteration_end, const char* values, uint64_t nrow, float missing,
+    const float* base_margin, uint64_t n_base_margin, uint64_t buffer_capacity,
+    float* out_buffer, uint64_t* out_shape, uint64_t* out_dim) {
+  const char* const where = "xgb_booster_predict_from_columnar";
+  if (!handle || !values) {
+    return invalid(where);
   }
   return predict_into(
-      "xgb_booster_predict_from_columnar",
-      {buffer_capacity, out_buffer, out_shape, out_dim}, [&](Prediction& out) {
-        const auto proxy = margin_proxy(base_margin, n_base_margin, nrow);
+      where, {buffer_capacity, out_buffer, out_shape, out_dim},
+      [&, booster = static_cast<BoosterHandle>(handle)](Prediction& out) {
+        const std::string config = inplace_config(
+            booster, output, {iteration_begin, iteration_end}, missing);
+        const auto proxy =
+            margin_proxy(booster, {base_margin, n_base_margin}, nrow);
         xgbcompat::check(XGBoosterPredictFromColumnar(
-                             static_cast<BoosterHandle>(handle), values, config,
-                             proxy.get(), &out.shape, &out.dim, &out.values),
+                             booster, values, config.c_str(), proxy.get(),
+                             &out.shape, &out.dim, &out.values),
                          "XGBoosterPredictFromColumnar");
       });
 }

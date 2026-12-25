@@ -8,7 +8,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in ffi/unsafe
-                    -> _float _fun _int _pointer _string/utf-8 _uint32 _uint64 _uintptr
+                    -> _float _fun _int _pointer _uint32 _uint64 _uintptr
                     cast make-ctype memcpy void/reference-sink)
            (only-in ffi/unsafe/vm vm-eval)
            ffi/vector
@@ -17,7 +17,8 @@
            "../foreign.rkt"
            (only-in "../foreign/raw.rkt" xgb-dmatrix-get-data-as-csr/raw)
            (only-in "../foreign/raw/booster.rkt" _Booster)
-           (only-in "../foreign/raw/library.rkt" define-xgb))
+           (only-in "../foreign/raw/library.rkt" define-xgb)
+           (only-in "fixtures.rkt" prediction-as))
 
   ;; A block of 2 MiB or more moves only at its first collection, which its own
   ;; allocation triggers unless `trip-bytes` is this large.
@@ -41,20 +42,16 @@
     (call-with-trip-bytes trip-bytes thunk)
     (kill-thread collector))
 
-  (define (copy-f32 v)
-    (define new (make-f32vector (f32vector-length v)))
-    (memcpy (f32vector->cpointer new) (f32vector->cpointer v) (f32vector-length v) _float)
-    new)
+  (define-syntax-parse-rule (define-copy copy:id make:id length:id ->cpointer:id _element:id)
+    (define (copy v)
+      (define n (length v))
+      (define new (make n))
+      (memcpy (->cpointer new) (->cpointer v) n _element)
+      new))
 
-  (define (copy-u32 v)
-    (define new (make-u32vector (u32vector-length v)))
-    (memcpy (u32vector->cpointer new) (u32vector->cpointer v) (u32vector-length v) _uint32)
-    new)
-
-  (define (copy-u64 v)
-    (define new (make-u64vector (u64vector-length v)))
-    (memcpy (u64vector->cpointer new) (u64vector->cpointer v) (u64vector-length v) _uint64)
-    new)
+  (define-copy copy-f32 make-f32vector f32vector-length f32vector->cpointer _float)
+  (define-copy copy-u32 make-u32vector u32vector-length u32vector->cpointer _uint32)
+  (define-copy copy-u64 make-u64vector u64vector-length u64vector->cpointer _uint64)
 
   (define (f32-bytes v)
     (define bs (make-bytes (* 4 (f32vector-length v))))
@@ -74,7 +71,7 @@
     (memcpy bs (u32vector->cpointer indices) (bytes-length bs))
     (list (dmatrix-ncol dm) bs (f32-bytes data)))
 
-  ;; `outputs` margins and gradients for each of `nrow` rows of 2 features.
+  ;; At least `times` rounds, and more until a vector has moved.
   (define (check-everything #:rows nrow #:outputs outputs #:times times #:trip-bytes trip-bytes)
     (define entries (* 2 nrow))
     (define cells (make-f32vector entries))
@@ -112,36 +109,37 @@
       (booster-update-one-iter! b 0 dm)
       (values b dm))
     (define-values (b _dm) (make-booster))
-    (define-syntax-parse-rule (prediction call:expr) ;; noqa
-      (let-values ([(predictions shape) call])
-        (list (f32-bytes predictions) shape)))
-
     (define calls
       (hash
        "in-place dense"
        (lambda ()
-         (prediction (booster-predict-from-dense b (copy-f32 cells) nrow 2)))
+         (prediction-as f32-bytes
+                        (booster-predict-from-dense b (copy-f32 cells) nrow 2)))
        "in-place dense with a margin"
        (lambda ()
-         (prediction (booster-predict-from-dense b (copy-f32 cells) nrow 2
-                                                 #:base-margin (copy-f32 margin))))
+         (prediction-as f32-bytes
+                        (booster-predict-from-dense b (copy-f32 cells) nrow 2
+                                                    #:base-margin (copy-f32 margin))))
        "in-place CSR"
        (lambda ()
-         (prediction (booster-predict-from-csr b (copy-u64 row-starts) (copy-u32 column-of)
-                                               (copy-f32 cells) 2)))
+         (prediction-as f32-bytes
+                        (booster-predict-from-csr b (copy-u64 row-starts) (copy-u32 column-of)
+                                                  (copy-f32 cells) 2)))
        "in-place CSR with a margin"
        (lambda ()
-         (prediction (booster-predict-from-csr b (copy-u64 row-starts) (copy-u32 column-of)
-                                               (copy-f32 cells) 2
-                                               #:base-margin (copy-f32 margin))))
+         (prediction-as f32-bytes
+                        (booster-predict-from-csr b (copy-u64 row-starts) (copy-u32 column-of)
+                                                  (copy-f32 cells) 2
+                                                  #:base-margin (copy-f32 margin))))
        "in-place columnar with a margin"
        (lambda ()
          (define left (make-f32vector nrow))
          (define right (make-f32vector nrow))
          (memcpy (f32vector->cpointer left) (f32vector->cpointer by-column) nrow _float)
          (memcpy (f32vector->cpointer right) 0 (f32vector->cpointer by-column) nrow nrow _float)
-         (prediction (booster-predict-from-columnar b (list left right)
-                                                    #:base-margin (copy-f32 margin))))
+         (prediction-as f32-bytes
+                        (booster-predict-from-columnar b (list left right)
+                                                       #:base-margin (copy-f32 margin))))
        "a DMatrix from CSR"
        (lambda ()
          (contents (dmatrix-create-from-csr (copy-u64 row-starts) (copy-u32 column-of)
@@ -154,7 +152,7 @@
        (lambda ()
          (define-values (fresh dm) (make-booster))
          (booster-train-one-iter! fresh 1 dm (copy-f32 margin) (copy-f32 hessian))
-         (prediction (booster-predict fresh dm #:output 'margin)))))
+         (prediction-as f32-bytes (booster-predict fresh dm #:output 'margin)))))
 
     (define expected
       (for/hash ([(name call) (in-hash calls)])
@@ -163,7 +161,8 @@
     (call-with-busy-collector
      trip-bytes
      (lambda ()
-       (for* ([_ (in-range times)]
+       (for* ([round (in-range (* 20 times))]
+              #:break (and (>= round times) (positive? moves))
               [(name call) (in-hash calls)])
          (define witness (make-f32vector entries))
          (define old-address (address witness))
@@ -202,17 +201,18 @@
 
   (define-xgb predict-moved-csr
     (_fun _Booster
+          (_int = 0)
+          (_uint64 = 0)
+          (_uint64 = 0)
           (indptr : _u64-moved)
           (_uint64 = (u64vector-length indptr))
           _u32-moved
           (data : _f32-moved)
           (_uint64 = (f32vector-length data))
           (_uint64 = 2)
+          (_float = +nan.0)
           (margin : _f32-moved)
           (_uint64 = (f32vector-length margin))
-          (_string/utf-8 = (string-append "{\"type\":0,\"training\":false,\"iteration_begin\":0,"
-                                          "\"iteration_end\":0,\"strict_shape\":false,"
-                                          "\"missing\":NaN}"))
           (_uint64 = (f32vector-length out))
           (out : _f32vector)
           (_u64vector o 4)

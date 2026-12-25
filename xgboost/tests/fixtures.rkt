@@ -15,6 +15,7 @@
 (provide call-with-temporary-directory
          compile-stub!
          predicted
+         prediction-as
          put!
          stubs?
          write-program!)
@@ -25,6 +26,12 @@
 (define-syntax-parse-rule (predicted call:expr) ;; noqa
   (let-values ([(predictions _shape) call])
     predictions))
+
+;; A prediction of xgboost/foreign that `equal?` compares: its values, converted,
+;; and its shape.
+(define-syntax-parse-rule (prediction-as convert:expr call:expr) ;; noqa
+  (let-values ([(predictions shape) call])
+    (list (convert predictions) shape)))
 
 (define (call-with-temporary-directory proc)
   (define dir (make-temporary-directory "xgboost-test-~a"))

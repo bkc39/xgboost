@@ -9,7 +9,11 @@
            ffi/vector
            (only-in racket/math nan?)
            rackunit
-           (only-in "../foreign.rkt" dmatrix-create-from-csc dmatrix-create-from-csr)
+           (only-in racket/contract/combinator exn:fail:contract:blame?)
+           (only-in "../foreign.rkt"
+                    booster-predict-from-csr
+                    dmatrix-create-from-csc
+                    dmatrix-create-from-csr)
            "../main.rkt")
 
   ;; Each row: indptr, indices and values of a matrix of size 2 the other way,
@@ -20,7 +24,6 @@
       [(1 1 2) (0 1) (1.0 2.0) #rx"indptr\\[0\\] is 1, not 0"]
       [(0 1 3) (0 1) (1.0 2.0) #rx"indptr\\[2\\] is 3, but data has length 2"]
       [(0 1) (0 1) (1.0 2.0) #rx"indptr\\[1\\] is 1, but data has length 2"]
-      [(0 1 2) (0) (1.0 2.0) #rx"indices has length 1, but data has length 2"]
       [(0 1 2) (0 2) (1.0 2.0) #rx"indices\\[1\\] is 2, but (ncol|nrow) is 2"]
       [(0 1 2) (4294967295 1) (1.0 2.0) #rx"indices\\[0\\] is 4294967295, but (ncol|nrow) is 2"]))
 
@@ -55,6 +58,29 @@
     (check-refused 'booster-predict-from-csr
                    (lambda (indptr indices data)
                      (inplace-predict-csr booster indptr indices data 2))))
+
+  (test-case "indices and values of different lengths violate the contract"
+    (define-values (indptr indices data)
+      (values (u64vector 0 1 2) (u32vector 0) (f32vector 1.0 2.0)))
+    (define (blames-this-module? who problem)
+      (lambda (e)
+        (and (exn:fail:contract:blame? e)
+             (regexp-match? (format "^~a: .*~a.*blaming: [^\n]*sparse-input-test" who problem)
+                            (exn-message e)))))
+    (for ([(who use) (in-hash (hash 'csr->dmatrix (lambda () (csr->dmatrix indptr indices data 2))
+                                    'csc->dmatrix (lambda () (csc->dmatrix indptr indices data 2))
+                                    'inplace-predict-csr
+                                    (lambda ()
+                                      (inplace-predict-csr booster indptr indices data 2))))])
+      (check-exn (blames-this-module? who "indices has length 1, but values has length 2") use))
+    (for ([(who use)
+           (in-hash (hash 'dmatrix-create-from-csr
+                          (lambda () (dmatrix-create-from-csr indptr indices data 2))
+                          'dmatrix-create-from-csc
+                          (lambda () (dmatrix-create-from-csc indptr indices data 2))
+                          'booster-predict-from-csr
+                          (lambda () (booster-predict-from-csr booster indptr indices data 2))))])
+      (check-exn (blames-this-module? who "indices has length 1, but data has length 2") use)))
 
   (test-case "an empty indptr violates the contract"
     (define-values (indptr indices data) (values (u64vector) (u32vector) (f32vector)))

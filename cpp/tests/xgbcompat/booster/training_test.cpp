@@ -82,10 +82,7 @@ TEST(XgbBoosterTest, TrainOneIterTakesGradientsOfEveryOutput) {
   }
   const auto margins = [&] {
     return predicted(24, [&](auto... out) {
-      return xgb_booster_predict(b, dtrain,
-                                 "{\"type\":1,\"training\":false,"
-                                 "\"iteration_begin\":0,\"iteration_end\":0,"
-                                 "\"strict_shape\":false}",
+      return xgb_booster_predict(b, XGB_OUTPUT_MARGIN, 0, 0, dtrain, 0,
                                  out...);
     });
   };

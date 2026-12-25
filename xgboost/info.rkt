@@ -33,6 +33,7 @@
     ("tests/foreign-booster-test.rkt" 300)
     ("tests/foreign-collection-test.rkt" 300)
     ("tests/foreign-dmatrix-test.rkt" 300)
+    ("tests/foreign-prediction-test.rkt" 300)
     ("tests/foreign-safety-test.rkt" 300)
     ("tests/input-error-test.rkt" 300)
     ("tests/input-test.rkt" 300)

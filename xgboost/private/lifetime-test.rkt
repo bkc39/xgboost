@@ -5,6 +5,7 @@
            ffi/vector
            (only-in racket/file display-to-file file->lines)
            racket/list
+           (only-in racket/match match-define)
            (only-in racket/string string-prefix? string-split)
            rackunit
            (prefix-in ffi: "../foreign.rkt")
@@ -116,7 +117,8 @@
   (define (memory key)
     (for/first ([line (in-list (file->lines "/proc/self/status"))]
                 #:when (string-prefix? line key))
-      (string->number (cadr (string-split line)))))
+      (match-define (list* _ kib _) (string-split line))
+      (string->number kib)))
 
   (define (reset-peak-memory!)
     (and (file-exists? "/proc/self/clear_refs")

@@ -13,8 +13,7 @@
          "../raw/dmatrix.rkt"
          "../structs.rkt")
 
-(provide check-sparse-lengths
-         dmatrix-create-from-mat
+(provide dmatrix-create-from-mat
          dmatrix-create-from-uri
          dmatrix-create-from-dense-array-interface
          dmatrix-create-from-columnar-array-interface
@@ -59,17 +58,7 @@
     (dmatrix-create-from-dense-array-interface data-json
                                                (missing-config missing))))
 
-;; The shim is given one length, that of `data`, and checks the rest.
-(define (check-sparse-lengths who indices data)
-  (define n-indices (u32vector-length indices))
-  (define n-data (f32vector-length data))
-  (unless (= n-indices n-data)
-    (raise-arguments-error
-     who
-     (format "indices has length ~a, but data has length ~a" n-indices n-data))))
-
 (define (create-from-sparse who create indptr indices data size missing)
-  (check-sparse-lengths who indices data)
   (wrap-dmatrix
    (xgb-handle who (create indptr indices data size (missing-config missing)))))
 

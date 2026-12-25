@@ -17,6 +17,7 @@
            (only-in racket/generator generator yield)
            (only-in racket/list splitf-at)
            rackunit
+           (only-in threading ~>)
            (only-in "../core/dmatrix.rkt" dmatrix)
            "../foreign.rkt"
            (only-in (submod "../foreign.rkt" unsafe) booster-free! dmatrix-free!)
@@ -134,12 +135,13 @@
                        layout outputs where)
       (define-values (b dm)
         (if (= outputs 1) (make-regression-booster) (make-multiclass-booster)))
-      (define expected (f32vector->list (predicted (booster-predict b dm))))
+      (define expected (~> b (booster-predict dm) predicted f32vector->list))
       (check-equal? (length expected) (* outputs nrow))
       (define predict-in-place (hash-ref in-place-predictions layout))
-      (define got
-        (call-with-collection-in window (lambda () (predicted (predict-in-place b)))))
-      (check-equal? (f32vector->list got) expected)))
+      (check-equal? (~> (call-with-collection-in window
+                                                 (lambda () (predicted (predict-in-place b))))
+                        f32vector->list)
+                    expected)))
 
   (define dmatrix-constructors
     (hash "dense" (lambda () (dmatrix-create-from-dense (features) nrow 2))
@@ -401,7 +403,7 @@
 
   (test-case "a log callback may yield between a prediction's size probe and its retry"
     (define-values (b dm) (make-multiclass-booster))
-    (define expected (f32vector->list (predicted (booster-predict b dm))))
+    (define expected (~> b (booster-predict dm) predicted f32vector->list))
     (define predict
       (generator ()
         (call-with-log-callback
@@ -410,7 +412,10 @@
            (void))
          (lambda ()
            (queue-unused-line!)
-           (f32vector->list (predicted (booster-predict-from-dense b (features) nrow 2)))))))
+           (~> b
+               (booster-predict-from-dense (features) nrow 2)
+               predicted
+               f32vector->list)))))
     (check-equal? (predict) 'suspended)
     (for ([_ (in-range 200)])
       (dmatrix-create-from-mat (make-f32vector (* 2 nrow) 9.0) nrow 2))

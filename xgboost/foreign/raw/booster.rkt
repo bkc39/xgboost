@@ -8,6 +8,7 @@
 (require ffi/unsafe
          ffi/unsafe/alloc
          ffi/vector
+         syntax/parse/define
          "dmatrix.rkt"
          "library.rkt"
          "strings.rkt")
@@ -97,6 +98,10 @@
 (define _f32vector/null
   (make-ctype _pointer (lambda (v) (and v (f32vector->cpointer v))) #f))
 
+;; `_float` takes flonums only.
+(define _real
+  (make-ctype _float real->double-flonum #f))
+
 (define (length/null v)
   (if v (f32vector-length v) 0))
 
@@ -118,68 +123,53 @@
   (for/list ([i (in-range dim)])
     (u64vector-ref shape i)))
 
-;; rc=2: `buf` is smaller than the shape says, and untouched.
-(define-xgb xgb-booster-predict/raw
-  (_fun _Booster
-        _DMatrix
-        (config : _string/utf-8)
-        (_uint64 = (f32vector-length buf))
-        (buf : _f32vector)
-        (shape : (_u64vector o max-prediction-dim))
-        (dim : (_ptr o _uint64))
-        -> (rc : _int)
-        -> (values rc shape dim))
-  #:c-id xgb_booster_predict)
+(define _output
+  (_enum '(value margin contribs approx-contribs interactions approx-interactions leaf)))
 
-(define-xgb xgb-booster-predict-from-dense/raw
-  (_fun _Booster
-        (data : _f32vector)
-        (nrow : _uint64)
-        (ncol : _uint64)
-        (margin : _f32vector/null)
-        (_uint64 = (length/null margin))
-        (config : _string/utf-8)
-        (_uint64 = (f32vector-length buf))
-        (buf : _f32vector)
-        (shape : (_u64vector o max-prediction-dim))
-        (dim : (_ptr o _uint64))
-        -> (rc : _int)
-        -> (values rc shape dim))
-  #:c-id xgb_booster_predict_from_dense)
+;; Every predict function takes the booster, the output, the first round and the
+;; one after the last, its `input`s, and the vector for the predictions. rc=2:
+;; that vector is smaller than the shape says, and untouched.
+(define-syntax-parse-rule (define-predict name:id c-name:id input ...)
+  (define-xgb name
+    (_fun _Booster _output _uint64 _uint64
+          input ...
+          (_uint64 = (f32vector-length buf))
+          (buf : _f32vector)
+          (shape : (_u64vector o max-prediction-dim))
+          (dim : (_ptr o _uint64))
+          -> (rc : _int)
+          -> (values rc shape dim))
+    #:c-id c-name))
 
-(define-xgb xgb-booster-predict-from-csr/raw
-  (_fun _Booster
-        (indptr : _u64vector)
-        (_uint64 = (u64vector-length indptr))
-        (indices : _u32vector)
-        (data : _f32vector)
-        (_uint64 = (f32vector-length data))
-        (ncol : _uint64)
-        (margin : _f32vector/null)
-        (_uint64 = (length/null margin))
-        (config : _string/utf-8)
-        (_uint64 = (f32vector-length buf))
-        (buf : _f32vector)
-        (shape : (_u64vector o max-prediction-dim))
-        (dim : (_ptr o _uint64))
-        -> (rc : _int)
-        -> (values rc shape dim))
-  #:c-id xgb_booster_predict_from_csr)
+(define-predict xgb-booster-predict/raw xgb_booster_predict
+  _DMatrix
+  _bool)
 
-(define-xgb xgb-booster-predict-from-columnar/raw
-  (_fun _Booster
-        (columns-json : _string/utf-8)
-        (nrow : _uint64)
-        (margin : _f32vector/null)
-        (_uint64 = (length/null margin))
-        (config : _string/utf-8)
-        (_uint64 = (f32vector-length buf))
-        (buf : _f32vector)
-        (shape : (_u64vector o max-prediction-dim))
-        (dim : (_ptr o _uint64))
-        -> (rc : _int)
-        -> (values rc shape dim))
-  #:c-id xgb_booster_predict_from_columnar)
+(define-predict xgb-booster-predict-from-dense/raw xgb_booster_predict_from_dense
+  (data : _f32vector)
+  (nrow : _uint64)
+  (ncol : _uint64)
+  (missing : _real)
+  (margin : _f32vector/null)
+  (_uint64 = (length/null margin)))
+
+(define-predict xgb-booster-predict-from-csr/raw xgb_booster_predict_from_csr
+  (indptr : _u64vector)
+  (_uint64 = (u64vector-length indptr))
+  (indices : _u32vector)
+  (data : _f32vector)
+  (_uint64 = (f32vector-length data))
+  (ncol : _uint64)
+  (missing : _real)
+  (margin : _f32vector/null)
+  (_uint64 = (length/null margin)))
+
+(define-predict xgb-booster-predict-from-columnar/raw xgb_booster_predict_from_columnar
+  (columns-json : _string/utf-8)
+  (nrow : _uint64)
+  (missing : _real)
+  (margin : _f32vector/null)
+  (_uint64 = (length/null margin)))
 
 ;; Save/load model to/from a filesystem path.  XGBoost picks the format
 ;; from the extension (.json or .ubj recommended).

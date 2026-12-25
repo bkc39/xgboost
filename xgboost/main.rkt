@@ -46,11 +46,11 @@
 
 ;; The contract of a constructor of a DMatrix. `source` is what the per-row and
 ;; per-feature keywords must fit; it may use every `arg` and `option`.
-(define-syntax-parse-rule (constructor/c name:id ([arg:id arg/c:expr] ...)
+(define-syntax-parse-rule (constructor/c name:id ([arg:id arg/c:expr ...+] ...)
                                          (~seq keyword:keyword [option:id option/c:expr ...+]) ...
                                          #:source source:expr)
   (rename-contract
-   (->i ([arg arg/c] ...)
+   (->i ([arg arg/c ...] ...)
         ((~@ keyword [option option/c ...]) ...
          #:missing [|#:missing| missing/c]
          #:labels [|#:labels| (arg ... option ...) (row-values/c source)]
@@ -98,11 +98,11 @@
   (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
 
 ;; The contract of a function that predicts from the arguments `arg ...`.
-(define-syntax-parse-rule (predictor/c name:expr output/c:expr ([arg:id arg/c:expr] ...)
+(define-syntax-parse-rule (predictor/c name:expr output/c:expr ([arg:id arg/c:expr ...+] ...)
                                        (option ...)
                                        precondition ...)
   (rename-contract
-   (->i ([b booster?] [arg arg/c] ...)
+   (->i ([b booster?] [arg arg/c ...] ...)
         (option ...
          #:output [|#:output| output/c]
          #:iteration-end [|#:iteration-end| exact-nonnegative-integer?]
@@ -134,12 +134,14 @@
                   #:source (data-source X |#:ncol| |#:columns|))]
   [csr->dmatrix
    (constructor/c csr->dmatrix
-                  ([indptr indptr/c] [indices u32vector?] [values f32vector?]
+                  ([indptr indptr/c] [indices u32vector?]
+                   [values (indices) (entries/c indices)]
                    [ncol exact-positive-integer?])
                   #:source (buffer-source (sub1 (u64vector-length indptr)) ncol))]
   [csc->dmatrix
    (constructor/c csc->dmatrix
-                  ([indptr indptr/c] [indices u32vector?] [values f32vector?]
+                  ([indptr indptr/c] [indices u32vector?]
+                   [values (indices) (entries/c indices)]
                    [nrow exact-nonnegative-integer?])
                   #:source (buffer-source nrow (sub1 (u64vector-length indptr))))]
   [columns->dmatrix
@@ -217,7 +219,8 @@
   [inplace-predict (data-predictor/c 'inplace-predict data/c inplace-output/c)]
   [inplace-predict-csr
    (predictor/c 'inplace-predict-csr inplace-output/c
-                ([indptr indptr/c] [indices u32vector?] [values f32vector?]
+                ([indptr indptr/c] [indices u32vector?]
+                 [values (indices) (entries/c indices)]
                  [ncol exact-positive-integer?])
                 (#:missing [|#:missing| missing/c]))]
   [inplace-predict-columns

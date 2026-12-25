@@ -31,7 +31,11 @@ feature info, model dumps, and feature scores. CPU inplace prediction APIs
 support dense, CSR, and columnar inputs, with a base margin, for serving-style
 prediction without constructing a DMatrix first. Every prediction function
 there returns two values, the predictions row by row and the list of their
-dimensions, and takes the rounds to use as a pair, @racket[#:iteration-range].
+dimensions, and takes the rounds to use as a pair, @racket[#:iteration-range]:
+the first round and the one after the last, @racket[0] for the end of the model.
+A range without rounds is an error, except @racket['(0 . 0)], all of them; only
+values and margins may begin at a later round. A dart booster takes a base
+margin on a DMatrix only.
 Custom objective training is available by supplying gradient and Hessian
 vectors, with one number for each row and output, for one boosting iteration at
 a time.
@@ -556,7 +560,8 @@ By default, predictions are returned as a list. Pass @racket[#:as 'f32vector]
 to receive the Racket @racket[f32vector?] copied from XGBoost output.
 
 @racket[#:iteration-end] limits prediction to the first N boosting rounds;
-@racket[0] means all available rounds.
+@racket[0] means all available rounds. A number past the last round is an error,
+and for a gblinear booster, so is any other than all its rounds.
 }
 
 @defproc[(inplace-predict [booster booster?]

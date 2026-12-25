@@ -9,11 +9,15 @@ int xgbcompat_c_api_header_smoke(void) {
          xgb_dmatrix_create_from_csc(indptr, 1, NULL, NULL, 0, 1, NULL) ==
              NULL &&
          xgb_booster_train_one_iter(NULL, NULL, 0, NULL, NULL, 0, 1) == 1 &&
-         xgb_booster_predict(NULL, NULL, "{}", 0, NULL, shape, &dim) == 1 &&
-         xgb_booster_predict_from_dense(NULL, NULL, 0, 0, NULL, 0, "{}", 0,
-                                        NULL, shape, &dim) == 1 &&
-         xgb_booster_predict_from_csr(NULL, indptr, 1, NULL, NULL, 0, 1, NULL,
-                                      0, "{}", 0, NULL, shape, &dim) == 1 &&
-         xgb_booster_predict_from_columnar(NULL, "[]", 0, NULL, 0, "{}", 0,
-                                           NULL, shape, &dim) == 1;
+         xgb_booster_predict(NULL, XGB_OUTPUT_LEAF, 0, 0, NULL, 0, 0, NULL,
+                             shape, &dim) == 1 &&
+         xgb_booster_predict_from_dense(NULL, XGB_OUTPUT_VALUE, 0, 0, NULL, 0,
+                                        0, 0.0f, NULL, 0, 0, NULL, shape,
+                                        &dim) == 1 &&
+         xgb_booster_predict_from_csr(NULL, XGB_OUTPUT_VALUE, 0, 0, indptr, 1,
+                                      NULL, NULL, 0, 1, 0.0f, NULL, 0, 0, NULL,
+                                      shape, &dim) == 1 &&
+         xgb_booster_predict_from_columnar(NULL, XGB_OUTPUT_VALUE, 0, 0, "[]",
+                                           0, 0.0f, NULL, 0, 0, NULL, shape,
+                                           &dim) == 1;
 }
