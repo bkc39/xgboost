@@ -6,12 +6,12 @@
 ;; `*-from-csr`, and `*-from-columnar` variants are inplace-prediction APIs
 ;; that take buffers directly without constructing a DMatrix.
 
-(require ffi/unsafe
-         ffi/vector
+(require ffi/vector
          (only-in racket/match match-define)
          (only-in "../array-interface.rkt" columnar-array-interface with-array-interfaces)
          (only-in "../dmatrix/ops.rkt" dmatrix-nrow)
          "../error.rkt"
+         (only-in "../pointer.rkt" cblock->f32vector)
          "../raw/booster.rkt"
          (only-in "kept-predictions.rkt" follow-margin! use-predictions!)
          (only-in "output-widths.rkt" keep-output-width! learn-output-width! output-width))
@@ -33,26 +33,18 @@
     (if untrained
         (learn-output-width! who b output)
         (output-width b output)))
-  (define guess (max 1 (* rows width)))
-  (define buf (make-f32vector guess))
-  (define-values (rc shape) (attempt raw buf))
-  (define len (apply * shape))
-  (when (positive? rows)
-    (keep-output-width! b output (quotient len rows)))
-  (cond
-    [(and (= rc xgb-ok) (= len guess)) (values buf shape)]
-    [(= rc xgb-ok)
-     (define trimmed (make-f32vector len))
-     (memcpy (f32vector->cpointer trimmed) (f32vector->cpointer buf) len _float)
-     (values trimmed shape)]
-    [(and untrained (positive? (xgb-check who (xgb-booster-boosted-rounds/raw b))))
-     (error who "expected at most ~a values for each row, got a prediction of shape ~a" width shape)]
-    [else
-     (define buf2 (make-f32vector len))
-     (define-values (rc2 shape2) (attempt (or untrained raw) buf2))
-     (unless (and (= rc2 xgb-ok) (equal? shape2 shape))
-       (error who "expected a prediction of shape ~a, got ~a" shape shape2))
-     (values buf2 shape)]))
+  ;; The shape may change between two calls, so there are calls until one fits.
+  (let loop ([predict raw] [buf (make-f32vector (max 1 (* rows width)))])
+    (define-values (rc shape) (attempt predict buf))
+    (define len (apply * shape))
+    (when (positive? rows)
+      (keep-output-width! b output (quotient len rows)))
+    (cond
+      [(and (= rc xgb-ok) (= len (f32vector-length buf))) (values buf shape)]
+      [(= rc xgb-ok) (values (cblock->f32vector (f32vector->cpointer buf) len) shape)]
+      [(and untrained (positive? (xgb-check who (xgb-booster-boosted-rounds/raw b))))
+       (error who "expected at most ~a values for each row, got a prediction of shape ~a" width shape)]
+      [else (loop (or untrained raw) (make-f32vector len))])))
 
 (define (booster-predict h dmat
                          #:output [output 'value]

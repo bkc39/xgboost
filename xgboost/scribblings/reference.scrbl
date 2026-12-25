@@ -539,6 +539,8 @@ Hessian vectors. Both vectors must have one entry per row of
 With the gradients of an objective that fits its leaves, such as
 @racket["reg:absoluteerror"], a @racket["dart"] booster can train otherwise than
 @racket[booster-update-one-iter!] while it uses 64 or more DMatrices.
+Each counts once for every OS thread that uses it, training and evaluation sets
+included.
 }
 
 @section{Booster Attributes and Configuration}
