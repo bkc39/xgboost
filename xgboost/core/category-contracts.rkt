@@ -8,6 +8,7 @@
          (only-in racket/list check-duplicates)
          (only-in racket/match == match match-lambda)
          (only-in "categories.rkt" categories-attribute category-list? entry-name)
+         (only-in "estimator-attribute.rkt" estimator-attribute)
          (only-in "input-contracts.rkt" column-problem explained given)
          (only-in "input.rkt" code-limit column-name->string column-name? data-names named-data?))
 
@@ -30,6 +31,9 @@
                 (string-append "these are the categories that the model was trained with, and "
                                "another model's would give wrong codes; "
                                "booster-delete-attr! removes them")]
+               [(pregexp #px"^[^\0]*" (list (== estimator-attribute)))
+                (string-append "these are the classes and the missing marker that the model was "
+                               "fitted with; booster-delete-attr! removes them")]
                [(? string?) #f]
                [_ "expected a string"])))
 

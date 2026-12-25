@@ -22,6 +22,7 @@
          (only-in racket/list check-duplicates)
          (only-in racket/match match match-define match-lambda)
          (only-in "../foreign.rkt" booster? dmatrix-cols dmatrix-rows dmatrix?)
+         (only-in "booster.rkt" params->pairs)
          "input.rkt")
 
 (provide base-margin/c
@@ -30,17 +31,21 @@
          column-problem
          columns/c
          data-or-dmatrix/c
+         data-problem
          data-source
          data/c
          dataframe-column/c
          entries/c
          eval-history/c
+         eval-metric/c
          evals/c
          explained
          f32-columns/c
+         feature-count
          feature-names/c
          feature-types/c
          feature-weights/c
+         flat-problem
          given
          group/c
          hook/c
@@ -48,16 +53,17 @@
          input-agrees
          margin-rows-problem
          metric-fn/c
-         metric-name/c
          missing/c
          ncol/c
          needs-evals
          numbers/c
+         params-problem
          params/c
          rates/c
          raw-only/c
          row-values-problem
          row-values/c
+         source-X
          source-names
          source-rows
          trained/c
@@ -171,6 +177,11 @@
 (define missing/c
   (explained 'real? (lambda (v) (and (not (real? v)) "expected a real number"))))
 
+(define (flat-problem X ncol)
+  (and (flat? X)
+       (not (zero? (remainder (row-length X) ncol)))
+       (~a (row-length X) " values do not make rows of " ncol)))
+
 (define (ncol/c X)
   (explained 'ncol/c
              (lambda (ncol)
@@ -178,8 +189,7 @@
                  [(not ncol) #f]
                  [(not (flat? X)) "X is not a flat vector, so its number of columns is known"]
                  [(not (exact-positive-integer? ncol)) "expected a positive integer"]
-                 [(zero? (remainder (row-length X) ncol)) #f]
-                 [else (~a (row-length X) " values do not make rows of " ncol)]))))
+                 [else (flat-problem X ncol)]))))
 
 (define (column-problem names name)
   (cond
@@ -256,9 +266,9 @@
 (define (ids? v)
   (or (numbers? v) (u32vector? v)))
 
-(define (row-values-problem src v #:valid? [valid? numbers?])
+(define (row-values-problem src v #:valid? [valid? numbers?] #:optional? [optional? #t])
   (cond
-    [(not v) #f]
+    [(and optional? (not v)) #f]
     [(column-name? v) (column-problem (source-names src) v)]
     [(valid? v) (count-problem (numbers-length v) (source-rows src) "rows")]
     [else
@@ -328,6 +338,13 @@
       [else groups]))
   (explained 'weights/c (lambda (v) (weights-problem src n v))))
 
+;; used: the names of the columns that are not features.
+(define (feature-count src used)
+  (match-define (source X selected _rows width) src)
+  (if (source-names src)
+      (length (feature-names X selected used))
+      width))
+
 ;; Preconditions: #t, or a sentence about several arguments. The arguments that
 ;; may name a column, and those with an entry per feature, are by keyword.
 (define (agrees problem)
@@ -343,10 +360,7 @@
     (for/list ([(keyword v) (in-dict named)]
                #:when (column-name? v))
       (cons (column-name->string v) keyword)))
-  (define features
-    (if (source-names src)
-        (length (feature-names X selected (map car used)))
-        width))
+  (define features (feature-count src (map car used)))
   (define (selected-and-used)
     (for/or ([column (in-list (or selected '()))])
       (assoc (column-name->string column) used)))
@@ -404,12 +418,13 @@
                 (or (names-problem names) (ormap set-problem names sets))]
                [_ "expected a list of pairs of a name and an evaluation set"])))
 
-(define (needs-evals keyword v evals)
+(define (needs-evals keyword v evals [needed "an evaluation set in #:evals"])
   (agrees (and (given v)
                (null? (or (given evals) '()))
-               (~a keyword " needs an evaluation set in #:evals"))))
+               (~a keyword " needs " needed))))
 
 (define metric-name/c (or/c string? symbol?))
+(define eval-metric/c (or/c #f metric-name/c (non-empty-listof metric-name/c)))
 (define metric-score/c (cons/c string? real?))
 (define metric-fn/c
   (-> f32vector? dmatrix? (or/c metric-score/c (non-empty-listof metric-score/c))))
@@ -467,10 +482,9 @@
     [(list key value) (~a (~s entry) " is a list; write " (~s (cons key value)))]
     [_ (~a (~s entry) " is not a name paired with a string, symbol, number or boolean")]))
 
-(define params/c
-  (explained 'params/c
-             (match-lambda
-               [#f #f]
-               [(? hash? params) (ormap param-problem (hash->list params))]
-               [(? list? params) (ormap param-problem params)]
-               [_ "expected a hash or an association list"])))
+(define (params-problem params)
+  (if (or (not params) (hash? params) (list? params))
+      (ormap param-problem (params->pairs params))
+      "expected a hash or an association list"))
+
+(define params/c (explained 'params/c params-problem))

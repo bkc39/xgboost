@@ -49,6 +49,7 @@
          column-kind
          column-name->string
          column-name?
+         counted
          data-names
          data-rows
          data->dense
@@ -90,6 +91,10 @@
          (subject-who s)
          (string-append (subject-what s) " " problem)
          (append fields (subject-fields s))))
+
+;; "1 row", or "2 rows".
+(define (counted n one more)
+  (format "~a ~a" n (if (= n 1) one more)))
 
 (define (flat? v)
   (or (f32vector? v) (flvector? v)))
