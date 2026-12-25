@@ -39,9 +39,6 @@
                                          fields)
                                      #:encode 'all)))
 
-(define (read-flonum text)
-  (string->number text 10 'number-or-false 'decimal-as-inexact))
-
 (define (read-classes value)
   (define classes
     (match value
@@ -54,12 +51,12 @@
 
 (define (parse-estimator fields)
   (match fields
-    [(hash* ['version 1]
-            ['kind (? string? (app string->symbol kind))]
-            ['missing (? string? (app read-flonum (? flonum? missing)))])
+    [(hash* ['version 1] ['kind (? string? kind)] ['missing (? string? marker)])
+     (define missing (string->number marker 10 'number-or-false 'decimal-as-inexact))
      (define classes (read-classes (hash-ref fields 'classes #f)))
-     (and (or classes (not (eq? kind 'classifier)))
-          (estimator kind missing classes))]
+     (and (flonum? missing)
+          (or classes (not (equal? kind "classifier")))
+          (estimator (string->symbol kind) missing classes))]
     [_ #f]))
 
 (define (refuse-damaged who b)

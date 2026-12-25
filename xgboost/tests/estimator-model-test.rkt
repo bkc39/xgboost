@@ -46,7 +46,8 @@
                                       #:verbose-eval #f))
     (define scored (xgb-regressor-fit X numbers #:params quiet #:verbose-eval #f
                                       #:eval-set (list (cons X-test numbers-test))))
-    (check-equal? (booster-eval-history (booster-of marked)) (booster-eval-history (booster-of scored)))
+    (check-equal? (booster-eval-history (booster-of marked))
+                  (booster-eval-history (booster-of scored)))
     (define expected (xgb-regressor-predict plain X-test))
     (check-equal? (xgb-regressor-predict marked (mark X-test -999)) expected)
     (for ([b (in-list (copies (booster-of marked)))])
@@ -121,8 +122,8 @@
   ;; ---- damage
 
   (define fitted (xgb-classifier-fit X labels #:params quiet))
-  (define text (booster-attr (booster-of fitted) key))
-  (define fields (string->jsexpr text))
+  (define own-text (booster-attr (booster-of fitted) key))
+  (define fields (string->jsexpr own-text))
 
   (define (with-attribute text)
     (define b (model-bytes->booster (booster->model-bytes (booster-of fitted))))
@@ -138,8 +139,8 @@
                           'classes (hasheq 'type "string" 'values classes)))
     (define accents (xgb-classifier-fit X (relabel '("à" "é" "λ")) #:params quiet))
     (check-true (regexp-match? #px"^[ -~]*$" (booster-attr (booster-of accents) key)))
-    (check-equal? (xgb-classifier-result-classes (booster->xgb-classifier-result (with-attribute text)))
-                  classes))
+    (define again (booster->xgb-classifier-result (with-attribute own-text)))
+    (check-equal? (xgb-classifier-result-classes again) classes))
 
   (define damaged-fields
     (list (cons "no version" (hash-remove fields 'version))
@@ -162,14 +163,14 @@
           (cons "classes of another type" (with-classes #:type "integer" classes))
           (cons "integers as symbols" (with-classes #:type "symbol" '(0 1 2)))
           (cons "an unknown type" (with-classes #:type "float" classes))
-          (cons "a list" (list 1))))
+          (list "a list" 1)))
 
   (define damaged-texts
     (list (cons "nothing" "")
           (cons "no JSON" "classifier")
-          (cons "JSON that is cut" (substring text 0 (sub1 (string-length text))))
+          (cons "JSON that is cut" (substring own-text 0 (sub1 (string-length own-text))))
           (cons "JSON that is cut in an escape" "{\"kind\":\"\\u00")
-          (cons "two values" (string-append text " 1"))))
+          (cons "two values" (string-append own-text " 1"))))
 
   (test-case "a damaged attribute is refused"
     (for ([(damage value)
@@ -182,11 +183,11 @@
                  (booster->xgb-classifier-result (with-attribute value))))))
 
   (test-case "a program cannot set the attribute, and may delete it"
-    (define b (with-attribute text))
+    (define b (with-attribute own-text))
     (for ([own-key (in-list (list key (string-append key "\0more")))])
       (check-exn #rx"^booster-set-attr!: contract violation"
                  (lambda () (booster-set-attr! b own-key "{}"))))
-    (check-equal? (booster-attr b key) text)
+    (check-equal? (booster-attr b key) own-text)
     (booster-set-attr! b (string-append key "s") "note")
     (booster-delete-attr! b key)
     (check-equal? (xgb-classifier-result-classes (booster->xgb-classifier-result b)) '(0 1 2)))

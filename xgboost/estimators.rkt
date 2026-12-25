@@ -15,11 +15,12 @@
          "core/estimator.rkt"
          "core/hyperparameters.rkt"
          "core/input-contracts.rkt"
+         "core/parameter-table.rkt"
          (only-in "core/input.rkt" used-columns)
          (only-in "foreign.rkt" booster?))
 
 ;; An argument is named after its keyword, as in main.rkt.
-(define-syntax-parse-rule (params/c name:id table:parameter-table)
+(define-syntax-parse-rule (params/c name:id table:table-of-parameters)
   (rename-contract
    (->i ()
         ((~@ table.keyword [table.argument (hyperparameter/c table 'table.key)]) ...
@@ -29,7 +30,7 @@
 
 ;; target/c: a function from the training data to the contract of `y`; target-problem: one of
 ;; that data and the `y` of an evaluation set.
-(define-syntax-parse-rule (fit/c name:id table:parameter-table
+(define-syntax-parse-rule (fit/c name:id table:table-of-parameters
                                  #:target target/c:expr
                                  #:eval-target target-problem:expr
                                  #:result result/c:expr)

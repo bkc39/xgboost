@@ -23,7 +23,8 @@
   (define rows '((1.0 0.5) (2.0 1.5) (3.0 0.0) (4.0 2.0)))
   (define ys '(1.0 2.0 3.0 4.0))
   (define words '("a" "b" "a" "b"))
-  (define table (dataset-table '("u" "v" "w") '((1.0 2.0 3.0 4.0) (0.5 1.5 0.0 2.0) ("a" "b" "a" "b"))))
+  (define table
+    (dataset-table '("u" "v" "w") '((1.0 2.0 3.0 4.0) (0.5 1.5 0.0 2.0) ("a" "b" "a" "b"))))
 
   (define-syntax-parse-rule (check-both (pattern ...) argument ...)
     (begin
@@ -39,7 +40,8 @@
              (xgb-regressor-fit (make-f32vector 4 1.0) ys)))
 
   (test-case "y has one number for each row"
-    (refused contract xgb-regressor-fit ("the y argument of" "3" "4") (xgb-regressor-fit rows '(1 2 3)))
+    (refused contract xgb-regressor-fit ("the y argument of" "3" "4")
+             (xgb-regressor-fit rows '(1 2 3)))
     (refused contract xgb-regressor-fit ("the y argument of") (xgb-regressor-fit rows #f))
     (refused contract xgb-regressor-fit ("the y argument of" "\"z\"") (xgb-regressor-fit table "z"))
     (refused contract xgb-regressor-fit ("the y argument of") (xgb-regressor-fit rows "u"))
@@ -111,10 +113,10 @@
              ("#:eval-set does not have the model's number of features" "features: 2" "columns: 1"
               "evaluation set: \"validation_0\"")
              (xgb-regressor-fit rows ys #:eval-set (list (cons '((1.0) (2.0)) '(1 2)))))
+    (define pink (columns->table '(("color" "pink") ("size" 1.0))))
     (refused read xgb-regressor-fit ("#:eval-set" "evaluation set: \"validation_0\"" "pink")
              (xgb-regressor-fit (columns->table toy) toy-labels #:categorical #t
-                                #:eval-set (list (cons (columns->table '(("color" "pink") ("size" 1.0)))
-                                                       '(1.0))))))
+                                #:eval-set (list (cons pink '(1.0))))))
 
   (test-case "weights for each evaluation set"
     (define sets (list (cons rows ys) (cons rows ys)))
@@ -140,16 +142,18 @@
     (check-both ("the #:missing argument of") #:missing "none"))
 
   (test-case "what is said once cannot be said in two places"
-    (refused contract xgb-regressor-fit ("the #:params argument of" "learning-rate is there twice, as eta and learning_rate")
+    (refused contract xgb-regressor-fit
+             ("the #:params argument of" "learning-rate is there twice, as eta and learning_rate")
              (xgb-regressor-fit rows ys #:params '((eta . 0.1) (learning_rate . 0.1))))
-    (refused contract xgb-classifier-params ("reg-lambda is there twice, as reg-lambda and reg_lambda")
+    (refused contract xgb-classifier-params
+             ("reg-lambda is there twice, as reg-lambda and reg_lambda")
              (xgb-classifier-params #:params '((reg-lambda . 1) ("reg_lambda" . 1))))
     (refused contract xgb-regressor-params ("max-leaves is there twice, as max_leaves and max-leaves")
              (xgb-regressor-params #:params '((max_leaves . 1) (max-leaves . 1))))
     (for ([(key sentence)
            (in-dict
             '((eval_metric . "eval_metric is not a hyperparameter here; use #:eval-metric")
-              (early-stopping-rounds . "early_stopping_rounds is not a hyperparameter here; use #:early-stopping-rounds")
+              (early-stopping-rounds . "not a hyperparameter here; use #:early-stopping-rounds")
               (num_class . "num_class ")))])
       (define params (list (cons key 3)))
       (refused contract xgb-regressor-fit ("the #:params argument of" sentence)
@@ -216,7 +220,8 @@
     (define lines '())
     (dynamic-wind
       (lambda () (xgboost-register-log-callback! (lambda (line) (set! lines (cons line lines)))))
-      (lambda () (xgb-regressor-fit rows ys #:n-estimators 1 #:params '((max_dept . 3) (verbosity . 1))))
+      (lambda ()
+        (xgb-regressor-fit rows ys #:n-estimators 1 #:params '((max_dept . 3) (verbosity . 1))))
       (lambda () (xgboost-register-log-callback! #f)))
     (check-true (ormap (lambda (line) (regexp-match? #rx"max_dept.*not used" line)) lines)))
 
@@ -225,7 +230,8 @@
                (lambda () (xgb-regressor-fit rows ys #:objective "reg:nothing")))
     (check-exn #rx"^xgb-regressor-fit: .*nothing"
                (lambda ()
-                 (xgb-regressor-fit rows ys #:eval-metric "nothing" #:eval-set (list (cons rows ys)))))
+                 (xgb-regressor-fit rows ys #:eval-metric "nothing"
+                                    #:eval-set (list (cons rows ys)))))
     (check-exn #rx"^booster->xgb-regressor-result: "
                (lambda () (booster->xgb-regressor-result (booster)))))
 

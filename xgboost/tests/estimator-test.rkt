@@ -130,21 +130,21 @@
     (check-equal? (xgb-regressor-predict by-hash X-test) (xgb-regressor-predict by-keywords X-test)))
 
   (test-case "a keyword wins over #:params, and #:params over a default"
-    (define (merged #:random-state [random-state 9] . params)
-      (xgb-regressor-params #:random-state random-state #:learning-rate 0.4 #:max-depth #f
-                            #:params params))
-    (define params (merged '(eta . 0.1) '(max_depth . 9) '(lambda . 3) '(n-estimators . 4)))
+    (define params
+      (xgb-regressor-params #:learning-rate 0.4 #:max-depth #f #:random-state 0
+                            #:params '((eta . 0.1) (max_depth . 9) ("lambda" . 3) (n-estimators . 4)
+                                                   (seed . 5))))
     (check-equal? (hash-ref params 'learning-rate) 0.4)
     (check-equal? (hash-ref params 'max-depth) #f)
     (check-equal? (hash-ref params 'reg-lambda) 3)
     (check-equal? (hash-ref params 'n-estimators) 4)
     (check-false (hash-has-key? params 'eta))
-    (check-equal? (hash-ref (merged #:random-state 0 '(seed . 5)) 'random-state) 0)
+    (check-equal? (hash-ref params 'random-state) 0)
     (check-equal? (hash-ref (xgb-regressor-params #:params '((seed . 5))) 'random-state) 5)
     (define fitted
       (xgb-regressor-fit X numbers #:learning-rate 0.4 #:n-estimators 1
                          #:params '((eta . 0.1) (seed . 5) (min_split_loss . 0.5) (nthread . 1)
-                                                (alpha . 0.25) (lambda . 3))))
+                                                (alpha . 0.25) ("lambda" . 3))))
     (for ([(key value) (in-dict '((learning_rate . 0.4) (seed . 5) (gamma . 0.5) (nthread . 1)
                                                         (reg_alpha . 0.25) (reg_lambda . 3)))])
       (check-configured fitted key value)))
@@ -315,7 +315,7 @@
     (for/list ([number (in-list numbers-test)] [i (in-naturals)])
       (+ number (if (even? i) 0.6 -0.6))))
 
-  (define (fit-stopping #:params [params '()])
+  (define (fit-stopping . params)
     (xgb-regressor-fit X numbers
                        #:n-estimators 60
                        #:params params
@@ -332,7 +332,7 @@
     (check-not-equal? (xgb-regressor-predict fitted X-test) (predict b X-test)))
 
   (test-case "a gblinear model predicts with its last round"
-    (define fitted (fit-stopping #:params '((booster . gblinear) (eta . 1) (nthread . 1))))
+    (define fitted (fit-stopping '(booster . gblinear) '(eta . 1) '(nthread . 1)))
     (define b (booster-of fitted))
     (check-true (< (booster-best-iteration b) (sub1 (booster-boosted-rounds b))))
     (check-equal? (xgb-regressor-predict fitted X-test) (predict b X-test)))

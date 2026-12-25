@@ -74,8 +74,8 @@
                    #:labels (fixture-ref fixture field 'labels)
                    #:weights (fixture-weights fixture field)))))
 
-(define (fixture-params fixture)
-  (map (match-lambda [(list key value) (cons key value)]) (fixture-ref fixture 'params)))
+(define (fixture-params fixture [field 'params])
+  (map (match-lambda [(list key value) (cons key value)]) (fixture-ref fixture field)))
 
 (define (logistic-loss margins dm)
   (for/lists (_gradient _hessian)

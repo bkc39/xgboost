@@ -9,6 +9,7 @@
          (only-in racket/match match match-define)
          (only-in racket/set list->set set-member?)
          syntax/parse/define
+         (only-in "../foreign.rkt" dmatrix-cols)
          (only-in "booster.rkt"
                   booster-best-iteration
                   booster-boosted-rounds
@@ -31,8 +32,6 @@
          (only-in "features.rkt" check-width matrix-names model-names)
          (only-in "hyperparameters.rkt"
                   classifier-parameters
-                  define-with-parameters
-                  hyperparameters->params
                   ranking-objective?
                   regressor-parameters)
          (only-in "input.rkt"
@@ -45,15 +44,15 @@
                   row-values->f32vector
                   subject
                   used-columns)
+         (only-in "parameter-table.rkt" define-with-parameters hyperparameters->params)
          (only-in "predict.rkt" predict)
-         (only-in "train.rkt" evals-subject train)
-         (only-in "../foreign.rkt" dmatrix-cols))
+         (only-in "train.rkt" evals-subject train))
 
 (provide booster->xgb-classifier-result
          booster->xgb-regressor-result
          sent-params
          xgb-classifier-fit
-         xgb-classifier-params
+         xgb-classifier-params ;; noqa
          xgb-classifier-predict
          xgb-classifier-predict-proba
          xgb-classifier-result-booster
@@ -62,7 +61,7 @@
          xgb-classifier-result-n-features-in
          xgb-classifier-result?
          xgb-regressor-fit
-         xgb-regressor-params
+         xgb-regressor-params ;; noqa
          xgb-regressor-predict
          xgb-regressor-result-booster
          xgb-regressor-result-feature-importances
@@ -137,12 +136,12 @@
   (define classes
     (and (eq? kind 'classifier)
          (labels->classes (label-cells y X))))
-  (define (read-target s y X)
+  (define (read-target s target data)
     (if classes
-        (labels->codes s (label-cells y X) classes)
-        (row-values->f32vector s y X 'finite)))
-  (define (read-weights s weights X)
-    (and weights (row-values->f32vector s weights X 'nonnegative)))
+        (labels->codes s (label-cells target data) classes)
+        (row-values->f32vector s target data 'finite)))
+  (define (read-weights s weights data)
+    (and weights (row-values->f32vector s weights data 'nonnegative)))
   (define dtrain
     (dmatrix X
              #:ncol ncol
@@ -154,27 +153,27 @@
              #:labels (read-target (subject who "y" '()) y X)
              #:weights (read-weights (subject who "#:sample-weight" '()) sample-weight X)
              #:subject (subject who "X" '())))
-  (define (evaluation-set name X y weights)
+  (define (evaluation-set name data target weights)
     (define s (evals-subject who name))
     (define weights-subject (struct-copy subject s [what "#:sample-weight-eval-set"]))
     (define dm
-      (dmatrix X
-               #:ncol (and (flat? X) (dmatrix-cols dtrain))
-               #:columns (columns-by-name s (matrix-names dtrain) X)
+      (dmatrix data
+               #:ncol (and (flat? data) (dmatrix-cols dtrain))
+               #:columns (columns-by-name s (matrix-names dtrain) data)
                #:missing missing
                #:unseen-category unseen-category
                #:features (matrix-coding dtrain)
-               #:labels (read-target s y X)
-               #:weights (read-weights weights-subject weights X)
+               #:labels (read-target s target data)
+               #:weights (read-weights weights-subject weights data)
                #:subject s))
     (check-width s (dmatrix-cols dtrain) (dmatrix-cols dm))
     dm)
   (define evals
-    (for/list ([(X y) (in-dict eval-set)]
+    (for/list ([(data target) (in-dict eval-set)]
                [weights (in-list (or eval-weights (map (lambda (_) #f) eval-set)))]
                [i (in-naturals)])
       (define name (evaluation-set-name i))
-      (cons name (evaluation-set name X y weights))))
+      (cons name (evaluation-set name data target weights))))
   (define b
     (train dtrain
            #:params (sent-params params classes)

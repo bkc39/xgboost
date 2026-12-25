@@ -7,7 +7,6 @@
          (only-in racket/match match-define match-lambda)
          (only-in "classes.rkt" classes-problem label-cells labels->classes labels-problem)
          (only-in "evaluation.rkt" evaluation-set-name)
-         (only-in "hyperparameters.rkt" hyperparameters-problem)
          (only-in "input-contracts.rkt"
                   data-problem
                   data-source
@@ -18,7 +17,8 @@
                   row-values-problem
                   source-X
                   source-names)
-         (only-in "input.rkt" counted named-data?))
+         (only-in "input.rkt" counted named-data?)
+         (only-in "parameter-table.rkt" hyperparameters-problem))
 
 (provide classification-target/c
          estimator-params/c
@@ -78,7 +78,8 @@
                 (for/or ([X (in-list Xs)] [weights (in-list entries)] [i (in-naturals)])
                   (set-problem i (row-values-problem (data-source X features) weights)))]
                [(? list? entries)
-                (~a (if (= n 1) "there is " "there are ") (counted n "evaluation set" "evaluation sets")
+                (~a (if (= n 1) "there is " "there are ")
+                    (counted n "evaluation set" "evaluation sets")
                     ", but " (counted (length entries) "entry" "entries"))]
                [_ "expected a list of the weights of each evaluation set, or #f for one without"])))
 

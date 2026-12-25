@@ -6,15 +6,13 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in racket/dict dict-ref dict-remove in-dict)
-           (only-in racket/list filter-not flatten range remove-duplicates)
+           (only-in racket/list flatten range remove-duplicates second)
            (only-in racket/match match match-define)
            rackunit
            (only-in threading ~>)
            (only-in "../core/estimator.rkt" sent-params)
-           (only-in "../core/hyperparameters.rkt"
-                    classifier-parameters
-                    hyperparameters->params
-                    regressor-parameters)
+           (only-in "../core/hyperparameters.rkt" classifier-parameters regressor-parameters)
+           (only-in "../core/parameter-table.rkt" hyperparameters->params)
            "../main.rkt"
            "python-fixture.rkt")
 
@@ -39,7 +37,9 @@
 
   (define (hyperparameters fixture)
     (define others
-      (filter-not (lambda (param) (member (car param) keyword-names)) (fixture-params fixture)))
+      (for/list ([(name value) (in-dict (fixture-params fixture))]
+                 #:unless (member name keyword-names))
+        (cons name value)))
     (if (classifier? fixture)
         (xgb-classifier-params #:params others)
         (xgb-regressor-params #:params others)))
@@ -121,22 +121,23 @@
       ["seed" "random_state"]
       [name name]))
 
-  (define (check-sent expected hyperparameters classes)
+  (define (check-sent expected own classes)
     (define table (if classes classifier-parameters regressor-parameters))
     (define sent
       (for/hash ([(key value)
-                  (in-dict (sent-params (hyperparameters->params table hyperparameters) classes))])
+                  (in-dict (sent-params (hyperparameters->params table own) classes))])
         (values (python-name key) value)))
     (define python
       (for/fold ([params (hash "random_state" 0 "validate_parameters" #t)])
-                ([(key value) (in-dict (map (lambda (param) (apply cons param)) (fixture-ref expected 'sent)))]
+                ([(key value) (in-dict (fixture-params expected 'sent))]
                  #:unless (equal? key "eval_metric"))
         (hash-set params key value)))
     (check-equal? sent python)
-    (check-equal? (hash-ref hyperparameters 'n-estimators) (fixture-value expected 'rounds)))
+    (check-equal? (hash-ref own 'n-estimators) (fixture-value expected 'rounds)))
 
   (test-case "there is a fixture for each estimator"
-    (check-equal? (~> (map (lambda (each) (classifier? (cadr each))) fits) remove-duplicates length) 2))
+    (check-equal? (~> fits (map (lambda (each) (classifier? (second each))) _) remove-duplicates length)
+                  2))
 
   (for ([each (in-list fits)])
     (match-define (list name fixture result) each)
