@@ -1,8 +1,5 @@
 #lang racket/base
 
-;;   racket scripts/run-readme.rkt README.md
-;; Runs each Racket program of the file.
-
 (require (only-in racket/file
                   delete-directory/files
                   display-to-file

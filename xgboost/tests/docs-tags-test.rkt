@@ -51,7 +51,6 @@
 
   (define doc (dynamic-require manual 'doc))
 
-  ;; Racket warns on the error port about the name that every literate program has.
   (define tags
     (parameterize ([current-error-port (open-output-nowhere)])
       (define directory (make-temporary-directory))
