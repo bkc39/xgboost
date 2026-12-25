@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import xgboost as xgb
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -184,6 +185,40 @@ PREDICTION_CASES = [
 ]
 
 
+CATEGORICAL_TRAIN_ROWS = 150
+CATEGORICAL_ROWS = 12
+CATEGORICAL_ROUNDS = 6
+
+# In the order of pandas, which is that of code points.
+COLORS = ["", "10", "9", "Zinc", "blue", "red", "é"]
+SHAPES = ["cone", "cube", "ring"]
+ZIPS = [-5, 10, 20, 100]
+
+
+@dataclass(frozen=True)
+class CategoricalCase:
+    name: str
+    params: dict
+    # By column, its values, or None for numbers.
+    columns: dict
+    missing: float = 0.0
+    seed: int = 0
+
+
+CATEGORICAL_CASES = [
+    CategoricalCase(
+        "mixed",
+        SQUARED_ERROR,
+        {"color": COLORS, "size": None, "shape": SHAPES, "zip": ZIPS},
+        missing=0.1,
+    ),
+    # Fewer categories than the limit are split one by one, others into two sets.
+    CategoricalCase(
+        "onehot", {**SQUARED_ERROR, "max_cat_to_onehot": 5}, {"color": COLORS, "shape": SHAPES}
+    ),
+]
+
+
 NAN, INFINITY = math.nan, math.inf
 
 # metric, maximize (None: by the name), patience, min_delta, scores
@@ -241,24 +276,29 @@ def draw_folds(rng):
 
 
 def splits(booster):
-    """The feature, condition, default and children of each inner node."""
+    """The feature, condition, default and children of each inner node, and its categories."""
     learner = json.loads(booster.save_raw("json"))["learner"]
     model = learner["gradient_booster"]
     model = model.get("gbtree", model)["model"]
     fields = ["split_indices", "split_conditions", "default_left", "left_children", "right_children"]
     return [
-        [node for node in zip(*(tree[field] for field in fields)) if node[3] != -1]
+        (
+            [node for node in zip(*(tree[field] for field in fields)) if node[3] != -1],
+            [tree[field] for field in ("categories", "categories_nodes", "categories_sizes")],
+        )
         for tree in model["trees"]
     ]
 
 
-def refuse_fragile(params, x, y, weight, stopped_rounds, rng, earlier_rounds=0, **options):
+def refuse_fragile(
+    params, x, y, weight, stopped_rounds, rng, earlier_rounds=0, make=matrix, **options
+):
     """Another platform rounds differently; it must still choose the same splits."""
     rounds = max(ROUNDS, stopped_rounds)
     weight = np.ones(len(x)) if weight is None else weight
 
     def train(weight):
-        data = matrix(x, y, weight)
+        data = make(x, y, weight)
         earlier = xgb.train(params, data, earlier_rounds) if earlier_rounds else None
         return splits(xgb.train(params, data, rounds, xgb_model=earlier, **options))
 
@@ -650,6 +690,80 @@ def generate_prediction(case, version):
     ]
 
 
+def categorical_frame(values, categories):
+    """The columns as pandas has them; a value that is not a category becomes missing."""
+    return pd.DataFrame(
+        {
+            name: pd.Categorical(cells, categories=categories[name])
+            if name in categories
+            else cells
+            for name, cells in values.items()
+        }
+    )
+
+
+def categorical_matrix(frame, y, weight):
+    return xgb.DMatrix(frame, label=y, weight=weight, enable_categorical=True, nthread=1)
+
+
+def generate_categorical(case, version):
+    rng = np.random.default_rng(case.seed)
+
+    def draw_cells(values, rows):
+        cells = rng.choice(LEVELS, rows) if values is None else rng.choice(len(values), rows)
+        cells = [float(cell) if values is None else values[cell] for cell in cells]
+        return [NAN if gone else cell for cell, gone in zip(cells, rng.random(rows) < case.missing)]
+
+    def draw_columns(rows):
+        return {name: draw_cells(values, rows) for name, values in case.columns.items()}
+
+    def predict(columns):
+        return booster.predict(categorical_matrix(categorical_frame(columns, categories), None, None))
+
+    train = draw_columns(CATEGORICAL_TRAIN_ROWS)
+    # What pandas finds in the data, without being told.
+    categories = {
+        name: pd.Series(train[name], dtype=None if name != "zip" else "Int64")
+        .astype("category")
+        .cat.categories.tolist()
+        for name, values in case.columns.items()
+        if values is not None
+    }
+    effects = {
+        name: dict(zip(names, np.round(rng.normal(0, 2, len(names)), 2)))
+        for name, names in categories.items()
+    }
+    signal = sum(
+        np.array([effects[name].get(cell, 0) if name in effects else cell for cell in cells])
+        for name, cells in train.items()
+    )
+    y = np.round(np.nan_to_num(signal) + rng.normal(0, 0.5, CATEGORICAL_TRAIN_ROWS), 3)
+    params = {"max_depth": 3, "min_child_weight": 3.5, **case.params, "nthread": 1, "seed": 0}
+    frame = categorical_frame(train, categories)
+    booster = xgb.train(params, categorical_matrix(frame, y, None), CATEGORICAL_ROUNDS)
+    refuse_fragile(params, frame, y, None, CATEGORICAL_ROUNDS, rng, make=categorical_matrix)
+
+    test = draw_columns(CATEGORICAL_ROWS)
+    unseen = {**test, "color": ["mauve", *test["color"][1:-1], "Red"]}
+
+    def cells(columns):
+        return ([name, *values] for name, values in columns.items())
+
+    return [
+        ("case", case.name),
+        ("xgboost", version),
+        param_field(params),
+        ("rounds", CATEGORICAL_ROUNDS),
+        ("labels", *y.tolist()),
+        ("train", *cells(train)),
+        ("categories", *cells(categories)),
+        ("test", *cells(test)),
+        ("predictions", *predict(test).tolist()),
+        ("unseen", *cells(unseen)),
+        ("unseen-as-missing", *predict(unseen).tolist()),
+    ]
+
+
 def atom(value):
     if value is None:
         return "auto"
@@ -699,6 +813,7 @@ def main():
     for directory, cases, make in [
         (fixtures, CASES, generate),
         (fixtures / "predictions", PREDICTION_CASES, generate_prediction),
+        (fixtures / "categorical", CATEGORICAL_CASES, generate_categorical),
     ]:
         directory.mkdir(parents=True, exist_ok=True)
         stale = {file.stem for file in directory.glob("*.rktd")} - {case.name for case in cases}
