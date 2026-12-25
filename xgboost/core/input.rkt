@@ -23,22 +23,30 @@
          (only-in racket/flonum
                   ->fl
                   fl<
+                  fl<=
+                  fl=
                   flabs
+                  flfloor
                   flsingle
                   flvector-length
                   flvector-ref
                   flvector?
                   in-flvector)
+         (only-in racket/match match)
          (only-in racket/math infinite? nan?)
          (only-in racket/performance-hint define-inline)
          (only-in "../foreign/scan.rkt" f32vector-infinity-index))
 
-(provide (struct-out dense)
+(provide (struct-out coded)
+         (struct-out dense)
          (struct-out subject)
          cells->list
          check-columns
          check-values
+         code-limit
+         code?
          column-cells
+         column-kind
          column-name->string
          column-name?
          data-names
@@ -51,6 +59,7 @@
          integer-cells
          margins->f32vector
          missing->flonum
+         missing?
          name-problem
          named-data?
          numbers-length
@@ -64,8 +73,13 @@
          series->f32vector
          used-columns)
 
-;; values: a row-major f32vector; names, types: a list of strings, or #f.
-(struct dense (values nrow ncol names types))
+;; values: a row-major f32vector, in which NaN and `missing` are missing; names,
+;; types: a list of strings, or #f; categories: as a `coding` has them.
+(struct dense (values nrow ncol names types categories missing))
+
+;; A categorical column. codes: an f32vector, or #f where the cells are the codes;
+;; categories: a list in the order of the codes, or #f where none are known.
+(struct coded (codes categories))
 
 ;; What an error is about: the public function, its argument, and fields that
 ;; say more about the argument, as the name of an evaluation set.
@@ -157,7 +171,19 @@
       (ref X column)))
 
 (define integer-dtypes '(int8 int16 int32 int64 uint8 uint16 uint32 uint64))
-(define numeric-dtypes (append integer-dtypes '(float32 float64 boolean null)))
+
+;; What a type of a table's column, or a dtype of a series, means for a feature.
+(define (column-kind type)
+  (match type
+    [(or 'string 'categorical (cons 'enum _)) 'text]
+    [(? (lambda (name) (memq name (cons 'integer integer-dtypes)))) 'integer]
+    [(or 'real 'float32 'float64) 'real]
+    [(or 'missing 'null) 'missing]
+    ['boolean 'boolean]
+    [_ 'other]))
+
+(define (numeric? type)
+  (not (memq (column-kind type) '(text other))))
 
 ;; The least magnitude that rounds to an infinite 32-bit float.
 (define f32-overflow (->fl (* (- (expt 2 25) 1) (expt 2 103))))
@@ -198,6 +224,12 @@
     [(u32vector? cells) (u32vector->list cells)]
     [else (for/list ([cell (in-flvector cells)]) cell)]))
 
+;; XGBoost's codes of categories.
+(define code-limit (expt 2 24))
+
+(define (code? x)
+  (and (fl<= 0.0 x) (fl< x (->fl code-limit)) (fl= x (flfloor x))))
+
 ;; Data with infinities is legal where they are what is missing.
 (define (infinities-missing? missing)
   (infinite? (missing->flonum missing)))
@@ -220,9 +252,16 @@
                       column
                       missing)))
 
-(define (data->dense s X #:ncol ncol #:columns columns #:exclude excluded #:missing missing)
+;; code-column: (index name cells type) -> a `coded`, or #f for a column of numbers.
+(define (data->dense s X
+                     #:ncol ncol
+                     #:columns columns
+                     #:exclude excluded
+                     #:missing missing
+                     #:code-column code-column)
   (cond
-    [(named-data? X) (named-data->dense s X (feature-names X columns excluded) missing)]
+    [(named-data? X)
+     (named-data->dense s X (feature-names X columns excluded) missing code-column)]
     [(flat? X) (flat->dense s X ncol missing)]
     [else (rows->dense s X missing)]))
 
@@ -254,14 +293,14 @@
        (define write! (feature-writer out missing refuse-cell))
        (for-each-cell (lambda (i cell) (write! i (quotient i ncol) (remainder i ncol) cell)) X)
        out]))
-  (dense values (data-rows X ncol) ncol #f #f))
+  (dense values (data-rows X ncol) ncol #f #f '() (missing->flonum missing)))
 
 (define (rows->dense s X missing)
   (define nrow (row-length X))
   (define ncol (row-length (first-row X)))
   (define out (make-f32vector (* nrow ncol)))
   (for-each-cell-of-rows (feature-writer out missing (refuse-cell-of s)) s X ncol)
-  (dense out nrow ncol #f #f))
+  (dense out nrow ncol #f #f '() (missing->flonum missing)))
 
 ;; proc: (index row column cell) -> any, the index row-major.
 (define (for-each-cell-of-rows proc s rows ncol)
@@ -274,51 +313,78 @@
                    (for-each-cell (lambda (j cell) (proc (+ start j) i j cell)) row))
                  rows))
 
-(define (refuse-column s name type)
-  (refuse s "has a column that is not numeric" "column" name "type" type))
-
-(define (feature-cells s X name)
-  (define cells (column-cells X name))
+(define (numeric-cells s name cells type)
   (cond
-    [(series? cells) (numeric-series->f64vector s cells #:name name)]
-    [(eq? (cells-type cells) 'string) (refuse-column s name 'string)]
+    [(not (numeric? type))
+     (refuse s "has a column that is not numeric" "column" name "type" type)]
+    [(series? cells) (series->f64vector cells)]
     [else cells]))
 
-(define (numeric-series->f64vector s series #:name [name #f])
+(define (numeric-series->f64vector s series)
   (define type (dtype series))
-  (cond
-    [(memq type numeric-dtypes) (series->f64vector series)]
-    [name (refuse-column s name type)]
-    [else (refuse s "is not numeric" "type" type)]))
+  (if (numeric? type)
+      (series->f64vector series)
+      (refuse s "is not numeric" "type" type)))
 
 ;; A table's column has strings or numbers; an integer may stand among reals.
 (define (cells-type cells)
   (define cell (for/first ([cell (in-vector cells)] #:unless (missing? cell)) cell))
   (cond
+    [(not cell) 'missing]
     [(string? cell) 'string]
     [(and (exact-integer? cell)
           (for/and ([cell (in-vector cells)]) (or (exact-integer? cell) (missing? cell))))
      'integer]
     [else 'real]))
 
-(define (feature-type X name)
-  (define cells (column-cells X name))
-  (define type (if (series? cells) (dtype cells) (cells-type cells)))
-  (cond
-    [(eq? type 'boolean) "i"]
-    [(memq type (cons 'integer integer-dtypes)) "int"]
+(define (number-type type)
+  (case (column-kind type)
+    [(boolean) "i"]
+    [(integer) "int"]
     [else "float"]))
 
-(define (named-data->dense s X names missing)
+(define (named-data->dense s X names missing code-column)
   (define nrow (data-rows X #f))
   (define ncol (length names))
   (define out (make-f32vector (* nrow ncol)))
   (define write! (feature-writer out missing (refuse-cell-of s)))
-  (for ([name (in-list names)]
-        [j (in-naturals)])
+  (define (write-numbers! j name cells type)
     (for-each-cell (lambda (i cell) (write! (+ (* i ncol) j) i name cell))
-                   (feature-cells s X name)))
-  (dense out nrow ncol names (for/list ([name (in-list names)]) (feature-type X name))))
+                   (numeric-cells s name cells type)))
+  (define (write-codes! j codes)
+    (for ([i (in-range nrow)])
+      (f32vector-set! out (+ (* i ncol) j) (f32vector-ref codes i))))
+  (define types+categories
+    (for/list ([name (in-list names)]
+               [j (in-naturals)])
+      (define cells (column-cells X name))
+      (define type (if (series? cells) (dtype cells) (cells-type cells)))
+      (match (code-column j name cells type)
+        [(coded (? values codes) categories)
+         (write-codes! j codes)
+         (cons "c" categories)]
+        [column
+         (write-numbers! j name cells type)
+         (cons (if column "c" (number-type type)) #f)])))
+  (define categories
+    (for/list ([entry (in-list types+categories)]
+               [j (in-naturals)]
+               #:when (cdr entry))
+      (cons j (cdr entry))))
+  (define marker (missing->flonum missing))
+  (define hides? (and (pair? categories) (code? marker)))
+  (when hides?
+    (hide-missing! out nrow ncol categories marker))
+  (dense out nrow ncol names (map car types+categories) categories (if hides? +nan.0 marker)))
+
+;; XGBoost would take the code that equals `marker` for a missing cell, so NaN takes
+;; the place of `marker` in the columns that are not coded.
+(define (hide-missing! values nrow ncol categories marker)
+  (for* ([j (in-range ncol)]
+         #:unless (assv j categories)
+         [at (in-range j (* nrow ncol) ncol)])
+    (when (fl= (f32vector-ref values at) marker)
+      (f32vector-set! values at +nan.0))))
 
 (define (float-cells s v X)
   (define cells (if (column-name? v) (column-cells X v) v))

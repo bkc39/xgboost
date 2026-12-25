@@ -15,6 +15,7 @@
          (only-in "../foreign/structs.rkt" booster-impl-log set-booster-impl-log!)
          (only-in "booster.rkt" booster-boosted-rounds booster-kind booster-set-param!)
          "callback.rkt"
+         (only-in "categories.rkt" matrix-coding model-coding uncoded)
          "dmatrix.rkt"
          "evaluation.rkt"
          "features.rkt"
@@ -44,15 +45,20 @@
       (for/list ([metric (in-list metrics)]) (cons 'eval_metric metric))
       (maybe-param 'eval_metric metrics)))
 
-(define (evaluation-set s data labels weights columns missing)
-  (if (foreign:dmatrix? data)
-      data
-      (dmatrix data
-               #:labels labels
-               #:weights weights
-               #:columns columns
-               #:missing missing
-               #:subject s)))
+;; A table is read as the training data was.
+(define (evaluation-set s data dtrain labels weights columns missing unseen-category)
+  (cond
+    [(foreign:dmatrix? data) data]
+    [else
+     (check-names s (matrix-names dtrain) (feature-names data columns (used-columns labels weights)))
+     (dmatrix data
+              #:labels labels
+              #:weights weights
+              #:columns columns
+              #:missing missing
+              #:unseen-category unseen-category
+              #:features (matrix-coding dtrain)
+              #:subject s)]))
 
 (define (evals-subject who name)
   (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
@@ -81,6 +87,19 @@
                            "reason" (~> e exn-message reason unquoted-printing-string)))
   (with-handlers ([exn:fail? refuse-start])
     (load!)))
+
+;; What the model of #:from says of the features of raw data to go on with.
+(define (features-to-continue s from X labels weights columns)
+  (define model
+    (cond
+      [(foreign:booster? from) from]
+      [else
+       (define loaded (foreign:booster-create))
+       (load-start! loaded from)
+       loaded]))
+  (when (named-data? X)
+    (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
+  (model-coding 'train model))
 
 ;; XGBoost makes a booster of another kind anew, without the rounds that it has.
 (define (call-keeping-rounds b set-params!)
@@ -129,6 +148,8 @@
                #:columns [columns #f]
                #:ncol [ncol #f]
                #:missing [missing +nan.0]
+               #:categorical [categorical #f]
+               #:unseen-category [unseen-category 'error]
                #:params [params '()]
                #:rounds [rounds 10]
                #:evals [evals '()]
@@ -155,6 +176,11 @@
                  #:columns columns
                  #:ncol ncol
                  #:missing missing
+                 #:categorical categorical
+                 #:unseen-category unseen-category
+                 #:features (if from
+                                (features-to-continue s from X labels weights columns)
+                                uncoded)
                  #:subject s)))
   (match-define (list (cons eval-names eval-data) ...) evals) ;; noqa
   (define eval-subjects
@@ -163,7 +189,7 @@
   (define eval-sets
     (for/list ([set-subject (in-list eval-subjects)]
                [data (in-list eval-data)])
-      (evaluation-set set-subject data labels weights columns missing)))
+      (evaluation-set set-subject data dtrain labels weights columns missing unseen-category)))
   (define b (foreign:booster-create (cons dtrain eval-sets)))
   (when from
     (load-start! b from))

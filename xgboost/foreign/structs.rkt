@@ -10,8 +10,9 @@
 ;; The cpointer is the first field, so prop:cpointer 0 makes the struct
 ;; itself stand in for the cpointer.  The struct retains additional Racket
 ;; data:
-;;   dmatrix:  cached row/col counts (avoids a C round-trip per query), and
-;;             how often its base margin was set.
+;;   dmatrix:  cached row/col counts (avoids a C round-trip per query), how
+;;             often its base margin was set, and the categories of its columns
+;;             of text, as core/categories.rkt has them.
 ;;   booster:  the list of DMatrix wrappers passed at creation time.  XGBoost
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
@@ -58,7 +59,9 @@
          wrap-booster
          booster-free!)
 
-(struct dmatrix-impl (handle rows cols [margin-changes #:auto #:mutable])
+(struct dmatrix-impl (handle rows cols
+                             [categories #:mutable]
+                             [margin-changes #:auto #:mutable])
   #:auto-value 0
   #:reflection-name 'dmatrix
   #:property prop:cpointer 0
@@ -78,7 +81,8 @@
 (define (wrap-dmatrix h)
   (dmatrix-impl h
                 (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-row/raw h))
-                (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-col/raw h))))
+                (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-col/raw h))
+                '()))
 
 (define (dmatrix-free! dm)
   (define h (dmatrix-handle dm))

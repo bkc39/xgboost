@@ -27,6 +27,9 @@
 
 (define test-timeouts
   '(("tests/callback-test.rkt" 300)
+    ("tests/categorical-error-test.rkt" 300)
+    ("tests/categorical-test.rkt" 300)
+    ("tests/categorical-training-test.rkt" 300)
     ("tests/continue-test.rkt" 300)
     ("tests/core-test.rkt" 300)
     ("tests/cuda-driver-test.rkt" 300)

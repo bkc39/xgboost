@@ -122,7 +122,9 @@ scores by round, lines as Python prints them, the best iteration with its attrib
 metrics, custom objectives and scheduled learning rates, as Python XGBoost gives them.
 `python-test.rkt` compares every file there. `python/predictions/` holds a small model's
 training data, and the shape and values of each of its outputs, of ranges of its rounds
-and from a base margin, for `prediction-shape-test.rkt`. `python/other/` holds results of
+and from a base margin, for `prediction-shape-test.rkt`. `python/categorical/` holds tables
+with text and integer categories, as columns, and what Python predicts for them from
+pandas categoricals, for `categorical-test.rkt`. `python/other/` holds results of
 another shape: `stopping.rktd` has scripted scores, and where Python's early stopping
 ends them, for `training-test.rkt`. No test or CI job needs Python. The files ship in the
 package, as every test does. To write them again, from the repository root on
@@ -168,9 +170,12 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/info.rkt` - package metadata and native-library pre-install hook.
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
-  `input-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`, `booster`, `evaluation`,
+  `input-contracts`, `categories`, `category-contracts`,
+  `prediction-contracts`, `features`, `global`, `dmatrix`, `booster`, `evaluation`,
   `callback`, `train`, `predict`, `persist`. Every input to `dmatrix`, `train`,
-  `predict` and the setters goes through `core/input.rkt`. It never makes
+  `predict` and the setters goes through `core/input.rkt`; `core/categories.rkt` codes
+  the categorical columns, and keeps the categories in the DMatrix struct and in the
+  model's attribute `xgboost-rkt:categories`. The input never makes
   array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
   for columns and for the `xgb_*` functions that take JSON.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
