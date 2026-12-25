@@ -22,6 +22,7 @@
          xgb-probe
          xgb-handle
          xgb-ok ;; noqa
+         status-or-size-ok?
          copy-string-result
          copy-nul-separated-result
          nul-separated-bytes->strings)
