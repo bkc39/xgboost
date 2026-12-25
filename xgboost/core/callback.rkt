@@ -110,8 +110,7 @@
        'early-stopping
        "#:save-best? needs a model of trees; the rounds of a gblinear model are not separate"))
     (set! earlier-rounds (booster-boosted-rounds model))
-    (set! best #f)
-    (set! waited 0))
+    (set! best #f))
   (define (after-iteration model round log)
     (define newest (if (null? log) '() (car log)))
     (match-define (cons _set metrics) (named-entry "evaluation set" data-name newest))
