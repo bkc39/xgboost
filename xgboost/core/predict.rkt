@@ -7,8 +7,7 @@
 ;; result: nested lists (default), the f32vector, or that with its shape.
 
 (require (only-in ffi/vector f32vector f32vector-length f32vector-ref)
-         (only-in racket/list first)
-         (only-in racket/match match)
+         (only-in racket/match match match-define)
          (prefix-in foreign:
                     (only-in "../foreign.rkt"
                              dmatrix-cols
@@ -22,7 +21,7 @@
                   check-column-codes
                   check-csr-codes
                   coding-categories
-                  coding-codes
+                  coding-features
                   model-coding
                   read-data)
          "dmatrix.rkt"
@@ -64,14 +63,18 @@
 (define (codes-for-model s b validate-features?)
   (define features (model-coding (subject-who s) b))
   (when (and validate-features? (pair? (coding-categories features)))
+    (match-define (cons (cons name _) _) (booster-categories b #:who (subject-who s)))
     (refuse s
             (string-append "has no categories, but the model has; give a table or a DataFrame, or "
                            "a DMatrix made with #:categorical (booster-categories model)")
-            "feature" (car (first (booster-categories b #:who (subject-who s))))))
+            "feature" name))
   features)
 
 ;; Reads X for the model: its columns are the model's, or X has no names.
-(define (read-for-model s b X ncol columns missing unseen-category validate-features? margin)
+(define (read-for-model s b X ncol columns missing
+                        #:unseen-category unseen-category
+                        #:validate-features? validate-features?
+                        #:margin margin)
   (define used (used-columns margin))
   (define names (and (named-data? X) (feature-names X columns used)))
   (when (and names validate-features?)
@@ -94,7 +97,10 @@
   (and margin
        (margins->f32vector (struct-copy subject s [what "#:base-margin"]) margin X)))
 
-(define (matrix-for-model s b X ncol columns missing unseen-category validate-features? margin output)
+(define (matrix-for-model s b X ncol columns missing output
+                          #:unseen-category unseen-category
+                          #:validate-features? validate-features?
+                          #:margin margin)
   (cond
     [(foreign:dmatrix? X)
      (define features (model-coding (subject-who s) b))
@@ -105,7 +111,10 @@
      X]
     [else
      (define data
-       (read-for-model s b X ncol columns missing unseen-category validate-features? margin))
+       (read-for-model s b X ncol columns missing
+                       #:unseen-category unseen-category
+                       #:validate-features? validate-features?
+                       #:margin margin))
      (define dm (dense->dmatrix data))
      (define margins (read-margin s margin X))
      (when (and margins (positive? (f32vector-length margins)))
@@ -129,7 +138,10 @@
   (define iteration-range (rounds-used who b range))
   (define dm
     (matrix-for-model (subject who "X" '())
-                      b X ncol columns missing unseen-category validate-features? margin output))
+                      b X ncol columns missing output
+                      #:unseen-category unseen-category
+                      #:validate-features? validate-features?
+                      #:margin margin))
   (define-values (vector shape)
     (foreign:booster-predict b dm
                              #:who who
@@ -151,7 +163,10 @@
   (define iteration-range (rounds-used who b range))
   (define s (subject who "X" '()))
   (define data
-    (read-for-model s b X ncol columns missing unseen-category validate-features? margin))
+    (read-for-model s b X ncol columns missing
+                    #:unseen-category unseen-category
+                    #:validate-features? validate-features?
+                    #:margin margin))
   (define margins (read-margin s margin X))
   (define-values (vector shape)
     (if (zero? (dense-nrow data))
@@ -187,7 +202,7 @@
                                       #:base-margin (read-margin s margin #f)
                                       #:output output
                                       #:iteration-range iteration-range))
-  (check-csr-codes s indptr indices values (coding-codes features) missing)
+  (check-csr-codes s indptr indices values (coding-features features) missing)
   (present vector shape as))
 
 (define (inplace-predict-columns b columns
@@ -202,7 +217,7 @@
   (define s (subject who "columns" '()))
   (check-columns s columns missing)
   (check-features s b (length columns))
-  (check-column-codes s columns (coding-codes (codes-for-model s b validate-features?)) missing)
+  (check-column-codes s columns (coding-features (codes-for-model s b validate-features?)) missing)
   (define-values (vector shape)
     (foreign:booster-predict-from-columnar b columns
                                            #:who who

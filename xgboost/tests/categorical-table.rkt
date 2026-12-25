@@ -5,8 +5,9 @@
 
 (require (only-in datasets/core dataset-missing dataset-table)
          (only-in polars dataframe [dtype dtype-of] polars-null series series->list)
-         (only-in racket/dict dict-keys dict-values in-dict)
+         (only-in racket/dict dict-keys dict-ref dict-values in-dict)
          (only-in racket/list index-of remove-duplicates)
+         (only-in racket/match match-define)
          (only-in threading ~>)
          "../main.rkt")
 
@@ -43,16 +44,18 @@
 
 (define (select-rows columns indexes)
   (for/list ([column (in-list columns)])
-    (cons (car column)
-          (for/list ([i (in-list indexes)]) (list-ref (cdr column) i)))))
+    (match-define (cons name cells) column)
+    (cons name
+          (for/list ([i (in-list indexes)]) (list-ref cells i)))))
 
 ;; Rows of numbers, with the code of each value of a column that `categories` has.
 (define (columns->codes columns categories)
   (apply map list
          (for/list ([column (in-list columns)])
-           (define own (assoc (car column) categories))
-           (for/list ([cell (in-list (cdr column))])
-             (if (and own (not (eqv? cell +nan.0))) (index-of (cdr own) cell) cell)))))
+           (match-define (cons name cells) column)
+           (define own (dict-ref categories name #f))
+           (for/list ([cell (in-list cells)])
+             (if (and own (not (eqv? cell +nan.0))) (index-of own cell) cell)))))
 
 (define colors '("red" "green" "blue" "red" +nan.0 "green" "blue" "red" "green" +nan.0 "red" "blue"))
 (define sizes '(1.0 2.0 3.0 4.0 5.0 6.0 0.0 1.0 2.0 3.0 4.0 0.0))

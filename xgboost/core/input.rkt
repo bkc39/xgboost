@@ -354,28 +354,32 @@
   (define (write-codes! j codes)
     (for ([i (in-range nrow)])
       (f32vector-set! out (+ (* i ncol) j) (f32vector-ref codes i))))
-  (define types+categories
-    (for/list ([name (in-list names)]
-               [j (in-naturals)])
+  (define-values (types categories-by-column)
+    (for/lists (_types _categories)
+               ([name (in-list names)]
+                [j (in-naturals)])
       (define cells (column-cells X name))
       (define type (if (series? cells) (dtype cells) (cells-type cells)))
       (match (code-column j name cells type)
-        [(coded (? values codes) categories)
-         (write-codes! j codes)
-         (cons "c" categories)]
-        [column
+        [#f
          (write-numbers! j name cells type)
-         (cons (if column "c" (number-type type)) #f)])))
+         (values (number-type type) #f)]
+        [(coded #f _)
+         (write-numbers! j name cells type)
+         (values "c" #f)]
+        [(coded codes categories)
+         (write-codes! j codes)
+         (values "c" categories)])))
   (define categories
-    (for/list ([entry (in-list types+categories)]
+    (for/list ([own (in-list categories-by-column)]
                [j (in-naturals)]
-               #:when (cdr entry))
-      (cons j (cdr entry))))
+               #:when own)
+      (cons j own)))
   (define marker (missing->flonum missing))
   (define hides? (and (pair? categories) (code? marker)))
   (when hides?
     (hide-missing! out nrow ncol categories marker))
-  (dense out nrow ncol names (map car types+categories) categories (if hides? +nan.0 marker)))
+  (dense out nrow ncol names types categories (if hides? +nan.0 marker)))
 
 ;; XGBoost would take the code that equals `marker` for a missing cell, so NaN takes
 ;; the place of `marker` in the columns that are not coded.

@@ -6,6 +6,7 @@
 (require (only-in racket/dict in-dict)
          (only-in racket/match match match-define)
          (prefix-in foreign: "../foreign.rkt")
+         (only-in "booster.rkt" booster-boosted-rounds)
          (only-in "categories.rkt"
                   coding
                   coding-categories
@@ -17,10 +18,12 @@
 
 (provide adopt-features!
          check-categories
+         check-evaluation-set
          check-names
          check-width
          matrix-names
-         model-names)
+         model-names
+         trained-coding)
 
 (define (names-or-false names)
   (and (pair? names) names))
@@ -51,17 +54,17 @@
             "columns" columns)))
 
 ;; The categories of a DMatrix must be the model's, in their order. As in Python,
-;; the model may know a feature as categorical, and the DMatrix as a number.
-(define (check-categories s features b dm)
-  (match-define (coding codes categories) features)
-  (match-define (coding own-codes own-categories) (matrix-coding dm))
+;; the model may know a feature as categorical, and the DMatrix as a number, but not
+;; in the data that it trains on: a split of numbers would follow those of codes.
+(define (check-categories s features b dm #:trains? [trains? #f])
+  (match-define (coding codes categories _) features)
+  (match-define (coding own-codes own-categories _) (matrix-coding dm))
   (define (refuse-feature j problem . fields)
     (define names (or (matrix-names dm) (model-names b)))
     (apply refuse s problem "feature" (if names (list-ref names j) j) fields))
+  (define own-by-feature (make-immutable-hasheqv own-categories))
   (define (own j)
-    (match (assv j own-categories)
-      [(cons _ categories) categories]
-      [#f #f]))
+    (hash-ref own-by-feature j #f))
   (for ([j (in-list own-codes)]
         #:unless (memv j codes))
     (refuse-feature j "has a categorical feature where the model has numbers"
@@ -77,27 +80,50 @@
   (for ([(j given) (in-dict own-categories)]
         #:unless (assv j categories))
     (refuse-feature j "has categories where the model was trained on codes, without categories"
-                    "given" given)))
+                    "given" given))
+  (when trains?
+    (for ([j (in-list codes)]
+          #:unless (memv j own-codes))
+      (refuse-feature j (string-append "has a feature of numbers where the model has codes; "
+                                       "give it the type \"c\" in #:feature-types")))))
 
-;; A model takes the names, types and categories of the first data it sees that has
-;; any rows. One with rounds that does not know its types was trained on numbers.
+;; A model takes the names of the first data it sees that has any rows.
+(define (adopt-names! s b dm)
+  (define names (matrix-names dm))
+  (define expected (model-names b))
+  (cond
+    [expected (check-names s expected names)]
+    [names (foreign:booster-set-feature-info! b "feature_name" names)]
+    [else (void)]))
+
+;; The types and categories are those of the first data that it trains on. A model with
+;; rounds that does not know its types was trained on numbers.
 (define (adopt-features! s b dm)
+  (define who (subject-who s))
   (unless (zero? (foreign:dmatrix-rows dm))
-    (define names (matrix-names dm))
-    (define expected (model-names b))
     (define types (foreign:dmatrix-get-feature-info dm "feature_type"))
     (define adopts-types?
       (and (pair? types)
            (null? (foreign:booster-get-feature-info b "feature_type"))
-           (or (null? (types->codes types)) (zero? (foreign:booster-boosted-rounds b)))))
+           (or (null? (types->codes types)) (zero? (booster-boosted-rounds b #:who who)))))
+    (adopt-names! s b dm)
     (cond
-      [expected (check-names s expected names)]
-      [names (foreign:booster-set-feature-info! b "feature_name" names)]
-      [else (void)])
-    (when adopts-types?
-      (foreign:booster-set-feature-info! b "feature_type" types)
-      (define categories (coding-categories (matrix-coding dm)))
-      (when (pair? categories)
-        (set-categories! b categories)))
-    (unless adopts-types?
-      (check-categories s (model-coding (subject-who s) b) b dm))))
+      [adopts-types?
+       (foreign:booster-set-feature-info! b "feature_type" types)
+       (define categories (coding-categories (matrix-coding dm)))
+       (unless (null? categories)
+         (set-categories! b categories))]
+      [else (check-categories s (model-coding who b) b dm #:trains? #t)])))
+
+;; features: the `coding` of the data that the model is trained on, or #f before that.
+(define (check-evaluation-set s features b dm)
+  (unless (zero? (foreign:dmatrix-rows dm))
+    (adopt-names! s b dm)
+    (when features
+      (check-categories s features b dm))))
+
+;; -> a `coding`, or #f for a model without rounds that does not know its types.
+(define (trained-coding who b)
+  (and (or (pair? (foreign:booster-get-feature-info b "feature_type"))
+           (positive? (booster-boosted-rounds b #:who who)))
+       (model-coding who b)))

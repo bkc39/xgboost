@@ -163,8 +163,21 @@ not know which text they are. A model that has categories takes text, integers o
 DMatrix with the same categories, and codes only with
 @racket[#:validate-features? #f].
 
+To predict or evaluate, a model takes the numbers of a DMatrix for the codes of a feature
+that is not of type @racket["c"] there, as Python does, and does not check that they are
+codes. To train on, such a DMatrix is an error. An evaluation set does not make a feature
+categorical: that is an error if the training data has numbers.
+
 The categories are the model's attribute @racket["xgboost-rkt:categories"]. Python does
-not read it, so give the model codes there. The training methods @racket["exact"] and
+not read it, so give the model codes there. Nor does Python change it: after
+@racketidfont{set_attr(**other.attributes())}, or more training there on other categories,
+it does not belong to the model's codes, and tables are read by the wrong ones. Remove it
+then; the model takes codes from there on:
+
+@racketblock[
+(booster-delete-attr! model "xgboost-rkt:categories")]
+
+The training methods @racket["exact"] and
 @racket["gblinear"] do not take categorical features.
 
 @deftogether[(@defproc[(dmatrix-categories [dm dmatrix?])
@@ -178,7 +191,9 @@ that were given as codes are not in the list.
 @racketblock[
 (dmatrix test-cars #:categorical (booster-categories model))]
 
-A feature without a name is @racket["f0"], @racket["f1"] and so on, by its position. A
+A feature without a name is @racket["f0"], @racket["f1"] and so on, by its position.
+@racket[#:categorical] names columns of the table: if the data was given other names by
+@racket[#:feature-names], or none, replace those in the list by the columns'. A
 DMatrix written by @racket[dmatrix-save-binary!] keeps the types, but not the
 categories.
 }
@@ -797,7 +812,9 @@ at once.
                        void?])]{
 Read, write, list, and delete user-defined string attributes on
 @racket[booster]. @racket[booster-attr] returns @racket[#f] when the key is
-absent.
+absent. @racket[booster-set-attr!] refuses the key @racket["xgboost-rkt:categories"], as
+the categories of another model would give wrong codes; see
+@secref["reference-categories"].
 }
 
 @deftogether[(@defproc[(booster-set-feature-names! [booster booster?]

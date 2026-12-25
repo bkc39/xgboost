@@ -20,6 +20,7 @@
          (only-in "../raw/dmatrix.rkt" DMatrix?)
          "../raw/os-thread.rkt"
          "../structs.rkt"
+         (only-in "derived.rkt" change-info!)
          (only-in "output-widths.rkt" forget-output-widths! learn-output-width!))
 
 (provide follow-margin!
@@ -170,7 +171,7 @@
     (count-model! b)
     (forget-output-widths! b))
   (forget!)
-  (define status (raw))
+  (define status (change-info! b raw))
   (define entries (booster-impl-entries b))
   (set-box! entries (if (eqv? status xgb-ok) '() (map unsure (unbox entries))))
   (forget!)

@@ -182,7 +182,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
   `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
-  `booster/{core,kept-predictions,output-widths,predict,persist,inspect}`.
+  `booster/{core,kept-predictions,output-widths,derived,predict,persist,inspect}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster,os-thread}.rkt` (`define-ffi-definer`
   bindings). A buffer of one block goes to the shim as the vector itself, never

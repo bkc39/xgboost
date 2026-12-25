@@ -42,6 +42,7 @@
     ("tests/foreign-safety-test.rkt" 300)
     ("tests/input-error-test.rkt" 300)
     ("tests/input-test.rkt" 300)
+    ("tests/kept-categories-test.rkt" 300)
     ("tests/keyword-test.rkt" 300)
     ("tests/metric-fn-test.rkt" 300)
     ("tests/native-test.rkt" 300)

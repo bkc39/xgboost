@@ -8,10 +8,11 @@
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in datasets/core dataset-missing dataset-table)
            (only-in polars dataframe head polars-null series [tail df-tail])
-           (only-in racket/dict dict-remove in-dict)
+           (only-in racket/dict dict-ref dict-remove in-dict)
            (only-in racket/list first last make-list range second shuffle)
            rackunit
            (only-in threading ~>)
+           (only-in "../foreign.rkt" [booster-set-attr! foreign-set-attr!])
            "../main.rkt"
            "categorical-table.rkt"
            "fixtures.rkt"
@@ -245,7 +246,37 @@
     (check-equal? (booster-categories (fit strange #:labels '(1 2 3 4 5 6) #:categorical #t))
                   `(("s" "" "\n" " " "\"\\" "a\0b" "é𝒳")))
     (check-regexp-match #px"^[ -~]*$" (booster-attr (python-model (first models))
-                                                    "xgboost-rkt:categories")))
+                                                    "xgboost-rkt:categories"))
+    (check-equal? (booster-attr toy-model "xgboost-rkt:categories")
+                  "{\"categories\":[[0,[\"blue\",\"green\",\"red\"]]],\"version\":1}"))
+
+  (test-case "categories do not change with the strings that they were given as"
+    (define given (map string-copy '("blue" "green" "red")))
+    (define X (columns->table toy))
+    (define categorical (list (cons "color" given)))
+    (define dm (dmatrix X #:labels toy-labels #:categorical categorical))
+    (define model (fit X #:categorical categorical))
+    (define expected (predict model X))
+    (for ([s (in-list given)] [letter (in-string "rbg")])
+      (string-fill! s letter))
+    (check-equal? (dmatrix-categories dm) '(("color" "blue" "green" "red")))
+    (check-equal? (predict model dm) expected)
+    (check-equal? (predict (fit dm) X) expected)
+    (for* ([own (in-list (list dm model))]
+           [s (in-list (dict-ref (if (dmatrix? own) (dmatrix-categories own) (booster-categories own))
+                                 "color"))])
+      (check-true (immutable? s))))
+
+  (test-case "the categories of a feature that was renamed go to its column"
+    (define X (columns->table toy))
+    (define model
+      (fit (dmatrix X #:labels toy-labels #:categorical #t #:feature-names '("paint" "size"))))
+    (define categories (booster-categories model))
+    (check-exn #rx"X has no column named \"paint\"" (lambda () (dmatrix X #:categorical categories)))
+    (define renamed (list (cons "color" (dict-ref categories "paint"))))
+    (check-equal? (predict model (dmatrix X #:categorical renamed
+                                          #:feature-names '("paint" "size")))
+                  (predict toy-model X)))
 
   (test-case "a slice of a DMatrix keeps the categories, a saved one its types only"
     (define dm (dmatrix (columns->table toy) #:labels toy-labels #:categorical #t))
@@ -291,7 +322,7 @@
     (define numbers (fit (columns->table (dict-remove toy "color"))))
     (define (check-damaged model text . data)
       (define damaged (booster-slice model 0 0))
-      (booster-set-attr! damaged "xgboost-rkt:categories" text)
+      (foreign-set-attr! damaged "xgboost-rkt:categories" text)
       (define pattern
         (regexp (string-append "^[a-z-]+: the model's attribute xgboost-rkt:categories "
                                "(is not one that|has ).*value: ")))
@@ -306,6 +337,8 @@
                            "{\"version\":2,\"categories\":[[0,[\"a\"]]]}"
                            "{\"version\":1,\"categories\":[[0,[\"a\",\"a\"]]]}"
                            "{\"version\":1,\"categories\":[[0,[\"a\",1]]]}"
+                           "{\"version\":1,\"categories\":[[0,[\"a\",~]]]}"
+                           "{\"version\":1,\"categories\":[[0,[\"a\\u00"
                            "{\"version\":1,\"categories\":[[0,[1.5]]]}"
                            "{\"version\":1,\"categories\":[[0]]}"
                            "{\"version\":1,\"categories\":[[-1,[\"a\"]]]}"

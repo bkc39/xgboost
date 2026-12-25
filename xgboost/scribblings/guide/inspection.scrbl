@@ -71,4 +71,5 @@ model's width and how many rounds it has been trained for.
 @racket[booster-config] returns XGBoost's full configuration as a JSON string
 (treat it as opaque; round-trip it with @racket[booster-set-config!]), and
 @racket[booster-attr] / @racket[booster-set-attr!] read and write arbitrary
-string attributes you want to travel with the model.
+string attributes you want to travel with the model. One that you cannot set is
+@racket["xgboost-rkt:categories"]: see @secref["reference-categories"].

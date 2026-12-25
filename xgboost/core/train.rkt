@@ -12,7 +12,10 @@
          (only-in racket/match match match-define)
          (only-in threading ~>)
          (prefix-in foreign: "../foreign.rkt")
-         (only-in "../foreign/structs.rkt" booster-impl-log set-booster-impl-log!)
+         (only-in "../foreign/structs.rkt"
+                  booster-impl-log
+                  set-booster-impl-cache!
+                  set-booster-impl-log!)
          (only-in "booster.rkt" booster-boosted-rounds booster-kind booster-set-param!)
          "callback.rkt"
          (only-in "categories.rkt" matrix-coding model-coding uncoded)
@@ -63,7 +66,9 @@
 (define (evals-subject who name)
   (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
 
-(define (load-start! b from)
+;; -> a new booster with the model `from`, the argument #:from.
+(define (start-from from)
+  (define b (foreign:booster-create))
   (define (load!)
     (cond
       [(foreign:booster? from)
@@ -86,17 +91,11 @@
                            "from" from
                            "reason" (~> e exn-message reason unquoted-printing-string)))
   (with-handlers ([exn:fail? refuse-start])
-    (load!)))
+    (load!))
+  b)
 
-;; What the model of #:from says of the features of raw data to go on with.
-(define (features-to-continue s from X labels weights columns)
-  (define model
-    (cond
-      [(foreign:booster? from) from]
-      [else
-       (define loaded (foreign:booster-create))
-       (load-start! loaded from)
-       loaded]))
+;; What the model that training continues says of the features of raw data.
+(define (features-to-continue s model X labels weights columns)
   (when (named-data? X)
     (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
   (model-coding 'train model))
@@ -167,6 +166,7 @@
                #:eval-metric [eval-metric #f]
                #:verbosity [verbosity #f])
   (define s (subject 'train "X" '()))
+  (define start (and from (start-from from)))
   (define dtrain
     (if (foreign:dmatrix? X)
         X
@@ -178,8 +178,8 @@
                  #:missing missing
                  #:categorical categorical
                  #:unseen-category unseen-category
-                 #:features (if from
-                                (features-to-continue s from X labels weights columns)
+                 #:features (if start
+                                (features-to-continue s start X labels weights columns)
                                 uncoded)
                  #:subject s)))
   (match-define (list (cons eval-names eval-data) ...) evals) ;; noqa
@@ -190,13 +190,17 @@
     (for/list ([set-subject (in-list eval-subjects)]
                [data (in-list eval-data)])
       (evaluation-set set-subject data dtrain labels weights columns missing unseen-category)))
-  (define b (foreign:booster-create (cons dtrain eval-sets)))
-  (when from
-    (load-start! b from))
+  (define used (cons dtrain eval-sets))
+  (define b (or start (foreign:booster-create used)))
+  ;; XGBoost forgets the DMatrices of a booster that it loads a model into.
+  (when start
+    (set-booster-impl-cache! b used))
+  (define features (matrix-coding dtrain))
   (define (adopt-all!)
-    (for ([matrix-subject (in-list (cons s eval-subjects))]
-          [dm (in-list (cons dtrain eval-sets))])
-      (adopt-features! matrix-subject b dm)))
+    (adopt-features! s b dtrain)
+    (for ([set-subject (in-list eval-subjects)]
+          [dm (in-list eval-sets)])
+      (check-evaluation-set set-subject features b dm)))
   (adopt-all!)
   ;; An evaluation set may have named the model after unnamed data was let through.
   (when (positive? rounds)
@@ -273,7 +277,8 @@
                                    (derivatives who "hessian" hessian)))
 
 (define (booster-eval-one-iter b iter evals)
+  (define who 'booster-eval-one-iter)
   (for ([entry (in-list evals)])
     (match-define (cons name dm) entry)
-    (adopt-features! (evals-subject 'booster-eval-one-iter name) b dm))
+    (check-evaluation-set (evals-subject who name) (trained-coding who b) b dm))
   (foreign:booster-eval-one-iter b iter evals))

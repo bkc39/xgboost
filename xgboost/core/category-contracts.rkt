@@ -1,17 +1,18 @@
 #lang racket/base
 
-;; The contracts of #:categorical and #:unseen-category.
+;; The contracts of #:categorical, #:unseen-category and the key of an attribute.
 
 (require (only-in racket/contract/base cons/c listof or/c)
          (only-in racket/dict in-dict)
          (only-in racket/format ~a ~s)
          (only-in racket/list check-duplicates)
-         (only-in racket/match match match-lambda)
-         (only-in "categories.rkt" category-list? entry-name)
+         (only-in racket/match == match match-lambda)
+         (only-in "categories.rkt" categories-attribute category-list? entry-name)
          (only-in "input-contracts.rkt" column-problem explained given)
-         (only-in "input.rkt" column-name->string column-name? data-names named-data?))
+         (only-in "input.rkt" code-limit column-name->string column-name? data-names named-data?))
 
-(provide categorical-agrees
+(provide attribute-key/c
+         categorical-agrees
          categorical/c
          categories/c
          unseen-category/c)
@@ -21,8 +22,22 @@
 
 (define unseen-category/c (or/c 'error 'missing))
 
+;; XGBoost reads a key up to its first NUL.
+(define attribute-key/c
+  (explained 'attribute-key/c
+             (match-lambda
+               [(pregexp #px"^[^\0]*" (list (== categories-attribute)))
+                (string-append "these are the categories that the model was trained with, and "
+                               "another model's would give wrong codes; "
+                               "booster-delete-attr! removes them")]
+               [(? string?) #f]
+               [_ "expected a string"])))
+
 (define (categories-problem entry)
   (match entry
+    [(cons _ (? list? categories))
+     #:when (> (length categories) code-limit)
+     (~a "the categories of " (~s (entry-name entry)) " are more than " code-limit)]
     [(cons _ categories)
      #:when (not (category-list? categories))
      (define repeated (check-duplicates categories))
@@ -74,3 +89,14 @@
              [#f #f]))
          #t)]
     [_ #t]))
+
+(module+ test
+  (require (only-in datasets/core dataset-table)
+           (only-in racket/list range)
+           rackunit)
+
+  ;; A violation of `dmatrix` would print them all.
+  (test-case "a feature has at most as many categories as XGBoost has codes"
+    (define entry (cons "n" (range (add1 (expt 2 24)))))
+    (check-equal? (categories-problem entry) "the categories of \"n\" are more than 16777216")
+    (check-false ((categorical/c (dataset-table '("n") '((1))) #f) (list entry)))))

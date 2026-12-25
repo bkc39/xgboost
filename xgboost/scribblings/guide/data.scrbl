@@ -65,11 +65,12 @@ instead, which can also have integers, such as postal codes:
 (train houses #:labels "price" #:categorical '("city" "zip"))
 ]
 
-The model keeps the categories, and reads later tables by them:
+The model keeps the categories, and reads later tables by them.
+@racket[booster-categories] returns them: the name of each categorical column, with its
+categories.
 
 @racketblock[
 (define priced (train houses #:labels "price" #:categorical #t))
-(booster-categories priced)       (code:comment "=> '((\"city\" \"Bergen\" \"Oslo\"))")
 (predict priced new-houses)
 (predict priced new-houses #:unseen-category 'missing)
 ]

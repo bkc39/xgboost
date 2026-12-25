@@ -9,7 +9,7 @@
            (only-in datasets/core dataset-missing dataset-table)
            ffi/vector
            (only-in racket/dict dict-ref in-dict)
-           (only-in racket/list make-list take)
+           (only-in racket/list make-list range take)
            rackunit
            "../main.rkt"
            "categorical-table.rkt"
@@ -77,22 +77,23 @@
   (test-case "data without columns is codes, which a model with categories refuses, unless asked"
     (define flat (list->f32vector (map exact->inexact (apply append rows))))
     (define columns (list (list->f32vector numbers) (list->f32vector sizes)))
-    (define indptr (list->u64vector (build-list 13 (lambda (i) (* 2 i)))))
-    (define indices (list->u32vector (build-list 24 (lambda (i) (remainder i 2)))))
-    (define ((of predict #:ncol [ncol #f] . data) model validate?)
-      (define options (if ncol (list (cons '#:ncol ncol)) '()))
-      (keyword-apply predict
-                     (append (map car options) '(#:validate-features?))
-                     (append (map cdr options) (list validate?))
-                     model
-                     data))
+    (define indptr (list->u64vector (range 0 25 2)))
+    (define indices
+      (list->u32vector (for*/list ([_ (in-range 12)] [j (in-range 2)]) j)))
     (define calls
-      (hash "rows" (of predict rows)
-            "rows in place" (of inplace-predict rows)
-            "flat" (of predict flat #:ncol 2)
-            "flat in place" (of inplace-predict flat #:ncol 2)
-            "CSR" (of inplace-predict-csr indptr indices flat 2)
-            "columns" (of inplace-predict-columns columns)))
+      (hash "rows"
+            (lambda (model v?) (predict model rows #:validate-features? v?))
+            "rows in place"
+            (lambda (model v?) (inplace-predict model rows #:validate-features? v?))
+            "flat"
+            (lambda (model v?) (predict model flat #:ncol 2 #:validate-features? v?))
+            "flat in place"
+            (lambda (model v?) (inplace-predict model flat #:ncol 2 #:validate-features? v?))
+            "CSR"
+            (lambda (model v?)
+              (inplace-predict-csr model indptr indices flat 2 #:validate-features? v?))
+            "columns"
+            (lambda (model v?) (inplace-predict-columns model columns #:validate-features? v?))))
     (for* ([(form call) (in-hash calls)] [(kind model) (in-dict models)])
       (with-check-info (['form form] ['model kind])
         (check-equal? (call model #f) (expected-of model))
@@ -104,11 +105,13 @@
   (define mismatch
     (string-append "a categorical feature where the model has numbers"
                    "|the model's categories; make it with #:categorical .booster-categories model."
-                   "|categories where the model was trained on codes"))
+                   "|categories where the model was trained on codes"
+                   "|numbers where the model has codes; give it the type \"c\""))
 
+  ;; Numbers will do for codes, except in training.
   (test-case "a DMatrix must have the model's categories, unless prediction is asked not to check"
     (check-each
-     '((numbers same same error error)
+     '((numbers same untrained error error)
        (codes error same error error)
        (text error error same error)
        (integers error error error same))
@@ -118,19 +121,22 @@
          (check-exn (pregexp (format "^~a: .*(~a).*feature: \"color\"" who mismatch)) thunk))
        (define grown (bytes->booster (booster->bytes model)))
        (define zeros (make-f32vector 12 1.0))
+       (define evals (list (cons "set" dm)))
        (check-equal? (predict model dm #:validate-features? #f) (expected-of model))
        (cond
-         [(eq? outcome 'same)
+         [(eq? outcome 'error)
+          (refused 'predict (lambda () (predict model dm)))
+          (refused 'booster-eval-one-iter (lambda () (booster-eval-one-iter model 0 evals)))]
+         [else
           (check-equal? (predict model dm) (expected-of model))
-          (booster-eval-one-iter model 0 (list (cons "set" dm)))
+          (booster-eval-one-iter model 0 evals)])
+       (cond
+         [(eq? outcome 'same)
           (booster-update-one-iter! grown 3 dm)
           (booster-train-one-iter! grown 4 dm zeros zeros)
           (check-equal? (booster-boosted-rounds grown) 5)
           (check-equal? (booster-categories grown) (booster-categories model))]
          [else
-          (refused 'predict (lambda () (predict model dm)))
-          (refused 'booster-eval-one-iter
-                   (lambda () (booster-eval-one-iter model 0 (list (cons "set" dm)))))
           (refused 'booster-update-one-iter! (lambda () (booster-update-one-iter! grown 3 dm)))
           (refused 'booster-train-one-iter!
                    (lambda () (booster-train-one-iter! grown 3 dm zeros zeros)))
@@ -157,10 +163,9 @@
                        run)))))
 
   (define (table-with-labels chosen [cells text])
-    (dataset-table '("color" "size" "y")
-                   (for/list ([column (in-list (list cells sizes toy-labels))])
-                     (for/list ([row (in-list chosen)]) (list-ref column row)))))
-  (define all-rows (build-list 12 values))
+    (columns->table
+     (select-rows `(("color" ,@cells) ("size" ,@sizes) ("y" ,@toy-labels)) chosen)))
+  (define all-rows (range 12))
   (define few-rows '(1 2 8))
 
   (define (train-table X
@@ -262,10 +267,37 @@
     (check-equal? (booster-feature-types typeless) '())
     (check-exn #rx"^booster-update-one-iter!: .*a categorical feature where the model has numbers"
                (lambda () (booster-update-one-iter! typeless 3 dm)))
-    (check-equal? (booster-categories typeless) '())
-    (define step (fit (dmatrix rows #:labels toy-labels) #:rounds 0))
-    (booster-eval-one-iter step 0 (list (cons "set" dm)))
-    (check-equal? (booster-categories step) '(("color" "blue" "green" "red"))))
+    (check-equal? (booster-categories typeless) '()))
+
+  (test-case "rows to go on with are codes where the model has them"
+    (define dm (dmatrix rows #:labels toy-labels #:feature-types '("c" "float")))
+    (define model (fit dm))
+    (define continued (fit rows #:from model))
+    (check-equal? (booster->model-bytes continued) (booster->model-bytes (fit dm #:from model)))
+    (check-equal? (length (booster-dump continued)) 6))
+
+  (test-case "an evaluation set does not give a model its types"
+    (define (unnamed [types #f])
+      (dmatrix rows #:labels toy-labels #:feature-types types))
+    (define numeric (fit rows))
+    (check-equal? (booster->model-bytes
+                   (fit rows #:evals (list (cons "set" (unnamed '("int" "q"))))))
+                  (booster->model-bytes numeric))
+    (define codes-set (list (cons "set" (unnamed '("c" "float")))))
+    (define refusal
+      "#:evals has a categorical feature where the model has numbers.*evaluation set: \"set\"")
+    (for ([rounds (in-list '(0 3))])
+      (check-exn (regexp (string-append "^train: " refusal))
+                 (lambda () (fit rows #:evals codes-set #:rounds rounds))))
+    (define step (fit (unnamed) #:rounds 0))
+    (for ([evals (in-list (list codes-set (list (cons "set" (dict-ref matrices 'text)))))])
+      (booster-eval-one-iter step 0 evals)
+      (check-equal? (booster-feature-types step) '())
+      (check-equal? (booster-categories step) '()))
+    (booster-set-feature-names! step '())
+    (booster-update-one-iter! step 0 (unnamed))
+    (check-exn #rx"^booster-eval-one-iter: evals has a categorical feature .*set: \"set\""
+               (lambda () (booster-eval-one-iter step 0 codes-set))))
 
   (test-case "the model that early stopping gives has the categories"
     (define X (table-with-labels all-rows))

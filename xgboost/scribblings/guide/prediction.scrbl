@@ -47,9 +47,7 @@ Rows without names are accepted if they have the right number of features, and t
 has no categories. @racket[#:validate-features? #f] skips these checks, but not that of
 the number.
 
-The text of a categorical column is read by the model's categories. One that the model
-has not seen is an error, or missing with @racket[#:unseen-category 'missing]: see
-@secref["guide-categories"].
+For columns of text, see @secref["guide-categories"].
 
 @section{Choosing what to predict}
 

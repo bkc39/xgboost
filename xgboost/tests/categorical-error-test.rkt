@@ -5,13 +5,15 @@
 
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
-  (require "../private/test-runtime.rkt" ;; noqa
+  (require (for-syntax racket/base)
+           "../private/test-runtime.rkt" ;; noqa
            (only-in datasets/core dataset-table)
            ffi/vector
            (only-in polars dataframe series)
            (only-in racket/dict in-dict)
            (only-in racket/flonum flvector)
            rackunit
+           syntax/parse/define
            "../main.rkt"
            "categorical-table.rkt"
            "refusal.rkt")
@@ -48,7 +50,7 @@
                         #:feature-types '("c")))))
 
   (test-case "#:categorical does not name the column of another argument"
-    (define-syntax-rule (check keyword)
+    (define-syntax-parse-rule (check keyword:keyword) ;; noqa
       (refused contract dmatrix
                ((format "#:categorical has \"color\", the column of ~a" 'keyword))
                (dmatrix X #:categorical '(("color" "red")) keyword 'color)))
@@ -137,7 +139,7 @@
     (define by-column
       (list->f32vector (list 0.5 1.5 2.5 0.0 (real->double-flonum code) 3.0)))
     (define patterns (code-patterns 1 1 code))
-    (define-syntax-rule (check who argument ...)
+    (define-syntax-parse-rule (check who argument ...)
       (check-refused 'read 'who patterns
                      (lambda () (who argument ... #:feature-types types #:missing missing))))
     (check dmatrix rows)
@@ -237,4 +239,28 @@
     (define codes (dmatrix '((0 1.5) (1 2.5))))
     (dmatrix-set-feature-types! codes '("c" "float"))
     (dmatrix-set-feature-types! codes '("float" "float"))
-    (check-equal? (dmatrix-feature-types codes) '("float" "float"))))
+    (check-equal? (dmatrix-feature-types codes) '("float" "float")))
+
+  (test-case "the attribute that has the categories can be read and deleted, not set"
+    (define key "xgboost-rkt:categories")
+    (define (copy-attributes! from to)
+      (for ([name (in-list (booster-attr-names from))])
+        (booster-set-attr! to name (booster-attr from name))))
+    (define model (fit table #:categorical #t))
+    (define other (fit (columns->table `(("color" ,@(map (lambda (_) "blue") toy-labels))
+                                         ("size" ,@sizes)))
+                       #:categorical #t))
+    (define blue (columns->table '(("color" "blue") ("size" 1.0))))
+    (define expected (predict other blue))
+    (define wrong "another model's would give wrong codes; booster-delete-attr! removes them")
+    (refused contract booster-set-attr! (wrong) (copy-attributes! model other))
+    (for ([same (in-list (list key (string-append key "\0") (string-append key "\0a")))])
+      (refused contract booster-set-attr! (wrong) (booster-set-attr! other same "[]")))
+    (check-equal? (predict other blue) expected)
+    (refused contract booster-set-attr! ("expected a string") (booster-set-attr! other 'a "b"))
+    (booster-set-attr! other (string-append key "2") "b")
+    (check-equal? (booster-attr-names other) (list key (string-append key "2")))
+    (booster-delete-attr! other key)
+    (check-false (booster-attr other key))
+    (check-equal? (booster-categories other) '())
+    (check-equal? (predict other '((0 1.0))) expected)))

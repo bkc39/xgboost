@@ -237,7 +237,7 @@
    (->* (booster? exact-integer? exact-integer?)
         (exact-positive-integer?)
         booster?)]
-  [booster-set-attr! (-> booster? string? string? void?)]
+  [booster-set-attr! (-> booster? attribute-key/c string? void?)]
   [booster-attr (-> booster? string? (or/c #f string?))]
   [booster-attr-names (-> booster? (listof string?))]
   [booster-delete-attr! (-> booster? string? void?)]

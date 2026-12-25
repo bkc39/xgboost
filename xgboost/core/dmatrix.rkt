@@ -121,10 +121,13 @@
 
 ;; XGBoost refuses a dense matrix without rows, but not a sparse one.
 (define (dense->dmatrix data)
-  (match-define (dense values nrow ncol _names _types _categories missing) data)
-  (if (zero? nrow)
-      (foreign:dmatrix-create-from-csr (u64vector 0) (u32vector) (f32vector) ncol)
-      (foreign:dmatrix-create-from-mat values nrow ncol missing)))
+  (match-define (dense values nrow ncol _names _types categories missing) data)
+  (define dm
+    (if (zero? nrow)
+        (foreign:dmatrix-create-from-csr (u64vector 0) (u32vector) (f32vector) ncol)
+        (foreign:dmatrix-create-from-mat values nrow ncol missing)))
+  (set-dmatrix-impl-categories! dm categories)
+  dm)
 
 (define-constructor (dmatrix X
                              #:ncol [ncol #f]
@@ -137,16 +140,14 @@
   #:feature-types types
   #:columns-of X used
   (define data
-    (read-data s X (if types (coding (types->codes types) '()) features)
+    (read-data s X (if types (coding (types->codes types) '() '()) features)
                #:requested categorical
                #:unseen-category unseen-category
                #:ncol ncol
                #:columns columns
                #:exclude used
                #:missing missing))
-  (define dm (dense->dmatrix data))
-  (set-dmatrix-impl-categories! dm (dense-categories data))
-  (values dm (dense-names data) (dense-types data)))
+  (values (dense->dmatrix data) (dense-names data) (dense-types data)))
 
 (define-constructor (csr->dmatrix indptr indices values ncol #:missing [missing +nan.0])
   #:subject (s "values")
@@ -214,7 +215,7 @@
 
 (define (dmatrix-set-feature-types! dm types)
   (define s (subject 'dmatrix-set-feature-types! "types" '()))
-  (define old-codes (coding-codes (matrix-coding dm)))
+  (define old-codes (coding-features (matrix-coding dm)))
   (define codes (types->codes types))
   (unless (or (null? (dmatrix-impl-categories dm)) (equal? codes old-codes))
     (refuse s "would change which features of a DMatrix with categories are \"c\""
