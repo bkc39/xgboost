@@ -1,0 +1,154 @@
+#lang racket/base
+
+;; The contracts of what a training is given besides its data.
+
+(require (only-in ffi/vector f32vector?)
+         (only-in racket/contract/base
+                  ->
+                  ->i
+                  cons/c
+                  flat-named-contract
+                  if/c
+                  listof
+                  non-empty-listof
+                  or/c
+                  rename-contract)
+         (only-in racket/format ~a ~s)
+         (only-in racket/list check-duplicates)
+         (only-in racket/match match match-lambda)
+         (only-in "../foreign.rkt" booster? dmatrix?)
+         (only-in "booster.rkt" params->pairs)
+         (only-in "input-contracts.rkt" agrees data-source explained given input-agrees)
+         (only-in "input.rkt" column-name->string column-name? data-names named-data? numbers?))
+
+(provide checkpoint-name/c
+         eval-history/c
+         eval-metric/c
+         evals/c
+         hook/c
+         metric-fn/c
+         needs-evals
+         params-problem
+         params/c
+         rates/c
+         trained/c
+         training-input-agrees)
+
+(define (training-input-agrees X ncol columns labels weights objective-fn)
+  (if (or (dmatrix? X) (given labels) (given objective-fn))
+      (input-agrees (data-source X ncol columns)
+                    #:named `(("#:labels" . ,labels) ("#:weights" . ,weights)))
+      "#:labels is missing: raw data needs it, or an #:objective-fn"))
+
+(define (evals/c X labels weights columns)
+  (define used (filter column-name? (map given (list labels weights))))
+  (define (named-set-problem set)
+    (cond
+      [(not (named-data? X)) "can be a table or a DataFrame only when X is one; make it a DMatrix"]
+      [(not (column-name? (given labels)))
+       "needs #:labels to name a column; or make it a DMatrix, with its labels"]
+      [(numbers? (given weights))
+       "needs #:weights to name a column; or make it a DMatrix, with its weights"]
+      [else
+       (define names (data-names set))
+       (for/first ([column (in-list (append used (or (given columns) '())))]
+                   #:unless (member (column-name->string column) names))
+         (~a "has no column named " (~s column)))]))
+  (define (set-problem name set)
+    (define problem
+      (cond
+        [(dmatrix? set) #f]
+        [(named-data? set) (named-set-problem set)]
+        [else "has nowhere to carry labels; make it a DMatrix"]))
+    (and problem (~a "evaluation set " (~s name) " " problem)))
+  (define (names-problem names)
+    (cond
+      [(findf (lambda (name) (regexp-match? #rx"[\t\n\0]" name)) names)
+       => (lambda (name) (~a "name " (~s name) " has a tab, a newline or a NUL"))]
+      [(check-duplicates names) => (lambda (name) (~a "name " (~s name) " is there twice"))]
+      [else #f]))
+  (explained 'evals/c
+             (match-lambda
+               [(list (cons (? string? names) sets) ...) ;; noqa
+                (or (names-problem names) (ormap set-problem names sets))]
+               [_ "expected a list of pairs of a name and an evaluation set"])))
+
+(define (needs-evals keyword v evals [needed "an evaluation set in #:evals"])
+  (agrees (and (given v)
+               (null? (or (given evals) '()))
+               (~a keyword " needs " needed))))
+
+(define metric-name/c (or/c string? symbol?))
+(define eval-metric/c (or/c #f metric-name/c (non-empty-listof metric-name/c)))
+(define metric-score/c (cons/c string? real?))
+(define metric-fn/c
+  (-> f32vector? dmatrix? (or/c metric-score/c (non-empty-listof metric-score/c))))
+
+;; In `cv` a hook gets the folds' boosters, and a score is a mean and a deviation.
+(define trained/c (or/c booster? (non-empty-listof booster?)))
+(define score/c (or/c flonum? (cons/c flonum? flonum?)))
+(define round-scores/c (listof (cons/c string? (listof (cons/c string? score/c)))))
+
+(define hook/c
+  (-> trained/c exact-nonnegative-integer? round-scores/c (or/c boolean? void?)))
+
+(define checkpoint-name/c
+  (explained 'checkpoint-name/c
+             (match-lambda
+               [(? string? name)
+                #:when (not (regexp-match? #rx"\0" name))
+                (define-values (base _file _directory?) (split-path (string-append name "_0.ubj")))
+                (and (path? base)
+                     "the name of a checkpoint is not a path; it goes into the directory")]
+               [_ "expected a string without a NUL"])))
+
+;; XGBoost keeps a learning rate as a float32, whose largest is this.
+(define largest-rate 3.4028234663852886e38)
+
+(define (rate-problem rate round)
+  (and (not (and (real? rate) (<= 0 rate largest-rate)))
+       (~a "the rate of round " round ", " (~s rate) ", is not a finite number >= 0")))
+
+(define (rate/c round)
+  (explained 'rate/c (lambda (rate) (rate-problem rate round))))
+
+(define (rates-problem rates)
+  (if (list? rates)
+      (for/or ([rate (in-list rates)]
+               [round (in-naturals)])
+        (rate-problem rate round))
+      "expected a procedure or a list of rates"))
+
+(define rates/c
+  (rename-contract (if/c procedure?
+                         (->i ([round exact-nonnegative-integer?]) [rate (round) (rate/c round)])
+                         (explained 'rates/c rates-problem))
+                   'rates/c))
+
+(define eval-history/c
+  (flat-named-contract 'eval-history/c
+                       (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
+
+(define (param-problem entry)
+  (match entry
+    [(cons (or (? string?) (? symbol?) (? keyword?))
+           (or (? string?) (? symbol?) (? keyword?) (? real?) (? boolean?)))
+     #f]
+    [(list key value) (~a (~s entry) " is a list; write " (~s (cons key value)))]
+    [_ (~a (~s entry) " is not a name paired with a string, symbol, number or boolean")]))
+
+(define (params-problem params)
+  (if (or (not params) (hash? params) (list? params))
+      (ormap param-problem (params->pairs params))
+      "expected a hash or an association list"))
+
+;; XGBoost refuses #f for each of these keys, whatever the booster.
+(define (fit-params-problem params)
+  (and (hash? params)
+       (hash-has-key? params 'n-estimators)
+       (ormap (lambda (key) (not (hash-ref params key #t)))
+              '(device learning-rate n-jobs reg-alpha reg-lambda))
+       "this is for xgb-regressor-fit or xgb-classifier-fit; leave out n-estimators and each #f"))
+
+(define params/c
+  (explained 'params/c (lambda (params) (or (fit-params-problem params) (params-problem params)))))

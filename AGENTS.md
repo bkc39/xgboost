@@ -176,7 +176,7 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/info.rkt` - package metadata and native-library pre-install hook.
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
-  `input-contracts`, `categories`, `category-contracts`, `prediction-contracts`,
+  `input-contracts`, `query-contracts`, `training-contracts`, `categories`, `category-contracts`, `prediction-contracts`,
   `features`, `global`, `dmatrix`, `booster`, `evaluation`, `callback`, `train`, `folds`,
   `cv`, `predict`, `persist`, `parameter-table`, `hyperparameters`, `classes`,
   `estimator-attribute`, `estimator-contracts`, `estimator`. `cv` trains with the loop of `train.rkt`. Every input to

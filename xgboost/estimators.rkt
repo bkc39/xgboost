@@ -14,6 +14,7 @@
          "core/hyperparameters.rkt"
          "core/input-contracts.rkt"
          "core/parameter-table.rkt"
+         "core/training-contracts.rkt"
          (only-in "core/input.rkt" used-columns)
          (only-in "foreign.rkt" booster?))
 

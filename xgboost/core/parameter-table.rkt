@@ -12,7 +12,7 @@
          (only-in racket/string string-replace)
          syntax/parse/define
          (only-in "booster.rkt" param-key->string params->pairs)
-         (only-in "input-contracts.rkt" params-problem))
+         (only-in "training-contracts.rkt" params-problem))
 
 (provide (for-syntax table-of-parameters)
          define-estimator-parameters
