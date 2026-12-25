@@ -42,16 +42,20 @@
 
 (define-cpointer-type _DMatrix)
 
+;; The garbage collector calls this too, so the tag tells whether a DMatrix is freed.
 (define-xgb xgb-dmatrix-free/raw
   (_fun _DMatrix -> _int)
   #:c-id xgb_dmatrix_free
-  #:wrap (deallocator))
+  #:wrap (lambda (raw)
+           ((deallocator) (lambda (h)
+                            (begin0 (raw h)
+                                    (set-cpointer-tag! h 'DMatrix-freed))))))
 
 (define-xgb xgb-dmatrix-create-from-mat/raw
   (_fun (data : _f32vector)
         (nrow : _size)
         (ncol : _size)
-        (missing : _float)
+        (missing : _real)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_mat
   #:wrap (allocator xgb-dmatrix-free/raw))
@@ -67,21 +71,25 @@
   #:wrap (allocator xgb-dmatrix-free/raw))
 
 (define-xgb xgb-dmatrix-create-from-csr/raw
-  (_fun _string/utf-8
-        _string/utf-8
-        _string/utf-8
-        _uint64
-        _string/utf-8
+  (_fun (indptr : _u64vector)
+        (_uint64 = (u64vector-length indptr))
+        (indices : _u32vector)
+        (data : _f32vector)
+        (_uint64 = (f32vector-length data))
+        (ncol : _uint64)
+        (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_csr
   #:wrap (allocator xgb-dmatrix-free/raw))
 
 (define-xgb xgb-dmatrix-create-from-csc/raw
-  (_fun _string/utf-8
-        _string/utf-8
-        _string/utf-8
-        _uint64
-        _string/utf-8
+  (_fun (indptr : _u64vector)
+        (_uint64 = (u64vector-length indptr))
+        (indices : _u32vector)
+        (data : _f32vector)
+        (_uint64 = (f32vector-length data))
+        (nrow : _uint64)
+        (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_csc
   #:wrap (allocator xgb-dmatrix-free/raw))

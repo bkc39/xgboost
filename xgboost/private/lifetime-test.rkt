@@ -3,7 +3,10 @@
 (module+ test
   (require "test-runtime.rkt" ;; noqa
            ffi/vector
+           (only-in racket/file display-to-file file->lines)
            racket/list
+           (only-in racket/match match-define)
+           (only-in racket/string string-prefix? string-split)
            rackunit
            (prefix-in ffi: "../foreign.rkt")
            (only-in "../foreign/array-interface.rkt" pinned-buffer-count)
@@ -75,8 +78,8 @@
        (f32vector 0.5 0.5
                   1.0 1.0)
        2 2))
-    (define preds (ffi:booster-predict b dm2))
-    (check-equal? (f32vector-length preds) 2))
+    (define-values (_preds shape) (ffi:booster-predict b dm2))
+    (check-equal? shape '(2)))
 
   (test-case "every kind of input gives back its buffers and DMatrices"
     (define rows '((1.0 2.0 +nan.0) (2.0 +nan.0 0.5) (3.0 1.0 2.0)))
@@ -109,6 +112,49 @@
     (force-gc!)
     (check-equal? (pinned-buffer-count) baseline)
     (check-equal? (count weak-box-value matrices) 0))
+
+  ;; In KiB.
+  (define (memory key)
+    (for/first ([line (in-list (file->lines "/proc/self/status"))]
+                #:when (string-prefix? line key))
+      (match-define (list* _ kib _) (string-split line))
+      (string->number kib)))
+
+  (define (reset-peak-memory!)
+    (and (file-exists? "/proc/self/clear_refs")
+         (with-handlers ([exn:fail:filesystem? (lambda (_e) #f)])
+           (display-to-file "5" "/proc/self/clear_refs" #:exists 'append)
+           (< (- (memory "VmHWM:") (memory "VmRSS:")) 4096))))
+
+  (define (peak-growth thunk)
+    (force-gc!)
+    (reset-peak-memory!)
+    (define before (memory "VmRSS:"))
+    (thunk)
+    (- (memory "VmHWM:") before))
+
+  (cond
+    [(reset-peak-memory!)
+     (test-case "in-place predictions do not copy their input"
+       (define-values (nrow ncol) (values 2000000 10))
+       (define model
+         (train '((0.0 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0)
+                  (1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 0.0))
+                #:labels '(0.0 1.0) #:rounds 1 #:verbosity 0))
+       (define cells (make-f32vector (* nrow ncol) 1.5))
+       (define indices (make-u32vector (* nrow ncol) 3))
+       (define indptr (make-u64vector (add1 nrow)))
+       (for ([i (in-range (add1 nrow))])
+         (u64vector-set! indptr i (* ncol i)))
+       (define half-the-input (quotient (* 4 nrow ncol) (* 2 1024)))
+       (define (check-growth predict)
+         (predict)
+         (check < (peak-growth predict) half-the-input))
+       (check-growth
+        (lambda () (inplace-predict model cells #:ncol ncol #:as 'f32vector)))
+       (check-growth
+        (lambda () (inplace-predict-csr model indptr indices cells ncol #:as 'f32vector))))]
+    [else (displayln "skipped: this system does not let a process reset its peak memory")])
 
   (test-case "Repeated train/predict cycles do not leak Racket-heap memory"
     ;; current-memory-use measures Racket-managed memory only; XGBoost's

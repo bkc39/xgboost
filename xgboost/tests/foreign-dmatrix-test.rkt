@@ -104,6 +104,25 @@
                   '((1.0 2.0 3.0) (4.0 5.0 6.0)))
     (dmatrix-free! dm))
 
+  (test-case "the missing value of every constructor may be an exact number"
+    (define values (f32vector 2.0 0.5 3.0 4.0))
+    (for ([create
+           (in-list
+            (list (lambda (missing) (dmatrix-create-from-mat values 2 2 missing))
+                  (lambda (missing) (dmatrix-create-from-dense values 2 2 missing))
+                  (lambda (missing)
+                    (dmatrix-create-from-csr (u64vector 0 2 4) (u32vector 0 1 0 1) values 2 missing))
+                  (lambda (missing)
+                    (dmatrix-create-from-csc (u64vector 0 2 4) (u32vector 0 1 0 1) values 2 missing))
+                  (lambda (missing)
+                    (dmatrix-create-from-columnar (list (f32vector 2.0 3.0) (f32vector 0.5 4.0))
+                                                  missing))))])
+      (check-equal? (dmatrix-num-non-missing (create 7)) 4)
+      (for ([missing (in-list '(2 1/2))])
+        (define dm (create missing))
+        (check-equal? (dmatrix-num-non-missing dm) 3)
+        (check-false (member (exact->inexact missing) (apply append (dmatrix->list dm)))))))
+
   (test-case "dmatrix-create-from-uri loads libsvm"
     (define tmp (make-temporary-file "xgboost-uri-~a.libsvm"))
     (dynamic-wind

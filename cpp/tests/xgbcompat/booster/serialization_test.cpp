@@ -61,11 +61,9 @@ TEST(XgbBoosterSerdeTest, SaveLoadFileRoundTrip) {
   ASSERT_EQ(xgb_booster_load_model(loaded, path.c_str()), 0)
       << "last error: " << xgb_last_error();
 
-  std::vector<float> preds(m.baseline_predictions.size(), 0.0f);
-  std::uint64_t len = 0;
-  ASSERT_EQ(xgb_booster_predict(loaded, m.dtrain, kPredictConfig, preds.size(),
-                                preds.data(), &len),
-            0);
+  const std::vector<float> preds =
+      predict_with_dmatrix(loaded, m.dtrain, m.baseline_predictions.size());
+  ASSERT_EQ(preds.size(), m.baseline_predictions.size());
   for (std::size_t i = 0; i < preds.size(); ++i) {
     EXPECT_FLOAT_EQ(preds[i], m.baseline_predictions[i]) << "i=" << i;
   }
@@ -129,11 +127,9 @@ TEST(XgbBoosterSerdeTest, SaveLoadBufferRoundTrip) {
             0)
       << "last error: " << xgb_last_error();
 
-  std::vector<float> preds(m.baseline_predictions.size(), 0.0f);
-  std::uint64_t len = 0;
-  ASSERT_EQ(xgb_booster_predict(loaded, m.dtrain, kPredictConfig, preds.size(),
-                                preds.data(), &len),
-            0);
+  const std::vector<float> preds =
+      predict_with_dmatrix(loaded, m.dtrain, m.baseline_predictions.size());
+  ASSERT_EQ(preds.size(), m.baseline_predictions.size());
   for (std::size_t i = 0; i < preds.size(); ++i) {
     EXPECT_FLOAT_EQ(preds[i], m.baseline_predictions[i]) << "i=" << i;
   }
@@ -179,11 +175,9 @@ TEST(XgbBoosterSerdeTest, SerializeUnserializeRoundTrip) {
             0)
       << "last error: " << xgb_last_error();
 
-  std::vector<float> preds(m.baseline_predictions.size(), 0.0f);
-  std::uint64_t len = 0;
-  ASSERT_EQ(xgb_booster_predict(loaded, m.dtrain, kPredictConfig, preds.size(),
-                                preds.data(), &len),
-            0);
+  const std::vector<float> preds =
+      predict_with_dmatrix(loaded, m.dtrain, m.baseline_predictions.size());
+  ASSERT_EQ(preds.size(), m.baseline_predictions.size());
   for (std::size_t i = 0; i < preds.size(); ++i) {
     EXPECT_FLOAT_EQ(preds[i], m.baseline_predictions[i]) << "i=" << i;
   }
@@ -194,15 +188,11 @@ TEST(XgbBoosterSerdeTest, SerializeUnserializeRoundTrip) {
   ASSERT_EQ(xgb_booster_update_one_iter(m.booster, 5, m.dtrain), 0);
   ASSERT_EQ(xgb_booster_update_one_iter(loaded, 5, m.dtrain), 0);
 
-  std::vector<float> orig_after(m.baseline_predictions.size(), 0.0f);
-  std::vector<float> restored_after(m.baseline_predictions.size(), 0.0f);
-  ASSERT_EQ(xgb_booster_predict(m.booster, m.dtrain, kPredictConfig,
-                                orig_after.size(), orig_after.data(), &len),
-            0);
-  ASSERT_EQ(
-      xgb_booster_predict(loaded, m.dtrain, kPredictConfig,
-                          restored_after.size(), restored_after.data(), &len),
-      0);
+  const std::vector<float> orig_after =
+      predict_with_dmatrix(m.booster, m.dtrain, m.baseline_predictions.size());
+  const std::vector<float> restored_after =
+      predict_with_dmatrix(loaded, m.dtrain, m.baseline_predictions.size());
+  ASSERT_EQ(orig_after.size(), restored_after.size());
   for (std::size_t i = 0; i < orig_after.size(); ++i) {
     EXPECT_FLOAT_EQ(orig_after[i], restored_after[i]) << "i=" << i;
   }

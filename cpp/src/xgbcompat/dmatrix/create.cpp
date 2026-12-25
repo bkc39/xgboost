@@ -86,18 +86,22 @@ xgb_dmatrix_t xgb_dmatrix_create_from_dense(const char* data,
   }
 }
 
-xgb_dmatrix_t xgb_dmatrix_create_from_csr(const char* indptr,
-                                          const char* indices, const char* data,
+xgb_dmatrix_t xgb_dmatrix_create_from_csr(const uint64_t* indptr,
+                                          uint64_t n_indptr,
+                                          const uint32_t* indices,
+                                          const float* values, uint64_t nnz,
                                           uint64_t ncol, const char* config) {
-  if (!indptr || !indices || !data || !config) {
+  if (!config) {
     xgbcompat::g_last_error = "xgb_dmatrix_create_from_csr: invalid argument";
     return nullptr;
   }
   DMatrixHandle handle = nullptr;
   try {
-    xgbcompat::check_sparse(indptr, indices, data, "ncol", ncol);
+    const auto arrays = xgbcompat::checked_interfaces(
+        {indptr, n_indptr, indices, values, nnz}, "ncol", ncol);
     xgbcompat::check(
-        XGDMatrixCreateFromCSR(indptr, indices, data,
+        XGDMatrixCreateFromCSR(arrays.indptr.c_str(), arrays.indices.c_str(),
+                               arrays.values.c_str(),
                                static_cast<bst_ulong>(ncol), config, &handle),
         "XGDMatrixCreateFromCSR");
     return static_cast<xgb_dmatrix_t>(handle);
@@ -113,19 +117,23 @@ xgb_dmatrix_t xgb_dmatrix_create_from_csr(const char* indptr,
   }
 }
 
-xgb_dmatrix_t xgb_dmatrix_create_from_csc(const char* indptr,
-                                          const char* indices, const char* data,
+xgb_dmatrix_t xgb_dmatrix_create_from_csc(const uint64_t* indptr,
+                                          uint64_t n_indptr,
+                                          const uint32_t* indices,
+                                          const float* values, uint64_t nnz,
                                           uint64_t nrow, const char* config) {
-  if (!indptr || !indices || !data || !config) {
+  if (!config) {
     xgbcompat::g_last_error = "xgb_dmatrix_create_from_csc: invalid argument";
     return nullptr;
   }
   DMatrixHandle handle = nullptr;
   try {
-    xgbcompat::check_sparse(indptr, indices, data, "nrow",
-                            nrow == 0 ? xgbcompat::kInferBound : nrow);
+    const auto arrays = xgbcompat::checked_interfaces(
+        {indptr, n_indptr, indices, values, nnz}, "nrow",
+        nrow == 0 ? xgbcompat::kInferBound : nrow);
     xgbcompat::check(
-        XGDMatrixCreateFromCSC(indptr, indices, data,
+        XGDMatrixCreateFromCSC(arrays.indptr.c_str(), arrays.indices.c_str(),
+                               arrays.values.c_str(),
                                static_cast<bst_ulong>(nrow), config, &handle),
         "XGDMatrixCreateFromCSC");
     return static_cast<xgb_dmatrix_t>(handle);

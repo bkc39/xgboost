@@ -21,17 +21,24 @@ DMatrix constructors for URI loading and for dense, CSR, CSC, and columnar
 input from @racketmodname[ffi/vector] buffers, intended for callers that
 already work with native-style buffers. Entry points that take raw XGBoost JSON
 array-interface strings read whatever address the string names, so they live
-in the @racketidfont{unsafe} submodule of @racketmodfont{xgboost/foreign}: the
-offsets and indices of CSR and CSC input are checked there too, but nothing can
-check that the memory is there. @racketmodfont{xgboost/foreign} also exposes
+in the @racketidfont{unsafe} submodule of @racketmodfont{xgboost/foreign}, as
+nothing can check that the memory is there.
+@racketmodfont{xgboost/foreign} also exposes
 local DMatrix metadata and dataset operations such as feature names/types, uint
 info, row slicing, binary DMatrix saving, and quantile-cut inspection. Booster
 inspection APIs cover lifecycle queries, JSON config round-trips, attributes,
 feature info, model dumps, and feature scores. CPU inplace prediction APIs
-support dense, CSR, and columnar array-interface inputs for serving-style
-prediction without constructing a DMatrix first. Custom objective training is
-available by supplying gradient and Hessian vectors for one boosting iteration
-at a time.
+support dense, CSR, and columnar inputs, with a base margin, for serving-style
+prediction without constructing a DMatrix first. Every prediction function
+there returns two values, the predictions row by row and the list of their
+dimensions, and takes the rounds to use as a pair, @racket[#:iteration-range]:
+the first round and the one after the last, @racket[0] for the end of the model.
+A range without rounds is an error, except @racket['(0 . 0)], all of them; only
+values and margins may begin at a later round. A dart booster takes a base
+margin on a DMatrix only.
+Custom objective training is available by supplying gradient and Hessian
+vectors, with one number for each row and output, for one boosting iteration at
+a time.
 
 @section{Example}
 
@@ -292,11 +299,20 @@ exists. They take a sequence, not a column name.
 Set one value per row, except that the weights of ranking data are one per
 query, and that a margin may have several values per row. Labels, weights and
 margins must be finite, weights not negative, and bounds not NaN.
+
+A booster that has used @racket[dm] follows a change of the margin, in every
+thread but one that moves to another OS thread meanwhile, as XGBoost keeps what it
+predicts for each OS thread. So after a change, do not use the booster in a
+@racket[make-parallel-thread-pool] of more than one.
+
+A ranking objective or metric keeps what it computed from the labels, weights and
+groups of a DMatrix: to change these after the first use, make a new DMatrix.
 }
 
 @defproc[(dmatrix-set-group! [dm dmatrix?] [sizes numbers/c]) void?]{
 Sets the number of rows of each query. The sizes must sum to the number of rows.
-@racket[dmatrix-group-ptr] returns their running sums.
+@racket[dmatrix-group-ptr] returns their running sums. After the first use of
+@racket[dm], make a new DMatrix instead, as for labels and weights.
 }
 
 @deftogether[(@defproc[(dmatrix-set-feature-names! [dm dmatrix?] [names (listof string?)]) void?]
@@ -457,6 +473,12 @@ Runs one XGBoost-built-in objective boosting round on @racket[dtrain].
 Runs one custom-objective boosting round using user-supplied gradient and
 Hessian vectors. Both vectors must have one entry per row of
 @racket[dtrain] (or per row times num-class for multiclass objectives).
+
+With the gradients of an objective that fits its leaves, such as
+@racket["reg:absoluteerror"], a @racket["dart"] booster can train otherwise than
+@racket[booster-update-one-iter!] while it uses 64 or more DMatrices.
+Each counts once for every OS thread that uses it, training and evaluation sets
+included.
 }
 
 @section{Booster Attributes and Configuration}
@@ -553,7 +575,8 @@ By default, predictions are returned as a list. Pass @racket[#:as 'f32vector]
 to receive the Racket @racket[f32vector?] copied from XGBoost output.
 
 @racket[#:iteration-end] limits prediction to the first N boosting rounds;
-@racket[0] means all available rounds.
+@racket[0] means all available rounds. A number past the last round is an error,
+and for a gblinear booster, so is any other than all its rounds.
 }
 
 @defproc[(inplace-predict [booster booster?]
@@ -567,7 +590,8 @@ to receive the Racket @racket[f32vector?] copied from XGBoost output.
                                            exact-nonnegative-integer? 0]
                           [#:as as (or/c 'list 'f32vector) 'list])
          (or/c (listof real?) f32vector?)]{
-As @racket[predict], without building a DMatrix; only values and margins.
+As @racket[predict], without building a DMatrix; only values and margins. A
+@racket["dart"] booster without rounds is an error here.
 }
 
 @deftogether[(@defproc[(inplace-predict-csr [booster booster?]

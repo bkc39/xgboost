@@ -51,6 +51,19 @@
     (check-not-equal? (predict binary rows) (predict binary rows #:output 'margin))
     (check-not-equal? (predict binary rows) (predict short rows)))
 
+  (test-case "an #:iteration-end that the model cannot use is refused"
+    (define linear
+      (train rows #:labels ys #:rounds 5 #:params '((booster . "gblinear") (verbosity . 0))))
+    (check-equal? (predict linear rows #:iteration-end 5) (predict linear rows))
+    (check-exn #rx"iteration range [(]0, 2[)] leaves out some of the 5 rounds"
+               (lambda () (predict linear rows #:iteration-end 2)))
+    (define predictors
+      (hash-set in-place 'predict
+                (lambda (b output end) (predict b rows #:output output #:iteration-end end))))
+    (for ([predict (in-hash-values predictors)])
+      (check-exn #rx"iteration range [(]0, 6[)] is empty or past the last of 5 boosted rounds"
+                 (lambda () (predict binary 'value 6)))))
+
   (test-case "a column that a keyword names is not a feature"
     (define cells (append (apply map list rows) (list (range 8))))
     (define named '("a" "b" "c" "k"))

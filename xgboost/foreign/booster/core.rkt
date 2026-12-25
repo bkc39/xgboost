@@ -4,10 +4,17 @@
 ;; shape queries, parameter setting, and the per-iteration update calls.
 
 (require ffi/vector
-         "../array-interface.rkt"
          "../error.rkt"
          "../raw/booster.rkt"
-         "../structs.rkt")
+         "../structs.rkt"
+         (only-in "kept-predictions.rkt"
+                  change-params!
+                  create-booster
+                  follow-margin!
+                  replace-model!
+                  train!
+                  train-with-gradients!
+                  use-predictions!))
 
 (provide booster-create
          booster-reset!
@@ -25,16 +32,15 @@
 ;; booster struct's cache field pins those DMatrices alive for the booster's
 ;; lifetime; no out-of-band retention table is needed.
 (define (booster-create [cache '()])
-  (booster-impl (xgb-handle 'booster-create
-                            (xgb-booster-create/raw (map dmatrix-handle cache)))
-                cache))
+  (define handles (map dmatrix-handle cache))
+  (xgb-handle 'booster-create
+              (create-booster cache (lambda () (xgb-booster-create/raw handles)))))
 
 (define (booster-reset! b)
-  (xgb-check 'booster-reset! (xgb-booster-reset/raw b)))
+  (xgb-check 'booster-reset! (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
 
 (define (booster-slice b begin-layer end-layer [step 1])
-  ;; A sliced booster is C-side independent and needs no Racket-side cache.
-  (booster-impl (xgb-handle 'booster-slice
+  (wrap-booster (xgb-handle 'booster-slice
                             (xgb-booster-slice/raw b begin-layer end-layer step))
                 '()))
 
@@ -44,12 +50,18 @@
 (define (booster-num-feature h)
   (xgb-check 'booster-num-feature (xgb-booster-num-feature/raw h)))
 
+;; A learning rate may change in every round, and to learn the widths again is slow.
 (define (booster-set-param! h key value)
-  (xgb-check 'booster-set-param! (xgb-booster-set-param/raw h key value)))
+  (define (raw)
+    (xgb-booster-set-param/raw h key value))
+  (xgb-check 'booster-set-param!
+             (change-params! h raw #:outputs? (not (member key '("eta" "learning_rate"))))))
 
 (define (booster-update-one-iter! h iter dtrain)
-  (xgb-check 'booster-update-one-iter!
-             (xgb-booster-update-one-iter/raw h iter dtrain)))
+  (define (raw)
+    (train! h (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
+  (follow-margin! 'booster-update-one-iter! h dtrain)
+  (xgb-check 'booster-update-one-iter! (use-predictions! h (list dtrain) raw)))
 
 (define (booster-train-one-iter! h iter dtrain grad hess)
   (unless (= (f32vector-length grad) (f32vector-length hess))
@@ -57,9 +69,13 @@
            "gradient length ~a does not match Hessian length ~a"
            (f32vector-length grad)
            (f32vector-length hess)))
-  (with-array-interfaces ([grad-json (f32-array-interface
-                                      grad (list (f32vector-length grad)))]
-                          [hess-json (f32-array-interface
-                                      hess (list (f32vector-length hess)))])
-    (xgb-check 'booster-train-one-iter!
-               (xgb-booster-train-one-iter/raw h dtrain iter grad-json hess-json))))
+  (define-values (nrow n-outputs) (gradient-shape (f32vector-length grad) (dmatrix-rows dtrain)))
+  (define (raw)
+    (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs))
+  (train-with-gradients! 'booster-train-one-iter! h dtrain n-outputs raw))
+
+(define (gradient-shape len rows)
+  (cond
+    [(zero? rows) (values len 1)]
+    [(and (positive? len) (zero? (remainder len rows))) (values rows (quotient len rows))]
+    [else (error 'booster-train-one-iter! "gradient length ~a does not fit ~a rows" len rows)]))

@@ -1,35 +1,27 @@
 #lang racket/base
 
 ;; Integration tests for the Booster surface of `xgboost/foreign`: training,
-;; prediction modes, save/load, snapshots, and per-iteration evaluation.
+;; save/load, snapshots, and per-iteration evaluation.
 
 (module+ test
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
            racket/file
            rackunit
+           (only-in threading ~>)
            "../foreign.rkt"
-           (submod "../foreign.rkt" unsafe))
-
-  ;; Same fixture as the gtest regression test: 8x3, label ≈ 2*x0 + x1 - x2.
-  (define (regression-features)
-    (f32vector 1.0 2.0 0.5 2.0 1.0 1.5 3.0 0.5 0.0
-               0.5 3.0 2.0 4.0 2.0 1.0 1.5 1.5 0.5
-               2.5 3.5 1.5 0.0 1.0 0.0))
-  (define (regression-labels)
-    (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
+           (submod "../foreign.rkt" unsafe)
+           (only-in "fixtures.rkt" predicted)
+           (only-in "trained-boosters.rkt"
+                    regression-features
+                    regression-labels
+                    train-booster))
 
   (define (make-trained-regressor #:rounds [rounds 50])
-    (define dtrain (dmatrix-create-from-mat (regression-features) 8 3))
-    (dmatrix-set-float-info! dtrain "label" (regression-labels))
-    (define b (booster-create (list dtrain)))
-    (booster-set-param! b "objective" "reg:squarederror")
-    (booster-set-param! b "max_depth" "3")
-    (booster-set-param! b "eta" "0.1")
-    (booster-set-param! b "verbosity" "0")
-    (for ([iter (in-range rounds)])
-      (booster-update-one-iter! b iter dtrain))
-    (values b dtrain))
+    (train-booster #:params '(("max_depth" . "3") ("eta" . "0.1")) #:rounds rounds))
+
+  (define (predictions b dtrain)
+    (~> b (booster-predict dtrain) predicted f32vector->list))
 
   (test-case "booster create/free round-trip"
     (define b (booster-create))
@@ -52,7 +44,7 @@
 
   (test-case "booster fits training data (MSE under threshold)"
     (define-values (b dtrain) (make-trained-regressor))
-    (define preds (booster-predict b dtrain))
+    (define preds (predicted (booster-predict b dtrain)))
     (check-equal? (f32vector-length preds) 8)
     (define labels (regression-labels))
     (define mse
@@ -67,9 +59,9 @@
 
   (test-case "booster-predict copies; second call doesn't disturb the first"
     (define-values (b dtrain) (make-trained-regressor #:rounds 10))
-    (define first (booster-predict b dtrain))
+    (define first (predicted (booster-predict b dtrain)))
     (define snapshot (f32vector->list first))
-    (booster-predict b dtrain)              ; second call, result discarded
+    (predicted (booster-predict b dtrain))              ; second call, result discarded
     (check-equal? (f32vector->list first) snapshot)
     (booster-free! b)
     (dmatrix-free! dtrain))
@@ -80,11 +72,43 @@
     (collect-garbage) (collect-garbage) (collect-garbage)
     (check-true #t))
 
+  (test-case "a slice that ends at 0 has the rounds up to the last"
+    (for ([params (in-list '(() (("booster" . "dart") ("rate_drop" . "0.5") ("one_drop" . "1"))))])
+      (define-values (b dtrain) (train-booster #:params params #:rounds 5))
+      (for ([begin-round (in-list '(0 2))])
+        (check-true (equal? (booster-save-model-to-bytes (booster-slice b begin-round 0))
+                            (booster-save-model-to-bytes (booster-slice b begin-round 5)))))
+      (check-equal? (f32vector->list (predicted (booster-predict (booster-slice b 0 0) dtrain)))
+                    (f32vector->list (predicted (booster-predict b dtrain))))))
+
+  (test-case "a slice outlives its source"
+    (define classes (f32vector 0.0 1.0 2.0 0.0 1.0 2.0 0.0 1.0))
+    (define (train-multi-output)
+      (train-booster #:params '(("objective" . "multi:softprob")
+                                ("num_class" . "3")
+                                ("multi_strategy" . "multi_output_tree"))
+                     #:labels classes))
+    (define rows (dmatrix-create-from-mat (regression-features) 8 3))
+    (define-values (kept _dtrain) (train-multi-output))
+    (define expected
+      (~> kept (booster-predict rows #:iteration-range '(1 . 3)) predicted f32vector->list))
+    (for ([_ (in-range 20)])
+      (define-values (source _source-dtrain) (train-multi-output))
+      (define slice (booster-slice source 1 3))
+      (booster-free! source)
+      ;; These take the memory of the source.
+      (define others
+        (for/list ([_ (in-range 3)])
+          (define-values (other _other-dtrain) (train-booster))
+          other))
+      (check-equal? (predictions slice rows) expected)
+      (for-each booster-free! others)))
+
   ;; --- Save / load ------------------------------------------------------
 
   (test-case "save/load via file: predictions survive serde"
     (define-values (b dtrain) (make-trained-regressor #:rounds 20))
-    (define baseline (booster-predict b dtrain))
+    (define baseline (predictions b dtrain))
     (define tmp (make-temporary-file "xgbrkt-~a.json"))
     (dynamic-wind
       void
@@ -92,8 +116,7 @@
         (booster-save-model! b tmp)
         (define b2 (booster-create))
         (booster-load-model! b2 tmp)
-        (define preds (booster-predict b2 dtrain))
-        (check-equal? (f32vector->list preds) (f32vector->list baseline))
+        (check-equal? (predictions b2 dtrain) baseline)
         (booster-free! b2))
       (lambda () (when (file-exists? tmp) (delete-file tmp))))
     (booster-free! b)
@@ -101,14 +124,13 @@
 
   (test-case "save/load via bytes (ubj): predictions survive serde"
     (define-values (b dtrain) (make-trained-regressor #:rounds 20))
-    (define baseline (booster-predict b dtrain))
+    (define baseline (predictions b dtrain))
     (define blob (booster-save-model-to-bytes b))
     (check-pred bytes? blob)
     (check-true (> (bytes-length blob) 0))
     (define b2 (booster-create))
     (booster-load-model-from-bytes! b2 blob)
-    (check-equal? (f32vector->list (booster-predict b2 dtrain))
-                  (f32vector->list baseline))
+    (check-equal? (predictions b2 dtrain) baseline)
     (booster-free! b2)
     (booster-free! b)
     (dmatrix-free! dtrain))
@@ -120,9 +142,7 @@
     (check-equal? (bytes-ref blob 0) (char->integer #\{))
     (define b2 (booster-create))
     (booster-load-model-from-bytes! b2 blob)
-    (check-equal?
-     (f32vector->list (booster-predict b2 dtrain))
-     (f32vector->list (booster-predict b dtrain)))
+    (check-equal? (predictions b2 dtrain) (predictions b dtrain))
     (booster-free! b2)
     (booster-free! b)
     (dmatrix-free! dtrain))
@@ -144,16 +164,12 @@
     (check-true (> (bytes-length snapshot) 0))
     (define b2 (booster-create))
     (booster-unserialize-from-bytes! b2 snapshot)
-    (check-equal?
-     (f32vector->list (booster-predict b2 dtrain))
-     (f32vector->list (booster-predict b dtrain)))
+    (check-equal? (predictions b2 dtrain) (predictions b dtrain))
     ;; Snapshot includes training caches, so a fresh update_one_iter on both
     ;; boosters must keep them in lockstep.
     (booster-update-one-iter! b 5 dtrain)
     (booster-update-one-iter! b2 5 dtrain)
-    (check-equal?
-     (f32vector->list (booster-predict b2 dtrain))
-     (f32vector->list (booster-predict b dtrain)))
+    (check-equal? (predictions b2 dtrain) (predictions b dtrain))
     (booster-free! b2)
     (booster-free! b)
     (dmatrix-free! dtrain))
@@ -208,61 +224,25 @@
     (booster-free! b)
     (dmatrix-free! dtrain))
 
-  ;; --- Predict-mode keywords --------------------------------------------
-
-  (test-case "booster-predict #:output 'margin returns nrow values"
-    (define-values (b dtrain) (make-trained-regressor #:rounds 5))
-    (define values   (booster-predict b dtrain))
-    (define margins  (booster-predict b dtrain #:output 'margin))
-    (check-equal? (f32vector-length margins) (f32vector-length values))
-    ;; reg:squarederror has identity link, so margin == value for this objective.
-    (for ([i (in-range (f32vector-length values))])
-      (check-= (f32vector-ref margins i) (f32vector-ref values i) 1e-5))
-    (booster-free! b)
-    (dmatrix-free! dtrain))
-
-  (test-case "booster-predict #:output 'leaf returns nrow * ntree indices"
-    (define-values (b dtrain) (make-trained-regressor #:rounds 7))
-    (define n (dmatrix-nrow dtrain))
-    (define leaves (booster-predict b dtrain #:output 'leaf))
-    ;; Output shape is nrow * ntree (here ntree == rounds == 7).
-    (check-equal? (f32vector-length leaves) (* n 7))
-    ;; Leaf indices are nonneg integers stored as floats.
-    (for ([i (in-range (f32vector-length leaves))])
-      (define v (f32vector-ref leaves i))
-      (check-true (>= v 0))
-      (check-equal? v (round v)))
-    (booster-free! b)
-    (dmatrix-free! dtrain))
-
-  (test-case "booster-predict #:output 'contribs returns nrow * (ncol+1) SHAP"
-    (define-values (b dtrain) (make-trained-regressor #:rounds 5))
-    (define n (dmatrix-nrow dtrain))
-    (define ncol (dmatrix-ncol dtrain))
-    (define shap (booster-predict b dtrain #:output 'contribs))
-    (check-equal? (f32vector-length shap) (* n (+ ncol 1)))
-    ;; SHAP additivity: sum across contribution columns ≈ raw margin.
-    (define margins (booster-predict b dtrain #:output 'margin))
-    (for ([i (in-range n)])
-      (define row-sum
-        (for/sum ([c (in-range (+ ncol 1))])
-          (f32vector-ref shap (+ (* i (+ ncol 1)) c))))
-      (check-= row-sum (f32vector-ref margins i) 1e-3))
-    (booster-free! b)
-    (dmatrix-free! dtrain))
-
-  (test-case "booster-predict #:iteration-end limits trees used"
-    (define-values (b dtrain) (make-trained-regressor #:rounds 20))
-    (define p1     (booster-predict b dtrain #:iteration-end 1))
-    (define p20    (booster-predict b dtrain #:iteration-end 20))
-    (define p-all  (booster-predict b dtrain))
-    ;; iteration_end=20 == use all trees == default (0 means "all").
-    (for ([i (in-range (f32vector-length p20))])
-      (check-= (f32vector-ref p20 i) (f32vector-ref p-all i) 1e-6))
-    ;; First-tree-only predictions must differ from the full ensemble.
-    (define same?
-      (for/and ([i (in-range (f32vector-length p1))])
-        (= (f32vector-ref p1 i) (f32vector-ref p-all i))))
-    (check-false same? "iteration-end=1 should differ from full ensemble")
-    (booster-free! b)
-    (dmatrix-free! dtrain)))
+  (test-case "gradients for 3 outputs train"
+    (define dtrain (dmatrix-create-from-mat (regression-features) 8 3))
+    (define b (booster-create (list dtrain)))
+    (for ([param (in-list '(("num_class" "3") ("max_depth" "1") ("eta" "1") ("lambda" "0")
+                            ("verbosity" "0")))])
+      (apply booster-set-param! b param))
+    (define (margins) (booster-predict b dtrain #:output 'margin))
+    (define-values (before _shape) (margins))
+    (define gradients (list->f32vector (for*/list ([_r (in-range 8)] [k (in-range 3)]) (+ k 1.0))))
+    (booster-train-one-iter! b 0 dtrain gradients (make-f32vector 24 1.0))
+    (define-values (after shape) (margins))
+    (check-equal? shape '(8 3))
+    (for ([old (in-list (f32vector->list before))]
+          [new (in-list (f32vector->list after))]
+          [gradient (in-list (f32vector->list gradients))])
+      (check-= new (- old gradient) 1e-6))
+    (for ([len (in-list '(0 8 12 16 32))])
+      (check-exn exn:fail?
+                 (lambda ()
+                   (booster-train-one-iter! b 1 dtrain
+                                            (make-f32vector len 1.0)
+                                            (make-f32vector len 1.0)))))))

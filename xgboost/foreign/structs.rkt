@@ -10,12 +10,18 @@
 ;; The cpointer is the first field, so prop:cpointer 0 makes the struct
 ;; itself stand in for the cpointer.  The struct retains additional Racket
 ;; data:
-;;   dmatrix:  cached row/col counts (avoids a C round-trip per query).
+;;   dmatrix:  cached row/col counts (avoids a C round-trip per query), and
+;;             how often its base margin was set.
 ;;   booster:  the list of DMatrix wrappers passed at creation time.  XGBoost
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
 ;;             in a struct field pins their lifetime to ours, no global
-;;             retention table required.
+;;             retention table required.  `widths` has the number of values for a
+;;             row by output.  The rest is for booster/kept-predictions.rkt:
+;;             `entries` has what XGBoost may keep predictions for, and `uses` the
+;;             same by DMatrix, which it keeps weakly, and OS thread; `version`
+;;             counts what ends complete predictions, and `params` the changes of
+;;             parameters.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -46,9 +52,11 @@
          booster?
          booster-handle
          booster-cache
+         wrap-booster
          booster-free!)
 
-(struct dmatrix-impl (handle rows cols)
+(struct dmatrix-impl (handle rows cols [margin-changes #:auto #:mutable])
+  #:auto-value 0
   #:reflection-name 'dmatrix
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -73,10 +81,12 @@
   (define h (dmatrix-handle dm))
   (when (cpointer-has-tag? h 'DMatrix)
     (xgb-check 'dmatrix-free!
-               (begin0 (xgb-dmatrix-free/raw h)
-                       (set-cpointer-tag! h 'DMatrix-freed)))))
+               (xgb-dmatrix-free/raw h))))
 
-(struct booster-impl (handle cache)
+(struct booster-impl (handle cache uses widths
+                             [entries #:mutable]
+                             [version #:mutable]
+                             [params #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -85,6 +95,9 @@
 
 (define (booster? v)
   (and (booster-impl? v) (Booster? v)))
+
+(define (wrap-booster h cache)
+  (booster-impl h cache (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0))
 
 (define booster-handle booster-impl-handle)
 (define booster-cache booster-impl-cache)

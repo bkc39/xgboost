@@ -51,19 +51,13 @@ TEST(XgbDMatrixTest, CreateFromDenseArrayInterface) {
   xgb_dmatrix_free(h);
 }
 
-TEST(XgbDMatrixTest, CreateFromCSRArrayInterfaces) {
+TEST(XgbDMatrixTest, CreateFromCSR) {
   std::vector<std::uint64_t> indptr = {0, 2, 4};
   std::vector<std::uint32_t> indices = {0, 2, 1, 2};
   std::vector<float> data = {1.0f, 3.0f, 5.0f, 6.0f};
-  const std::string indptr_ai = array_interface(
-      reinterpret_cast<std::uintptr_t>(indptr.data()), "<u8", {3});
-  const std::string indices_ai = array_interface(
-      reinterpret_cast<std::uintptr_t>(indices.data()), "<u4", {4});
-  const std::string data_ai = array_interface(
-      reinterpret_cast<std::uintptr_t>(data.data()), "<f4", {4});
-  xgb_dmatrix_t h =
-      xgb_dmatrix_create_from_csr(indptr_ai.c_str(), indices_ai.c_str(),
-                                  data_ai.c_str(), 3, "{\"missing\":-1.0}");
+  xgb_dmatrix_t h = xgb_dmatrix_create_from_csr(
+      indptr.data(), indptr.size(), indices.data(), data.data(), data.size(), 3,
+      "{\"missing\":-1.0}");
   ASSERT_NE(h, nullptr) << "last error: " << xgb_last_error();
   std::uint64_t nrow = 0;
   std::uint64_t ncol = 0;
@@ -74,19 +68,13 @@ TEST(XgbDMatrixTest, CreateFromCSRArrayInterfaces) {
   xgb_dmatrix_free(h);
 }
 
-TEST(XgbDMatrixTest, CreateFromCSCArrayInterfaces) {
+TEST(XgbDMatrixTest, CreateFromCSC) {
   std::vector<std::uint64_t> indptr = {0, 1, 2, 4};
   std::vector<std::uint32_t> indices = {0, 1, 0, 1};
   std::vector<float> data = {1.0f, 5.0f, 3.0f, 6.0f};
-  const std::string indptr_ai = array_interface(
-      reinterpret_cast<std::uintptr_t>(indptr.data()), "<u8", {4});
-  const std::string indices_ai = array_interface(
-      reinterpret_cast<std::uintptr_t>(indices.data()), "<u4", {4});
-  const std::string data_ai = array_interface(
-      reinterpret_cast<std::uintptr_t>(data.data()), "<f4", {4});
-  xgb_dmatrix_t h =
-      xgb_dmatrix_create_from_csc(indptr_ai.c_str(), indices_ai.c_str(),
-                                  data_ai.c_str(), 2, "{\"missing\":-1.0}");
+  xgb_dmatrix_t h = xgb_dmatrix_create_from_csc(
+      indptr.data(), indptr.size(), indices.data(), data.data(), data.size(), 2,
+      "{\"missing\":-1.0}");
   ASSERT_NE(h, nullptr) << "last error: " << xgb_last_error();
   std::uint64_t nrow = 0;
   std::uint64_t ncol = 0;
@@ -97,14 +85,11 @@ TEST(XgbDMatrixTest, CreateFromCSCArrayInterfaces) {
   xgb_dmatrix_free(h);
 }
 
-using CreateSparse = xgb_dmatrix_t (*)(const char*, const char*, const char*,
-                                       std::uint64_t, const char*);
+using CreateSparse = decltype(&xgb_dmatrix_create_from_csr);
 
 xgb_dmatrix_t create(CreateSparse f, const SparseInput& in) {
-  return f(array_interface(in.indptr, "<u8").c_str(),
-           array_interface(in.indices, "<u4").c_str(),
-           array_interface(in.data, "<f4").c_str(), in.bound,
-           "{\"missing\":-1.0}");
+  return f(in.indptr.data(), in.indptr.size(), in.indices.data(),
+           in.data.data(), in.data.size(), in.bound, "{\"missing\":-1.0}");
 }
 
 TEST(XgbDMatrixTest, SparseConstructorsRefuseMalformedInput) {
@@ -152,104 +137,24 @@ TEST(XgbDMatrixTest, SparseConstructorsTakeEmptyLinesAndInferredShapes) {
   }
 }
 
-template <typename T>
-void expect_checked(const std::string& typestr) {
-  const std::vector<T> indptr = {0, 2};
-  const std::vector<T> good = {0, 1};
-  const std::vector<T> bad = {0, 100};
-  const std::vector<float> values = {1.0f, 2.0f};
-  const std::string data = array_interface(values, "<f4");
-  const auto create_with = [&](const std::vector<T>& indices) {
-    return xgb_dmatrix_create_from_csr(
-        array_interface(indptr, typestr).c_str(),
-        array_interface(indices, typestr).c_str(), data.c_str(), 2,
-        "{\"missing\":-1.0}");
+TEST(XgbDMatrixTest, SparseConstructorsRefuseNullArrays) {
+  const std::vector<std::uint64_t> indptr = {0, 1};
+  const std::vector<std::uint32_t> indices = {0};
+  const std::vector<float> values = {1.0f};
+  const auto error_with = [&](const std::uint64_t* p, const std::uint32_t* i,
+                              const float* v, std::uint64_t nnz) {
+    EXPECT_EQ(xgb_dmatrix_create_from_csr(p, 2, i, v, nnz, 3, "{}"), nullptr);
+    return std::string(xgb_last_error());
   };
-  xgb_dmatrix_t h = create_with(good);
-  EXPECT_NE(h, nullptr) << typestr << ": " << xgb_last_error();
-  xgb_dmatrix_free(h);
-  EXPECT_EQ(create_with(bad), nullptr) << typestr;
-  EXPECT_STREQ(xgb_last_error(),
-               "invalid argument: indices[1] is 100, but ncol is 2")
-      << typestr;
-}
-
-TEST(XgbDMatrixTest, SparseCheckReadsEveryIntegerType) {
-  expect_checked<std::int8_t>("|i1");
-  expect_checked<std::int16_t>("<i2");
-  expect_checked<std::int32_t>("<i4");
-  expect_checked<std::int64_t>("<i8");
-  expect_checked<std::uint8_t>("|u1");
-  expect_checked<std::uint16_t>("<u2");
-  expect_checked<std::uint32_t>("<u4");
-  expect_checked<std::uint64_t>("<u8");
-}
-
-TEST(XgbDMatrixTest, SparseCheckReadsJson) {
-  const std::vector<std::uint64_t> offsets = {0, 2};
-  const std::vector<float> values = {1.0f, 2.0f};
-  const std::string address =
-      std::to_string(reinterpret_cast<std::uintptr_t>(offsets.data()));
-  const std::string indices = array_interface(offsets, "<u8");
-  const std::string data = array_interface(values, "<f4");
-  const auto create_with = [&](const std::string& indptr) {
-    return xgb_dmatrix_create_from_csr(indptr.c_str(), indices.c_str(),
-                                       data.c_str(), 3, "{\"missing\":-1.0}");
-  };
-  // As NumPy describes an array.
-  xgb_dmatrix_t h = create_with(
-      "{ \"descr\": [[\"\", \"<u8\"]], \"strides\": null, \"data\": [" +
-      address +
-      ", true],\n \"typestr\": \"<u8\", \"shape\": [2], \"version\": 3 }");
-  EXPECT_NE(h, nullptr) << xgb_last_error();
-  xgb_dmatrix_free(h);
-
-  const std::string start = "{\"version\":3,\"data\":[" + address + ",false],";
-  h = create_with(start + "\"typestr\":\"<u8\",\"shape\":[2],\"strides\":[8]}");
-  EXPECT_NE(h, nullptr) << xgb_last_error();
-  xgb_dmatrix_free(h);
-
-  for (const std::string& malformed : {
-           std::string(),
-           std::string("{}"),
-           std::string("[]"),
-           std::string("{\"data\":"),
-           start,
-           start + "\"typestr\":\"<u8\"}",
-           start + "\"shape\":[2]}",
-           start + "\"typestr\":\"<u8\",\"shape\":[1,2]}",
-           start + "\"typestr\":\"<u8\",\"shape\":[-2]}",
-           start + "\"typestr\":\">u8\",\"shape\":[2]}",
-           start + "\"typestr\":\"<u8\",\"shape\":[2],\"strides\":[16]}",
-           start + "\"typestr\":\"<u8\",\"shape\":[2],\"strides\":[0]}",
-           std::string("{\"version\":3,\"data\":[0,false],"
-                       "\"typestr\":\"<u8\",\"shape\":[2]}"),
-       }) {
-    EXPECT_EQ(create_with(malformed), nullptr) << malformed;
-    EXPECT_STREQ(xgb_last_error(),
-                 "invalid argument: indptr is not the array interface of a "
-                 "contiguous one-dimensional array")
-        << malformed;
-  }
-  EXPECT_EQ(create_with(data), nullptr);
-  EXPECT_STREQ(xgb_last_error(),
-               "invalid argument: indptr does not hold integers");
-}
-
-TEST(XgbDMatrixTest, SparseCheckRefusesStridesOfSixteenByteValues) {
-  const std::vector<std::uint64_t> offsets = {0, 2};
-  const std::string integers = array_interface(offsets, "<u8");
-  alignas(16) const unsigned char values[32] = {};
-  const std::string data =
-      "{\"version\":3,\"typestr\":\"<f16\",\"shape\":[2],\"data\":[" +
-      std::to_string(reinterpret_cast<std::uintptr_t>(values)) + ",true]";
-  EXPECT_EQ(xgb_dmatrix_create_from_csr(integers.c_str(), integers.c_str(),
-                                        (data + ",\"strides\":[16]}").c_str(),
-                                        3, "{\"missing\":-1.0}"),
-            nullptr);
-  EXPECT_STREQ(xgb_last_error(),
-               "invalid argument: data is not the array interface of a "
-               "contiguous one-dimensional array");
+  EXPECT_EQ(error_with(nullptr, indices.data(), values.data(), 1),
+            "invalid argument: indptr is null");
+  EXPECT_EQ(error_with(indptr.data(), nullptr, values.data(), 1),
+            "invalid argument: indices is null");
+  EXPECT_EQ(error_with(indptr.data(), indices.data(), nullptr, 1),
+            "invalid argument: data is null");
+  EXPECT_EQ(error_with(indptr.data(), indices.data(), values.data(),
+                       (std::uint64_t{1} << 62) + 1),
+            "invalid argument: the size of indices overflows");
 }
 
 TEST(XgbDMatrixTest, CreateFromColumnarArrayInterfaces) {

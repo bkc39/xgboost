@@ -22,6 +22,7 @@
 (require (except-in ffi/unsafe ->)
          ffi/vector
          racket/contract
+         syntax/parse/define
          "foreign/structs.rkt"
          "foreign/global.rkt"
          "foreign/dmatrix/create.rkt"
@@ -31,6 +32,45 @@
          "foreign/booster/predict.rkt"
          "foreign/booster/persist.rkt"
          "foreign/booster/inspect.rkt")
+
+(define output/c
+  (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
+
+(define uint64? (integer-in 0 (sub1 (expt 2 64))))
+(define iteration-range/c (cons/c uint64? uint64?))
+
+(define (sparse-lengths-agree indices data)
+  (define n-indices (u32vector-length indices))
+  (define n-data (f32vector-length data))
+  (or (= n-indices n-data)
+      (format "indices has length ~a, but data has length ~a" n-indices n-data)))
+
+(define (margin-fits-rows margin nrow)
+  (define len (and (f32vector? margin) (f32vector-length margin)))
+  (or (not len)
+      (if (zero? nrow)
+          (zero? len)
+          (and (positive? len) (zero? (remainder len nrow))))
+      (format "base_margin has length ~a, but there are ~a rows" len nrow)))
+
+(define-syntax-parse-rule (create-from-sparse/c size:id)
+  (->i ([indptr u64vector?] [indices u32vector?] [data f32vector?] [size exact-positive-integer?])
+       ([missing real?])
+       #:pre/desc (indices data) (sparse-lengths-agree indices data)
+       [result dmatrix?]))
+
+;; `rows`, the number of rows, may use every `arg`.
+(define-syntax-parse-rule (predict-in-place/c ([arg:id arg/c:expr] ...)
+                                              #:rows rows:expr
+                                              precondition ...)
+  (->i ([booster booster?] [arg arg/c] ...)
+       (#:missing [missing real?]
+        #:output [output output/c]
+        #:iteration-range [iteration-range iteration-range/c]
+        #:base-margin [margin (or/c #f f32vector?)])
+       precondition ...
+       #:pre/desc (arg ... margin) (margin-fits-rows margin rows)
+       (values [predictions f32vector?] [shape (listof exact-nonnegative-integer?)])))
 
 (provide
  (contract-out
@@ -49,14 +89,8 @@
    (->* (f32vector? exact-positive-integer? exact-positive-integer?)
         (real?)
         dmatrix?)]
-  [dmatrix-create-from-csr
-   (->* (u64vector? u32vector? f32vector? exact-positive-integer?)
-        (real?)
-        dmatrix?)]
-  [dmatrix-create-from-csc
-   (->* (u64vector? u32vector? f32vector? exact-positive-integer?)
-        (real?)
-        dmatrix?)]
+  [dmatrix-create-from-csr (create-from-sparse/c ncol)]
+  [dmatrix-create-from-csc (create-from-sparse/c nrow)]
   [dmatrix-create-from-columnar
    (->* ((listof f32vector?))
         (real?)
@@ -96,38 +130,25 @@
   [booster-train-one-iter! (-> booster? exact-integer? dmatrix? f32vector? f32vector? void?)]
   [booster-predict
    (->* (booster? dmatrix?)
-        (#:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:config (or/c #f string?))
-        f32vector?)]
+        (#:output output/c
+         #:iteration-range iteration-range/c
+         #:training? any/c)
+        (values f32vector? (listof exact-nonnegative-integer?)))]
   [booster-predict-from-dense
-   (->* (booster? f32vector? exact-positive-integer? exact-positive-integer?)
-        (#:missing real?
-         #:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:config (or/c #f string?)
-         #:proxy (or/c #f dmatrix?))
-        f32vector?)]
+   (predict-in-place/c ([data f32vector?]
+                        [nrow exact-positive-integer?]
+                        [ncol exact-positive-integer?])
+                       #:rows nrow)]
   [booster-predict-from-csr
-   (->* (booster? u64vector? u32vector? f32vector? exact-positive-integer?)
-        (#:missing real?
-         #:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:config (or/c #f string?)
-         #:proxy (or/c #f dmatrix?))
-        f32vector?)]
+   (predict-in-place/c ([indptr u64vector?]
+                        [indices u32vector?]
+                        [data f32vector?]
+                        [ncol exact-positive-integer?])
+                       #:rows (max 0 (sub1 (u64vector-length indptr)))
+                       #:pre/desc (indices data) (sparse-lengths-agree indices data))]
   [booster-predict-from-columnar
-   (->* (booster? (listof f32vector?))
-        (#:missing real?
-         #:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:config (or/c #f string?)
-         #:proxy (or/c #f dmatrix?))
-        f32vector?)]
+   (predict-in-place/c ([columns (non-empty-listof f32vector?)])
+                       #:rows (f32vector-length (car columns)))]
   [booster-save-model! (-> booster? path-string? void?)]
   [booster-load-model! (-> booster? path-string? void?)]
   [booster-save-model-to-bytes
@@ -180,8 +201,6 @@
                     array-interface->u64vector)
            (only-in "foreign/dmatrix/create.rkt"
                     dmatrix-create-from-columnar-array-interface
-                    dmatrix-create-from-csc-array-interface
-                    dmatrix-create-from-csr-array-interface
                     dmatrix-create-from-dense-array-interface)
            (only-in "foreign/dmatrix/metadata.rkt"
                     dmatrix-set-info-from-interface!)
@@ -192,14 +211,6 @@
             [booster-free! (-> booster? void?)]
             [dmatrix-create-from-dense-array-interface
              (->* (string?) (string?) dmatrix?)]
-            [dmatrix-create-from-csr-array-interface
-             (->* (string? string? string? exact-nonnegative-integer?)
-                  (string?)
-                  dmatrix?)]
-            [dmatrix-create-from-csc-array-interface
-             (->* (string? string? string? exact-nonnegative-integer?)
-                  (string?)
-                  dmatrix?)]
             [dmatrix-create-from-columnar-array-interface
              (->* (string?) (string?) dmatrix?)]
             [dmatrix-set-info-from-interface! (-> dmatrix? string? string? void?)]

@@ -8,6 +8,7 @@
 (require ffi/unsafe
          ffi/unsafe/alloc
          ffi/vector
+         syntax/parse/define
          "dmatrix.rkt"
          "library.rkt"
          "strings.rkt")
@@ -24,6 +25,8 @@
          xgb-booster-set-param/raw
          xgb-booster-update-one-iter/raw
          xgb-booster-train-one-iter/raw
+         xgb-booster-refresh-predictions/raw
+         prediction-shape
          xgb-booster-predict/raw
          xgb-booster-predict-from-dense/raw
          xgb-booster-predict-from-csr/raw
@@ -90,65 +93,84 @@
   (_fun _Booster _int _DMatrix -> _int)
   #:c-id xgb_booster_update_one_iter)
 
-(define-xgb xgb-booster-train-one-iter/raw
-  (_fun _Booster _DMatrix _int _string/utf-8 _string/utf-8 -> _int)
-  #:c-id xgb_booster_train_one_iter)
+;; A collection moves a vector's memory, but none runs during these calls. So a
+;; vector is itself the argument, never its address, and no function that takes
+;; one may be #:blocking?.
+(define _f32vector/null
+  (make-ctype _pointer (lambda (v) (and v (f32vector->cpointer v))) #f))
 
-;; predict:
-;;   capacity:  number of floats writable in `buf` (callers pass
-;;              (f32vector-length buf)).
-;;   buf:       caller-owned scratch buffer.  Untouched on rc=2.
-;;   out-len:   always written with the total predictions XGBoost produced.
-;; Return values match the C contract: 0 success, 1 error, 2 buffer too small.
-(define-xgb xgb-booster-predict/raw
+(define (length/null v)
+  (if v (f32vector-length v) 0))
+
+(define-xgb xgb-booster-train-one-iter/raw
   (_fun _Booster
         _DMatrix
-        _string/utf-8
-        (capacity : _uint64)
-        (buf : _f32vector)
-        (out-len : (_ptr o _uint64))
-        -> (rc : _int)
-        -> (values rc out-len))
-  #:c-id xgb_booster_predict)
+        _int
+        (grad : _f32vector)
+        (hess : _f32vector)
+        (nrow : _uint64)
+        (n-outputs : _uint64)
+        -> _int)
+  #:c-id xgb_booster_train_one_iter)
 
-(define-xgb xgb-booster-predict-from-dense/raw
-  (_fun _Booster
-        _string/utf-8
-        _string/utf-8
-        _DMatrix/null
-        (capacity : _uint64)
-        (buf : _f32vector)
-        (out-len : (_ptr o _uint64))
-        -> (rc : _int)
-        -> (values rc out-len))
-  #:c-id xgb_booster_predict_from_dense)
+(define-xgb xgb-booster-refresh-predictions/raw
+  (_fun _Booster _DMatrix -> _int)
+  #:c-id xgb_booster_refresh_predictions)
 
-(define-xgb xgb-booster-predict-from-csr/raw
-  (_fun _Booster
-        _string/utf-8
-        _string/utf-8
-        _string/utf-8
-        _uint64
-        _string/utf-8
-        _DMatrix/null
-        (capacity : _uint64)
-        (buf : _f32vector)
-        (out-len : (_ptr o _uint64))
-        -> (rc : _int)
-        -> (values rc out-len))
-  #:c-id xgb_booster_predict_from_csr)
+(define max-prediction-dim 4)
 
-(define-xgb xgb-booster-predict-from-columnar/raw
-  (_fun _Booster
-        _string/utf-8
-        _string/utf-8
-        _DMatrix/null
-        (capacity : _uint64)
-        (buf : _f32vector)
-        (out-len : (_ptr o _uint64))
-        -> (rc : _int)
-        -> (values rc out-len))
-  #:c-id xgb_booster_predict_from_columnar)
+;; Of the last two results of a predict function, which are garbage on rc=1.
+(define (prediction-shape shape dim)
+  (for/list ([i (in-range dim)])
+    (u64vector-ref shape i)))
+
+(define _output
+  (_enum '(value margin contribs approx-contribs interactions approx-interactions leaf)))
+
+;; Every predict function takes the booster, the output, the first round and the
+;; one after the last, its `input`s, and the vector for the predictions. rc=2:
+;; that vector is smaller than the shape says, and untouched.
+(define-syntax-parse-rule (define-predict name:id c-name:id input ...) ;; noqa
+  (define-xgb name ;; noqa
+    (_fun _Booster _output _uint64 _uint64
+          input ...
+          (_uint64 = (f32vector-length buf))
+          (buf : _f32vector)
+          (shape : (_u64vector o max-prediction-dim))
+          (dim : (_ptr o _uint64))
+          -> (rc : _int)
+          -> (values rc shape dim))
+    #:c-id c-name))
+
+(define-predict xgb-booster-predict/raw xgb_booster_predict
+  _DMatrix
+  _bool)
+
+(define-predict xgb-booster-predict-from-dense/raw xgb_booster_predict_from_dense
+  (data : _f32vector)
+  (nrow : _uint64)
+  (ncol : _uint64)
+  (missing : _real)
+  (margin : _f32vector/null)
+  (_uint64 = (length/null margin)))
+
+(define-predict xgb-booster-predict-from-csr/raw xgb_booster_predict_from_csr
+  (indptr : _u64vector)
+  (_uint64 = (u64vector-length indptr))
+  (indices : _u32vector)
+  (data : _f32vector)
+  (_uint64 = (f32vector-length data))
+  (ncol : _uint64)
+  (missing : _real)
+  (margin : _f32vector/null)
+  (_uint64 = (length/null margin)))
+
+(define-predict xgb-booster-predict-from-columnar/raw xgb_booster_predict_from_columnar
+  (columns-json : _string/utf-8)
+  (nrow : _uint64)
+  (missing : _real)
+  (margin : _f32vector/null)
+  (_uint64 = (length/null margin)))
 
 ;; Save/load model to/from a filesystem path.  XGBoost picks the format
 ;; from the extension (.json or .ubj recommended).

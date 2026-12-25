@@ -7,14 +7,13 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
+           (only-in racket/contract/combinator exn:fail:contract:blame?)
            (only-in racket/math nan?)
            rackunit
-           (submod "../foreign.rkt" unsafe)
-           (only-in "../foreign/array-interface.rkt"
-                    f32-array-interface
-                    u32-array-interface
-                    u64-array-interface
-                    with-array-interfaces)
+           (only-in "../foreign.rkt"
+                    booster-predict-from-csr
+                    dmatrix-create-from-csc
+                    dmatrix-create-from-csr)
            "../main.rkt")
 
   ;; Each row: indptr, indices and values of a matrix of size 2 the other way,
@@ -25,7 +24,6 @@
       [(1 1 2) (0 1) (1.0 2.0) #rx"indptr\\[0\\] is 1, not 0"]
       [(0 1 3) (0 1) (1.0 2.0) #rx"indptr\\[2\\] is 3, but data has length 2"]
       [(0 1) (0 1) (1.0 2.0) #rx"indptr\\[1\\] is 1, but data has length 2"]
-      [(0 1 2) (0) (1.0 2.0) #rx"indices has length 1, but data has length 2"]
       [(0 1 2) (0 2) (1.0 2.0) #rx"indices\\[1\\] is 2, but (ncol|nrow) is 2"]
       [(0 1 2) (4294967295 1) (1.0 2.0) #rx"indices\\[0\\] is 4294967295, but (ncol|nrow) is 2"]))
 
@@ -61,6 +59,28 @@
                    (lambda (indptr indices data)
                      (inplace-predict-csr booster indptr indices data 2))))
 
+  (test-case "indices and values of different lengths violate the contract"
+    (define-values (indptr indices data)
+      (values (u64vector 0 1 2) (u32vector 0) (f32vector 1.0 2.0)))
+    (define ((blames-this-module? who problem) e)
+      (and (exn:fail:contract:blame? e)
+           (regexp-match? (format "^~a: .*~a.*blaming: [^\n]*sparse-input-test" who problem)
+                          (exn-message e))))
+    (for ([(who use) (in-hash (hash 'csr->dmatrix (lambda () (csr->dmatrix indptr indices data 2))
+                                    'csc->dmatrix (lambda () (csc->dmatrix indptr indices data 2))
+                                    'inplace-predict-csr
+                                    (lambda ()
+                                      (inplace-predict-csr booster indptr indices data 2))))])
+      (check-exn (blames-this-module? who "indices has length 1, but values has length 2") use))
+    (for ([(who use)
+           (in-hash (hash 'dmatrix-create-from-csr
+                          (lambda () (dmatrix-create-from-csr indptr indices data 2))
+                          'dmatrix-create-from-csc
+                          (lambda () (dmatrix-create-from-csc indptr indices data 2))
+                          'booster-predict-from-csr
+                          (lambda () (booster-predict-from-csr booster indptr indices data 2))))])
+      (check-exn (blames-this-module? who "indices has length 1, but data has length 2") use)))
+
   (test-case "an empty indptr violates the contract"
     (define-values (indptr indices data) (values (u64vector) (u32vector) (f32vector)))
     (check-exn #rx"^csr->dmatrix: .*indptr is empty"
@@ -87,18 +107,13 @@
     (check-false (ormap nan? predictions))
     (check-equal? (inplace-predict-csr booster (u64vector 0) (u32vector) (f32vector) 2) '()))
 
-  (test-case "the array-interface constructors check too, and still infer the size"
-    (with-array-interfaces ([indptr (u64-array-interface (u64vector 0 1 2))]
-                            [indices (u32-array-interface (u32vector 0 4))]
-                            [data (f32-array-interface (f32vector 1.0 2.0) '(2))])
-      (check-exn #rx"indices\\[0\\] is 0, but ncol is 0"
-                 (lambda () (dmatrix-create-from-csr-array-interface indptr indices data 0)))
-      (check-exn exn:fail:contract?
-                 (lambda () (dmatrix-create-from-csc-array-interface indptr indices data 4)))
-      (check-equal?
-       (dmatrix-rows (dmatrix-create-from-csc-array-interface indptr indices data 0))
-       5)
-      (check-equal?
-       (dmatrix-cols
-        (dmatrix-create-from-csr-array-interface indptr indices data (sub1 (expt 2 64))))
-       5))))
+  (test-case "the foreign constructors still infer the size"
+    (define (cols ncol)
+      (dmatrix-cols (dmatrix-create-from-csr (u64vector 0 1 2) (u32vector 0 4) (f32vector 1.0 2.0)
+                                             ncol)))
+    (define (rows nrow)
+      (dmatrix-rows (dmatrix-create-from-csc (u64vector 0 1 2) (u32vector 0 4) (f32vector 1.0 2.0)
+                                             nrow)))
+    (check-equal? (cols (sub1 (expt 2 64))) 5)
+    (check-equal? (rows (sub1 (expt 2 64))) 5)
+    (check-exn #rx"indices\\[1\\] is 4, but nrow is 4" (lambda () (rows 4)))))

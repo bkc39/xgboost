@@ -27,6 +27,7 @@ target_sources(xgbcompat
     src/xgbcompat/booster/prediction.cpp
     src/xgbcompat/booster/serialization.cpp
     src/xgbcompat/booster/training.cpp
+    src/xgbcompat/detail/array_interface.cpp
     src/xgbcompat/detail/buffer.cpp
     src/xgbcompat/detail/error.cpp
     src/xgbcompat/detail/sparse.cpp
@@ -73,8 +74,10 @@ if(BUILD_TESTING)
     tests/xgbcompat/booster/attributes_test.cpp
     tests/xgbcompat/booster/evaluation_test.cpp
     tests/xgbcompat/booster/feature_info_test.cpp
+    tests/xgbcompat/booster/inplace_prediction_test.cpp
     tests/xgbcompat/booster/lifecycle_test.cpp
     tests/xgbcompat/booster/prediction_test.cpp
+    tests/xgbcompat/booster/refresh_predictions_test.cpp
     tests/xgbcompat/booster/serialization_test.cpp
     tests/xgbcompat/booster/training_test.cpp
     tests/xgbcompat/dmatrix/create_test.cpp

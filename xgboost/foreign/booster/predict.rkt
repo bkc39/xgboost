@@ -5,172 +5,123 @@
 ;; `booster-predict` runs against an existing DMatrix; the `*-from-dense`,
 ;; `*-from-csr`, and `*-from-columnar` variants are inplace-prediction APIs
 ;; that take buffers directly without constructing a DMatrix.
-;;
-;; XGBoost's predict API requires a JSON config with `type` set; "{}" raises
-;; a fatal "Argument `type` is required".  All entry points here default to
-;; inference-mode predictions over all iterations.
 
-(require ffi/unsafe
-         ffi/vector
-         "../array-interface.rkt"
-         "../dmatrix/ops.rkt"
+(require ffi/vector
+         (only-in racket/match match-define)
+         (only-in "../array-interface.rkt" columnar-array-interface with-array-interfaces)
+         (only-in "../dmatrix/ops.rkt" dmatrix-nrow)
          "../error.rkt"
-         "../raw/booster.rkt")
+         (only-in "../pointer.rkt" cblock->f32vector)
+         "../raw/booster.rkt"
+         (only-in "kept-predictions.rkt" follow-margin! use-predictions!)
+         (only-in "output-widths.rkt" keep-output-width! learn-output-width! output-width))
 
 (provide booster-predict
          booster-predict-from-dense
          booster-predict-from-csr
          booster-predict-from-columnar)
 
-;; XGBoost's predict-type integers, per the C API doc:
-;;   0 value (default), 1 margin, 2 SHAP contribution,
-;;   3 approximate SHAP, 4 SHAP interaction,
-;;   5 approximate SHAP interaction, 6 leaf indices
-(define output-symbol->type
-  '((value               . 0)
-    (margin              . 1)
-    (contribs            . 2)
-    (approx-contribs     . 3)
-    (interactions        . 4)
-    (approx-interactions . 5)
-    (leaf                . 6)))
+(define all-rounds '(0 . 0))
 
-(define (build-predict-config #:output [output 'value]
-                              #:iteration-end [iter-end 0]
-                              #:missing [missing #f])
-  ;; iteration_end=0 means "use all trees" in XGBoost.  Higher values predict
-  ;; using only the first N rounds — useful for plotting prediction
-  ;; trajectories or for early-stop verification.
-  (define type
-    (cdr (assq output output-symbol->type)))
-  (format
-   "{\"type\":~a,\"training\":false,\"iteration_begin\":0,\"iteration_end\":~a,\"strict_shape\":false~a}"
-   type
-   iter-end
-   (if missing
-       (format ",\"missing\":~a" (json-number missing))
-       "")))
+;; A prediction for training may have a second native call only if there are no
+;; rounds, and that is `untrained`, which draws no random numbers.
+(define (copy-prediction-result who b output rows raw #:untrained [untrained #f])
+  (define (attempt predict buf)
+    (define-values (rc shape dim) (xgb-probe who (predict buf)))
+    (values rc (prediction-shape shape dim)))
+  (define width
+    (if untrained
+        (learn-output-width! who b output)
+        (output-width b output)))
+  ;; The shape may change between two calls, so there are calls until one fits.
+  (let loop ([predict raw] [buf (make-f32vector (max 1 (* rows width)))])
+    (define-values (rc shape) (attempt predict buf))
+    (define len (apply * shape))
+    (when (positive? rows)
+      (keep-output-width! b output (quotient len rows)))
+    (cond
+      [(and (= rc xgb-ok) (= len (f32vector-length buf))) (values buf shape)]
+      [(= rc xgb-ok) (values (cblock->f32vector (f32vector->cpointer buf) len) shape)]
+      [(and untrained (positive? (xgb-check who (xgb-booster-boosted-rounds/raw b))))
+       (error who "expected at most ~a values for each row, got a prediction of shape ~a" width shape)]
+      [else (loop (or untrained raw) (make-f32vector len))])))
 
-;; Predict against `dmat`, returning a fresh f32vector sized to whatever
-;; XGBoost emitted.
-;;
-;; #:output selects the prediction type — 'value (default) is the usual
-;; per-row response; 'margin is the raw score before the link function;
-;; 'contribs / 'interactions emit per-feature SHAP values
-;; (shape grows to nrow*(ncol+1) / nrow*(ncol+1)^2); 'leaf emits the
-;; leaf index each row landed in for every tree (shape nrow*ntree).
-;;
-;; #:iteration-end limits prediction to the first N rounds (0 = all).
-;;
-;; The rc=2 resize-and-retry path absorbs all of these shape changes
-;; transparently.  The booster-owned buffer is copied on the C side
-;; before any return.
-;;
-;; #:config takes a fully-formed JSON predict-config string and supersedes
-;; both keyword args; pass it when you need to set fields we don't surface
-;; (e.g. iteration_begin, strict_shape).
 (define (booster-predict h dmat
                          #:output [output 'value]
-                         #:iteration-end [iter-end 0]
-                         #:config [config #f])
-  (define cfg
-    (or config (build-predict-config #:output output #:iteration-end iter-end)))
-  (copy-prediction-result 'booster-predict
-                          (max 1 (dmatrix-nrow dmat))
-                          (lambda (capacity buf)
-                            (xgb-booster-predict/raw h dmat cfg capacity buf))))
-
-(define (copy-prediction-result who guess raw)
-  (define buf (make-f32vector guess))
-  (define-values (rc len) (xgb-probe who (raw guess buf)))
+                         #:iteration-range [iteration-range all-rounds]
+                         #:training? [training? #f])
+  (match-define (cons begin end) iteration-range)
+  (define rows (dmatrix-nrow dmat))
+  (define ((raw drop-trees?) buf)
+    (xgb-booster-predict/raw h output begin end dmat drop-trees? buf))
+  (follow-margin! 'booster-predict h dmat)
   (cond
-    [(and (= rc xgb-ok) (= len guess)) buf]
-    [(= rc xgb-ok)
-     (define trimmed (make-f32vector len))
-     (memcpy (f32vector->cpointer trimmed) (f32vector->cpointer buf)
-             len _float)
-     trimmed]
+    ;; XGBoost keeps these only.  Of these only, a dart booster drops trees, and
+    ;; draws them again in each call.
+    [(memq output '(value margin))
+     (define (size _status shape dim)
+       (apply * (prediction-shape shape dim)))
+     (define ((use drop-trees?) buf)
+       (use-predictions! h
+                         (list dmat)
+                         (lambda () ((raw drop-trees?) buf))
+                         (and (equal? iteration-range all-rounds) size)))
+     (copy-prediction-result 'booster-predict h output rows (use training?)
+                             #:untrained (and training? (use #f)))]
     [else
-     (define buf2 (make-f32vector len))
-     (define len2 (xgb-check who (raw len buf2)))
-     (unless (= len2 len)
-       (error who "expected ~a predictions, got ~a" len len2))
-     buf2]))
-
-(define (proxy-handle proxy)
-  (or proxy #f))
+     (copy-prediction-result 'booster-predict h output rows (raw training?))]))
 
 (define (booster-predict-from-dense h data nrow ncol
-                                   #:missing [missing +nan.0]
-                                   #:output [output 'value]
-                                   #:iteration-end [iter-end 0]
-                                   #:config [config #f]
-                                   #:proxy [proxy #f])
+                                    #:missing [missing +nan.0]
+                                    #:output [output 'value]
+                                    #:iteration-range [iteration-range all-rounds]
+                                    #:base-margin [margin #f])
+  (define who 'booster-predict-from-dense)
   (unless (= (f32vector-length data) (* nrow ncol))
-    (raise-argument-error 'booster-predict-from-dense
-                          (format "f32vector of length ~a (nrow*ncol)"
-                                  (* nrow ncol))
+    (raise-argument-error who
+                          (format "f32vector of length ~a (nrow*ncol)" (* nrow ncol))
                           data))
-  (define cfg
-    (or config (build-predict-config #:output output
-                                     #:iteration-end iter-end
-                                     #:missing missing)))
-  (with-array-interfaces ([data-json (f32-array-interface data (list nrow ncol))])
-    (copy-prediction-result
-     'booster-predict-from-dense
-     (max 1 nrow)
-     (lambda (capacity buf)
-       (xgb-booster-predict-from-dense/raw h data-json cfg
-                                           (proxy-handle proxy)
-                                           capacity buf)))))
+  (match-define (cons begin end) iteration-range)
+  (copy-prediction-result
+   who
+   h
+   output
+   nrow
+   (lambda (buf)
+     (xgb-booster-predict-from-dense/raw h output begin end data nrow ncol missing margin buf))))
 
 (define (booster-predict-from-csr h indptr indices data ncol
-                                 #:missing [missing +nan.0]
-                                 #:output [output 'value]
-                                 #:iteration-end [iter-end 0]
-                                 #:config [config #f]
-                                 #:proxy [proxy #f])
-  (define nrow (sub1 (u64vector-length indptr)))
-  (define cfg
-    (or config (build-predict-config #:output output
-                                     #:iteration-end iter-end
-                                     #:missing missing)))
-  (with-array-interfaces ([indptr-json (u64-array-interface indptr)]
-                          [indices-json (u32-array-interface indices)]
-                          [data-json (f32-array-interface
-                                      data (list (f32vector-length data)))])
-    (copy-prediction-result
-     'booster-predict-from-csr
-     (max 1 nrow)
-     (lambda (capacity buf)
-       (xgb-booster-predict-from-csr/raw h indptr-json indices-json data-json
-                                         ncol cfg (proxy-handle proxy)
-                                         capacity buf)))))
+                                  #:missing [missing +nan.0]
+                                  #:output [output 'value]
+                                  #:iteration-range [iteration-range all-rounds]
+                                  #:base-margin [margin #f])
+  (match-define (cons begin end) iteration-range)
+  (copy-prediction-result
+   'booster-predict-from-csr
+   h
+   output
+   (sub1 (u64vector-length indptr))
+   (lambda (buf)
+     (xgb-booster-predict-from-csr/raw h output begin end
+                                       indptr indices data ncol missing margin buf))))
 
 (define (booster-predict-from-columnar h columns
-                                      #:missing [missing +nan.0]
-                                      #:output [output 'value]
-                                      #:iteration-end [iter-end 0]
-                                      #:config [config #f]
-                                      #:proxy [proxy #f])
-  (when (null? columns)
-    (raise-argument-error 'booster-predict-from-columnar
-                          "non-empty list of f32vectors"
-                          columns))
+                                       #:missing [missing +nan.0]
+                                       #:output [output 'value]
+                                       #:iteration-range [iteration-range all-rounds]
+                                       #:base-margin [margin #f])
+  (define who 'booster-predict-from-columnar)
   (define nrow (f32vector-length (car columns)))
   (for ([col (in-list columns)])
     (unless (= (f32vector-length col) nrow)
-      (error 'booster-predict-from-columnar
-             "all columns must have the same length")))
-  (define cfg
-    (or config (build-predict-config #:output output
-                                     #:iteration-end iter-end
-                                     #:missing missing)))
-  (with-array-interfaces ([data-json (columnar-array-interface columns nrow)])
+      (error who "all columns must have the same length")))
+  (match-define (cons begin end) iteration-range)
+  (with-array-interfaces ([columns-json (columnar-array-interface columns nrow)])
     (copy-prediction-result
-     'booster-predict-from-columnar
-     (max 1 nrow)
-     (lambda (capacity buf)
-       (xgb-booster-predict-from-columnar/raw h data-json cfg
-                                              (proxy-handle proxy)
-                                              capacity buf)))))
+     who
+     h
+     output
+     nrow
+     (lambda (buf)
+       (xgb-booster-predict-from-columnar/raw h output begin end
+                                              columns-json nrow missing margin buf)))))

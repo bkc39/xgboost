@@ -27,24 +27,30 @@ xgb_dmatrix_t xgb_dmatrix_create_from_uri(const char* config);
 /* Create DMatrices from XGBoost's JSON encoded array-interface inputs.
  * These wrappers return NULL on failure; call xgb_last_error() for details.
  * The C API copies inputs during construction, so the JSON strings and
- * referenced buffers only need to stay valid for the duration of the call.
- *
- * CSR and CSC input is checked first, as XGBoost does not: `indptr` must start
- * at 0, never decrease and end at the length of `data`, which is also that of
- * `indices`, and each index must be below `ncol` or `nrow`.  All three must be
- * contiguous and one-dimensional, `indptr` and `indices` of integers.
- * UINT64_MAX, or an `nrow` of 0, has XGBoost infer the size from the indices.
- * The message for a refused argument starts with "invalid argument: ". */
+ * referenced buffers only need to stay valid for the duration of the call. */
 xgb_dmatrix_t xgb_dmatrix_create_from_dense(const char* data,
                                             const char* config);
-xgb_dmatrix_t xgb_dmatrix_create_from_csr(const char* indptr,
-                                          const char* indices, const char* data,
-                                          uint64_t ncol, const char* config);
-xgb_dmatrix_t xgb_dmatrix_create_from_csc(const char* indptr,
-                                          const char* indices, const char* data,
-                                          uint64_t nrow, const char* config);
 xgb_dmatrix_t xgb_dmatrix_create_from_columnar(const char* data,
                                                const char* config);
+
+/* Create DMatrices from CSR or CSC arrays, which are copied: `n_indptr`
+ * offsets, then `nnz` indices and values.
+ *
+ * The input is checked first, as XGBoost does not: `indptr` must start at 0,
+ * never decrease and end at `nnz`, and each index must be below `ncol` or
+ * `nrow`.  UINT64_MAX, or an `nrow` of 0, has XGBoost infer the size from the
+ * indices.  An array may be NULL when its length is 0.  The message for a
+ * refused argument starts with "invalid argument: ". */
+xgb_dmatrix_t xgb_dmatrix_create_from_csr(const uint64_t* indptr,
+                                          uint64_t n_indptr,
+                                          const uint32_t* indices,
+                                          const float* values, uint64_t nnz,
+                                          uint64_t ncol, const char* config);
+xgb_dmatrix_t xgb_dmatrix_create_from_csc(const uint64_t* indptr,
+                                          uint64_t n_indptr,
+                                          const uint32_t* indices,
+                                          const float* values, uint64_t nnz,
+                                          uint64_t nrow, const char* config);
 
 /* Create a new DMatrix by selecting row indices from an existing DMatrix.
  * Returns NULL, with `xgb_last_error()` set, when any index is outside

@@ -20,6 +20,7 @@
          data-source
          data/c
          dataframe-column/c
+         entries/c
          evals/c
          f32-columns/c
          feature-names/c
@@ -96,6 +97,17 @@
                  [(not (u64vector? indptr)) "expected a u64vector"]
                  [(zero? (u64vector-length indptr)) "indptr is empty"]
                  [else #f]))))
+
+;; The values of a CSR or CSC matrix, one for each index.
+(define (entries/c indices)
+  (define n-indices (u32vector-length indices))
+  (explained 'entries/c
+             (lambda (values)
+               (cond
+                 [(not (f32vector? values)) "expected an f32vector"]
+                 [(= (f32vector-length values) n-indices) #f]
+                 [else (~a "indices has length " n-indices
+                           ", but values has length " (f32vector-length values))]))))
 
 ;; What the other arguments of a function must fit: X, or #f for a DMatrix or
 ;; buffers; the #:columns selected from it, or #f; and its numbers of rows and

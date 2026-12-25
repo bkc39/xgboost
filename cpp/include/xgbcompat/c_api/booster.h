@@ -26,7 +26,8 @@ int xgb_booster_free(xgb_booster_t handle);
 /* Release training caches held by a booster. */
 int xgb_booster_reset(xgb_booster_t handle);
 
-/* Slice boosted rounds from a booster into a new booster. */
+/* Slice boosted rounds from a booster into a new booster, which does not refer
+ * to the old one. */
 xgb_booster_t xgb_booster_slice(xgb_booster_t handle, int begin_layer,
                                 int end_layer, int step);
 
@@ -43,48 +44,97 @@ int xgb_booster_set_param(xgb_booster_t handle, const char* key,
 int xgb_booster_update_one_iter(xgb_booster_t handle, int iter,
                                 xgb_dmatrix_t dtrain);
 
-/* Run one custom-objective boosting round using caller-provided gradient and
- * Hessian array-interface JSON strings. */
+/* Run one custom-objective boosting round.  `grad` and `hess` hold
+ * `nrow * n_outputs` floats each, row by row. */
 int xgb_booster_train_one_iter(xgb_booster_t handle, xgb_dmatrix_t dtrain,
-                               int iter, const char* grad, const char* hess);
+                               int iter, const float* grad, const float* hess,
+                               uint64_t nrow, uint64_t n_outputs);
+
+/* The most dimensions that a prediction has. */
+#define XGB_MAX_PREDICTION_DIM 4
+
+/* What a prediction holds, with XGBoost's numbers. */
+enum {
+  XGB_OUTPUT_VALUE = 0,
+  XGB_OUTPUT_MARGIN = 1,
+  XGB_OUTPUT_CONTRIBS = 2,
+  XGB_OUTPUT_APPROX_CONTRIBS = 3,
+  XGB_OUTPUT_INTERACTIONS = 4,
+  XGB_OUTPUT_APPROX_INTERACTIONS = 5,
+  XGB_OUTPUT_LEAF = 6
+};
 
 /* Predict against a DMatrix and copy the result into a caller-owned buffer.
  *
- * `config` is an XGBoost JSON predict-config (pass "{}" for defaults — type 0,
- * inference mode, all iterations).  `buffer_capacity` is the number of floats
- * available in `out_buffer`; pass 0 / NULL to size-probe.  `*out_len` is
- * always written with the number of predictions XGBoost produced.
+ * `output` is an XGB_OUTPUT_* number.  The prediction uses the rounds from
+ * `iteration_begin` up to, not including, `iteration_end`; an end of 0 is the
+ * number of boosted rounds.  A range without rounds is an error, except 0 to 0,
+ * and so is one past the last round.  Only values and margins take a begin
+ * other than 0, and a gblinear booster takes all its rounds only.  `training`
+ * other than 0 drops trees of a dart booster, as in training.
+ *
+ * `buffer_capacity` is the number of floats available in `out_buffer`; pass
+ * 0 / NULL to size-probe.  `out_shape` has room for XGB_MAX_PREDICTION_DIM
+ * numbers, of which the first `*out_dim` are the prediction's shape.
  *
  * Return values:
- *   0: success, prediction copied into out_buffer, out_len set
+ *   0: success, prediction copied into out_buffer, shape written
  *   1: error — call xgb_last_error()
- *   2: out_buffer too small; out_len holds the required size, nothing copied.
+ *   2: out_buffer smaller than the shape; shape written, nothing copied.
  *      The caller may grow the buffer and retry.
  *
  * Predictions are copied immediately, so the booster-owned buffer used by
  * XGBoost internally (which is invalidated by the next predict call) does
  * not escape. */
-int xgb_booster_predict(xgb_booster_t handle, xgb_dmatrix_t dmat,
-                        const char* config, uint64_t buffer_capacity,
-                        float* out_buffer, uint64_t* out_len);
+int xgb_booster_predict(xgb_booster_t handle, int output,
+                        uint64_t iteration_begin, uint64_t iteration_end,
+                        xgb_dmatrix_t dmat, int training,
+                        uint64_t buffer_capacity, float* out_buffer,
+                        uint64_t* out_shape, uint64_t* out_dim);
 
-/* CPU inplace prediction from array-interface inputs.  These mirror
- * `xgb_booster_predict`: XGBoost-owned prediction memory is copied into
- * caller-owned buffers, and rc=2 reports the required float count.  CSR input
- * is checked as in `xgb_dmatrix_create_from_csr`. */
-int xgb_booster_predict_from_dense(xgb_booster_t handle, const char* values,
-                                   const char* config, xgb_dmatrix_t proxy,
+/* Predict against a DMatrix again, from its base margin.
+ *
+ * A booster keeps its predictions for a DMatrix, for the next prediction,
+ * evaluation or training round.  They include the base margin of their time.
+ * Call this after a change of the margin, if the booster has used the DMatrix.
+ * XGBoost keeps predictions by thread, and this is for the calling one. */
+int xgb_booster_refresh_predictions(xgb_booster_t handle, xgb_dmatrix_t dmat);
+
+/* CPU inplace prediction of values or margins, with the results of
+ * `xgb_booster_predict`.  The inputs are read during the call only.
+ *
+ * Dense `values` are row-major, `nrow * ncol` floats.  CSR input is checked as
+ * in `xgb_dmatrix_create_from_csr`.  Columnar `values` is a JSON list of array
+ * interfaces, one per column.  A value equal to `missing`, or NaN, is missing.
+ *
+ * `base_margin` is NULL, with `n_base_margin` 0, or row-major, with a multiple
+ * of `nrow` floats: one per row and output of the model.  XGBoost adds it once
+ * per tree of a dart booster, so that is an error, as is a dart booster without
+ * rounds, for which XGBoost returns its previous prediction.  Both work with a
+ * DMatrix.
+ *
+ * Apple's arm64 packs an int on the stack, so ints are among the first eight
+ * arguments. */
+int xgb_booster_predict_from_dense(xgb_booster_t handle, int output,
+                                   uint64_t iteration_begin,
+                                   uint64_t iteration_end, const float* values,
+                                   uint64_t nrow, uint64_t ncol, float missing,
+                                   const float* base_margin,
+                                   uint64_t n_base_margin,
                                    uint64_t buffer_capacity, float* out_buffer,
-                                   uint64_t* out_len);
-int xgb_booster_predict_from_csr(xgb_booster_t handle, const char* indptr,
-                                 const char* indices, const char* values,
-                                 uint64_t ncol, const char* config,
-                                 xgb_dmatrix_t proxy, uint64_t buffer_capacity,
-                                 float* out_buffer, uint64_t* out_len);
-int xgb_booster_predict_from_columnar(xgb_booster_t handle, const char* values,
-                                      const char* config, xgb_dmatrix_t proxy,
-                                      uint64_t buffer_capacity,
-                                      float* out_buffer, uint64_t* out_len);
+                                   uint64_t* out_shape, uint64_t* out_dim);
+int xgb_booster_predict_from_csr(
+    xgb_booster_t handle, int output, uint64_t iteration_begin,
+    uint64_t iteration_end, const uint64_t* indptr, uint64_t n_indptr,
+    const uint32_t* indices, const float* values, uint64_t nnz, uint64_t ncol,
+    float missing, const float* base_margin, uint64_t n_base_margin,
+    uint64_t buffer_capacity, float* out_buffer, uint64_t* out_shape,
+    uint64_t* out_dim);
+int xgb_booster_predict_from_columnar(
+    xgb_booster_t handle, int output, uint64_t iteration_begin,
+    uint64_t iteration_end, const char* values, uint64_t nrow, float missing,
+    const float* base_margin, uint64_t n_base_margin, uint64_t buffer_capacity,
+    float* out_buffer, uint64_t* out_shape, uint64_t* out_dim);
 
 /* Save the booster to a file.  XGBoost picks the format from the extension:
  * `.json` and `.ubj` are the supported portable formats. */

@@ -17,6 +17,11 @@ void check(int rc, const char* where) {
   }
 }
 
+void refuse(const std::string& problem) {
+  g_last_error = "invalid argument: " + problem;
+  throw std::invalid_argument(g_last_error);
+}
+
 std::string last_error() {
   return g_last_error;
 }
