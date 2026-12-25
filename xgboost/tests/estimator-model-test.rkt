@@ -182,6 +182,13 @@
                  ("the model's estimator attribute is damaged" "attribute: ")
                  (booster->xgb-classifier-result (with-attribute value))))))
 
+  (test-case "a best round that the model does not have is refused"
+    (define fitted (xgb-regressor-fit X numbers #:n-estimators 5))
+    (booster-set-attr! (booster-of fitted) "best_iteration" "5")
+    (refused read xgb-regressor-predict
+             ("iteration range (0, 6)" "past the last of 5 boosted rounds")
+             (xgb-regressor-predict fitted X-test)))
+
   (test-case "a program cannot set the attribute, and may delete it"
     (define b (with-attribute own-text))
     (for ([own-key (in-list (list key (string-append key "\0more")))])
