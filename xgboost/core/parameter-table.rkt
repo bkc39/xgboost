@@ -18,6 +18,7 @@
          define-derived-parameters
          define-estimator-parameters
          define-parameters
+         define-params
          define-with-parameters
          hyperparameter/c
          hyperparameters->params
@@ -45,7 +46,6 @@
     (findf (lambda (row) (memq key (parameter-aliases row))) (parameter-table-parameters table)))
   (if aliased (parameter-key aliased) key))
 
-;; The rows of `table`, with each of `changed` in the place of the one with its key.
 (define (change-parameters table changed)
   (for/list ([row (in-list (parameter-table-parameters table))])
     (or (findf (lambda (own) (eq? (parameter-key own) (parameter-key row))) changed)
@@ -157,7 +157,7 @@
 ;; XGBoost. It refuses what `base` refuses.
 (define-syntax-parse-rule (define-derived-parameters table:id base:table-of-parameters ;; noqa
                             ([row:id new-default:expr
-                                     (~optional new-contract:expr)
+                                     (~optional (~seq #:contract new-contract:expr))
                                      (~optional (~seq #:sent-as new-name:id))]
                              ...)
                             #:refused ([refused-key:id sentence:expr] ...)
@@ -187,3 +187,8 @@
                              (list (cons 'parameters.key parameters.key) ...)
                              params))
     body ...))
+
+;; Defines the function that gives the hash of the hyperparameters of `parameters`.
+(define-syntax-parse-rule (define-params name:id parameters:table-of-parameters) ;; noqa
+  (define-with-parameters parameters (name) hyperparameters
+    hyperparameters))

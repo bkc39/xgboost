@@ -35,15 +35,14 @@
 (define (choice/c . names)
   (apply or/c (append names (map string->symbol names))))
 
-(define (ranker-objective? objective)
-  (and (column-name? objective)
-       (member (column-name->string objective) '("rank:ndcg" "rank:map" "rank:pairwise"))))
+(define ranker-objectives '("rank:ndcg" "rank:map" "rank:pairwise"))
 
 (define ranker-objective/c
-  (explained '(or/c "rank:ndcg" "rank:map" "rank:pairwise")
+  (explained `(or/c ,@ranker-objectives)
              (lambda (objective)
-               (and (not (ranker-objective? objective))
-                    "expected \"rank:ndcg\", \"rank:map\" or \"rank:pairwise\""))))
+               (and (not (and (column-name? objective)
+                              (member (column-name->string objective) ranker-objectives)))
+                    (apply format "expected ~s, ~s or ~s" ranker-objectives)))))
 
 (define tree-method/c (choice/c "auto" "hist" "approx" "exact"))
 
@@ -116,7 +115,7 @@
   #:elsewhere fit-arguments)
 
 (define-derived-parameters ranker-parameters regressor-parameters
-  ([objective "rank:ndcg" ranker-objective/c])
+  ([objective "rank:ndcg" #:contract ranker-objective/c])
   #:refused ([num-class "num_class is for a classifier"])
   #:elsewhere (hash-set* fit-arguments
                          'group "#:group"

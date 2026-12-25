@@ -17,7 +17,7 @@
                   saved-estimator)
          (only-in "hyperparameters.rkt" ranker-parameters ranking-objective?)
          (only-in "input.rkt" row-values->u32vector subject used-columns)
-         (only-in "parameter-table.rkt" define-with-parameters))
+         (only-in "parameter-table.rkt" define-params))
 
 (provide (rename-out [estimator-result-booster xgb-ranker-result-booster] ;; noqa
                      [estimator-result-feature-importances ;; noqa
@@ -34,8 +34,7 @@
   (lambda (result port _mode)
     (fprintf port "#<xgb-ranker-result: ~a>" (features-text result))))
 
-(define-with-parameters ranker-parameters (xgb-ranker-params) hyperparameters
-  hyperparameters)
+(define-params xgb-ranker-params ranker-parameters)
 
 (define-fit xgb-ranker-fit ranker-parameters
   #:kind ranker
@@ -43,10 +42,9 @@
   #:verbose-eval #f
   #:options (#:group [group #f] #:qid [qid #f] #:eval-group [eval-group #f] #:eval-qid [eval-qid #f]))
 
-;; The number of rows of each query, or #f where the queries are not given.
 (define (query-sizes who X group qid)
-  (define (read-numbers keyword values #:nondecreasing? [nondecreasing? #f])
-    (u32vector->list (row-values->u32vector (subject who keyword '()) values X
+  (define (read-numbers keyword numbers #:nondecreasing? [nondecreasing? #f])
+    (u32vector->list (row-values->u32vector (subject who keyword '()) numbers X
                                             #:nondecreasing? nondecreasing?)))
   (cond
     [group (read-numbers "#:group" group)]

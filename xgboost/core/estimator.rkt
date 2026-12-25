@@ -45,7 +45,10 @@
                   row-values->u32vector
                   subject
                   used-columns)
-         (only-in "parameter-table.rkt" define-with-parameters hyperparameters->params)
+         (only-in "parameter-table.rkt"
+                  define-params
+                  define-with-parameters
+                  hyperparameters->params)
          (only-in "predict.rkt" inplace-predict predict)
          (only-in "train.rkt" evals-subject train))
 
@@ -103,14 +106,10 @@
 (define (xgb-classifier-result-classes result)
   (estimator-classes (estimator-result-own result)))
 
-(define-with-parameters regressor-parameters (xgb-regressor-params) hyperparameters
-  hyperparameters)
-(define-with-parameters classifier-parameters (xgb-classifier-params) hyperparameters
-  hyperparameters)
-(define-with-parameters forest-regressor-parameters (xgb-rf-regressor-params) hyperparameters
-  hyperparameters)
-(define-with-parameters forest-classifier-parameters (xgb-rf-classifier-params) hyperparameters
-  hyperparameters)
+(define-params xgb-regressor-params regressor-parameters)
+(define-params xgb-classifier-params classifier-parameters)
+(define-params xgb-rf-regressor-params forest-regressor-parameters)
+(define-params xgb-rf-classifier-params forest-classifier-parameters)
 
 (define (->result make-result who b own)
   (make-result b (booster-num-feature b #:who who) own))
@@ -197,8 +196,8 @@
                #:subject s))
     (check-width s (dmatrix-cols dtrain) (dmatrix-cols dm))
     dm)
-  (define (for-each-set values)
-    (or values (make-list (length eval-set) #f)))
+  (define (for-each-set per-set)
+    (or per-set (make-list (length eval-set) #f)))
   (define evals
     (for/list ([(data target) (in-dict eval-set)]
                [weights (in-list (for-each-set eval-weights))]

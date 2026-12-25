@@ -1,6 +1,7 @@
 #lang racket/base
 
 (require (only-in racket/format ~a ~s)
+         (only-in racket/list make-list)
          (only-in racket/match match-define match-lambda)
          (only-in "classes.rkt" classes-problem label-cells labels->classes labels-problem)
          (only-in "evaluation.rkt" evaluation-set-name)
@@ -68,19 +69,29 @@
                   (set-problem i (pair-problem X y)))]
                [_ "expected a list of pairs (cons X y)"])))
 
-;; A list with an entry for each evaluation set. entry-problem: the set's place, the source
-;; of its data and the entry -> #f, or a sentence.
-(define (per-set/c name eval-set src used entry-problem #:expected expected)
+;; A list with an entry for each evaluation set. entry-problem: the source of the set's data,
+;; the entry, and the set's own in each of `others`, or #f -> #f, or a sentence.
+(define (per-set/c name entry-problem
+                   #:eval-set eval-set
+                   #:source src
+                   #:used used
+                   #:others [others '()]
+                   #:expected expected)
   (define features (feature-count src used))
   (match-define (list (cons Xs _) ...) (or (given eval-set) '())) ;; noqa
   (define n (length Xs))
+  (define other-lists
+    (for/list ([entries (in-list others)])
+      (or (given entries) (make-list n #f))))
   (explained name
              (match-lambda
                [#f #f]
                [(? list? entries)
                 #:when (= (length entries) n)
-                (for/or ([X (in-list Xs)] [entry (in-list entries)] [i (in-naturals)])
-                  (set-problem i (entry-problem i (data-source X features) entry)))]
+                (for/or ([X (in-list Xs)]
+                         [own (in-list (apply map list entries other-lists))]
+                         [i (in-naturals)])
+                  (set-problem i (apply entry-problem (data-source X features) own)))]
                [(? list? entries)
                 (~a (if (= n 1) "there is " "there are ")
                     (counted n "evaluation set" "evaluation sets")
@@ -89,21 +100,27 @@
 
 ;; groups: as in `weights/c`, for each set without a group and qid of its own.
 (define (eval-weights/c eval-set src used #:group [group #f] #:qid [qid #f] #:groups [groups #f])
-  (define (own values i)
-    (and (given values) (list-ref values i)))
-  (define (problem i set-src weights)
-    (weights-problem set-src (query-count set-src (own group i) (own qid i) groups) weights))
-  (per-set/c 'eval-weights/c eval-set src used problem
+  (define (problem set-src weights set-group set-qid)
+    (weights-problem set-src (query-count set-src set-group set-qid groups) weights))
+  (per-set/c 'eval-weights/c problem
+             #:eval-set eval-set
+             #:source src
+             #:used used
+             #:others (list group qid)
              #:expected "the weights of each evaluation set, or #f for one without"))
 
 (define (eval-group/c eval-set src used)
-  (per-set/c 'eval-group/c eval-set src used
-             (lambda (_i set-src group) (group-problem set-src group))
+  (per-set/c 'eval-group/c group-problem
+             #:eval-set eval-set
+             #:source src
+             #:used used
              #:expected "the group sizes of each evaluation set"))
 
 (define (eval-qid/c eval-set src used)
-  (per-set/c 'eval-qid/c eval-set src used
-             (lambda (_i set-src qid) (qid-problem set-src qid))
+  (per-set/c 'eval-qid/c qid-problem
+             #:eval-set eval-set
+             #:source src
+             #:used used
              #:expected "the query ids of each evaluation set"))
 
 (define forest-early-stopping/c

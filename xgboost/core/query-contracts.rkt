@@ -3,6 +3,7 @@
 ;; The contracts of queries, and of the weights of data that may have them.
 
 (require (only-in racket/format ~a)
+         (only-in racket/list remove-duplicates)
          (only-in "input-contracts.rkt"
                   agrees
                   count-problem
@@ -46,8 +47,7 @@
   (and ids
        (andmap exact-integer? ids)
        (or (null? ids) (apply <= ids))
-       (for/fold ([queries 0] [previous #f] #:result queries) ([id (in-list ids)])
-         (values (if (eqv? id previous) queries (add1 queries)) id))))
+       (length (remove-duplicates ids))))
 
 ;; The number of queries of data with this #:group or #:qid, 'unknown where that is refused
 ;; when it is read, or `otherwise` for data with neither.
