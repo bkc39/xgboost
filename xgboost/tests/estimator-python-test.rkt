@@ -5,16 +5,19 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in racket/dict dict-ref dict-remove in-dict)
-           (only-in racket/list flatten range remove-duplicates second)
-           (only-in racket/match match match-define)
+           (only-in racket/dict dict-keys dict-ref dict-remove in-dict)
+           (only-in racket/list flatten range remove-duplicates)
+           (only-in racket/match match match-define match-lambda)
+           (only-in racket/string string-replace)
            rackunit
            (only-in threading ~>)
            (only-in "../core/estimator.rkt" sent-params)
            (only-in "../core/hyperparameters.rkt" classifier-parameters regressor-parameters)
            (only-in "../core/parameter-table.rkt" hyperparameters->params)
            "../main.rkt"
-           "python-fixture.rkt")
+           (only-in "estimator-data.rkt" booster-of)
+           "python-fixture.rkt"
+           "refusal.rkt")
 
   (define (classifier? fixture)
     (equal? (fixture-value fixture 'estimator) "XGBClassifier"))
@@ -45,7 +48,7 @@
         (xgb-regressor-params #:params others)))
 
   (define (fit fixture)
-    (define evals (map car (fixture-ref fixture 'evals)))
+    (define evals (dict-keys (fixture-ref fixture 'evals)))
     (define fit-estimator (if (classifier? fixture) xgb-classifier-fit xgb-regressor-fit))
     (fit-estimator (fixture-ref fixture 'train 'rows)
                    (fixture-ref fixture 'train 'labels)
@@ -108,18 +111,13 @@
                     [(list _ best) best]
                     [#f #f])))
 
-  (define (result-booster fixture result)
-    (if (classifier? fixture)
-        (xgb-classifier-result-booster result)
-        (xgb-regressor-result-booster result)))
-
   ;; Racket has XGBoost's own names, always sends the seed, and asks for the check of names
   ;; that Python's `Booster` asks for itself. Its `train` sends the metrics.
   (define (python-name key)
     (match (format "~a" key)
       ["nthread" "n_jobs"]
       ["seed" "random_state"]
-      [name name]))
+      [name (string-replace name "-" "_")]))
 
   (define (check-sent expected own classes)
     (define table (if classes classifier-parameters regressor-parameters))
@@ -136,12 +134,12 @@
     (check-equal? (hash-ref own 'n-estimators) (fixture-value expected 'rounds)))
 
   (test-case "there is a fixture for each estimator"
-    (check-equal? (~> fits (map (lambda (each) (classifier? (second each))) _) remove-duplicates length)
-                  2))
+    (define kinds (map (match-lambda [(list _ fixture _) (classifier? fixture)]) fits))
+    (check-equal? (length (remove-duplicates kinds)) 2))
 
   (for ([each (in-list fits)])
     (match-define (list name fixture result) each)
-    (define booster (result-booster fixture result))
+    (define booster (booster-of result))
 
     (test-case (string-append name ": predictions, importances and the best round")
       (check-model fixture name result booster))
@@ -152,7 +150,7 @@
         (for/list ([row (in-list (fixture-ref fixture 'history))])
           (match-define (list* set metric scores) row)
           (cons (list set metric) scores)))
-      (check-equal? (map car history) (map car expected))
+      (check-equal? (dict-keys history) (dict-keys expected))
       (for ([(key scores) (in-dict expected)])
         (check-python (format "~a ~a" name key) scores (dict-ref history key) #:position "round")))
 
@@ -172,19 +170,27 @@
 
   (test-case "a fit without hyperparameters trains Python's number of rounds"
     (define X (map list (range 6)))
-    (for ([booster (in-list
-                    (list (xgb-regressor-result-booster (xgb-regressor-fit X (range 6)))
-                          (xgb-classifier-result-booster (xgb-classifier-fit X '(0 1 0 1 0 1)))))])
-      (check-equal? (booster-boosted-rounds booster) 100)))
+    (for ([result (in-list (list (xgb-regressor-fit X (range 6))
+                                 (xgb-classifier-fit X '(0 1 0 1 0 1))))])
+      (check-equal? (booster-boosted-rounds (booster-of result)) 100)))
+
+  (define (load-fixture-model fixture)
+    (~> fixture (fixture-value 'model) string->bytes/utf-8 model-bytes->booster))
+
+  (test-case "a model of several labels for each row is not a classifier here"
+    (define fixture (read-fixture "other/multi-label"))
+    (define b (load-fixture-model fixture))
+    (check-python "probabilities"
+                  (fixture-ref fixture 'probabilities)
+                  (predict b (fixture-ref fixture 'rows)))
+    (refused read booster->xgb-classifier-result
+             ("the model does not choose one of several classes for each row"
+              "objective: \"binary:logistic\"" "outputs: 2")
+             (booster->xgb-classifier-result b)))
 
   (test-case "a model that Python saved"
     (define fixture (read-estimator-fixture "classifier-binary"))
-    (define loaded
-      (~> fixture
-          (fixture-value 'model)
-          string->bytes/utf-8
-          model-bytes->booster
-          booster->xgb-classifier-result))
+    (define loaded (booster->xgb-classifier-result (load-fixture-model fixture)))
     (check-equal? (xgb-classifier-result-classes loaded) '(0 1))
     ;; It does not say what was missing.
     (define marker (parameter fixture "missing" #f))

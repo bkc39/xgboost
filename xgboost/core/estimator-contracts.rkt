@@ -1,8 +1,5 @@
 #lang racket/base
 
-;; The contracts of the estimators' input. A target is `y`: the numbers of a regressor,
-;; or the labels of a classifier.
-
 (require (only-in racket/format ~a ~s)
          (only-in racket/match match-define match-lambda)
          (only-in "classes.rkt" classes-problem label-cells labels->classes labels-problem)

@@ -8,7 +8,7 @@
            (only-in ffi/vector list->f32vector)
            (only-in json string->jsexpr)
            (only-in polars dataframe series)
-           (only-in racket/dict dict-ref dict-set in-dict)
+           (only-in racket/dict dict-keys dict-ref dict-set in-dict)
            (only-in racket/list append* argmax index-of last make-list remove-duplicates)
            (only-in racket/match match match-define)
            (only-in racket/port with-output-to-string)
@@ -32,8 +32,6 @@
 
   (define binary-labels (map (lambda (label) (if (equal? label "low") "no" "yes")) labels))
   (define codes (map (lambda (label) (index-of classes label)) labels))
-
-  ;; ---- training
 
   (define hyperparameters
     (hasheq 'learning-rate 0.4 'max-depth 3 'min-child-weight 0.5 'gamma 0.01 'subsample 0.8
@@ -149,13 +147,20 @@
                                                         (reg_alpha . 0.25) (reg_lambda . 3)))])
       (check-configured fitted key value)))
 
+  (test-case "the other name of a hyperparameter is the hyperparameter"
+    (for ([(alias key) (in-dict '((eta . learning-rate) (min_split_loss . gamma)
+                                                        (alpha . reg-alpha)
+                                                        (lambda . reg-lambda)
+                                                        (nthread . n-jobs)
+                                                        (seed . random-state)))])
+      (check-equal? (xgb-regressor-params #:params (list (cons alias 1)))
+                    (xgb-regressor-params #:params (list (cons key 1))))))
+
   (test-case "another objective may give a list for each row"
     (define result
       (xgb-regressor-fit X numbers #:objective 'reg:quantileerror
                          #:params `((quantile_alpha . "[0.2,0.8]") ,@quiet)))
     (check-equal? (map length (xgb-regressor-predict result X-test)) (make-list 40 2)))
-
-  ;; ---- the forms of the data
 
   (test-case "every form of the data gives the same fit and predictions"
     (for ([kind (in-list data-kinds)])
@@ -209,7 +214,7 @@
           booster-of
           booster-eval-history))
     (define expected (history X X-test))
-    (check-equal? (map car expected) '("validation_0" "validation_1"))
+    (check-equal? (dict-keys expected) '("validation_0" "validation_1"))
     (check-equal? (history X (list->f32vector (append* X-test))) expected)
     (define table (columns->table (columns X)))
     (define reordered `(("note" ,@(make-list 40 "x")) ,@(reverse (columns X-test))))
@@ -257,13 +262,12 @@
     (check-equal? (booster-feature-names (booster-of fitted)) '("color" "size"))
     (check-equal? (length (xgb-classifier-predict fitted sold)) 12))
 
-  ;; ---- classes
-
   (define probabilities (xgb-classifier-predict-proba classifier X-test))
   (define predicted (xgb-classifier-predict classifier X-test))
 
   (test-case "the kind of the labels does not change the model"
-    (for ([kind-classes (in-list (list '(-5 0 7) '(a b c) (list 1 2 (expt 10 30)) '("é" "λ" "→")))])
+    (for ([kind-classes (in-list (list '(-5 0 7) '(a b c) (list 1 2 (expt 10 30)) '("é" "λ" "→")
+                                       '("Z" "a" "b") '(Z a b)))])
       (define fitted (xgb-classifier-fit X (relabel kind-classes) #:params quiet))
       (check-equal? (xgb-classifier-result-classes fitted) kind-classes)
       (check-equal? (xgb-classifier-predict-proba fitted X-test) probabilities)
@@ -309,8 +313,6 @@
     (check-equal? (xgb-classifier-predict-proba fitted '((1.0))) '((0.5 0.5)))
     (check-equal? (xgb-classifier-predict fitted '((1.0))) '("a")))
 
-  ;; ---- rounds
-
   (define noisy
     (for/list ([number (in-list numbers-test)] [i (in-naturals)])
       (+ number (if (even? i) 0.6 -0.6))))
@@ -337,21 +339,39 @@
     (check-true (< (booster-best-iteration b) (sub1 (booster-boosted-rounds b))))
     (check-equal? (xgb-regressor-predict fitted X-test) (predict b X-test)))
 
+  (test-case "a dart model predicts in place, as Python's classes"
+    (define dart '((booster . dart) (rate_drop . 1) (nthread . 1)))
+    (define regressor (xgb-regressor-fit X numbers #:n-estimators 12 #:params dart))
+    (define b (booster-of regressor))
+    (check-equal? (xgb-regressor-predict regressor X-test) (inplace-predict b X-test))
+    (check-not-equal? (xgb-regressor-predict regressor X-test) (predict b X-test))
+    (define classifier (xgb-classifier-fit X labels #:n-estimators 12 #:params dart))
+    (check-equal? (xgb-classifier-predict-proba classifier X-test)
+                  (inplace-predict (booster-of classifier) X-test)))
+
   (test-case "a slice before the best round predicts with all its rounds"
     (define b (booster-of (fit-stopping)))
     (define slice (booster-slice b 0 2))
     (check-equal? (xgb-regressor-predict (booster->xgb-regressor-result slice) X-test)
                   (predict b X-test #:iteration-range '(0 . 2))))
 
+  (test-case "a best round that the model does not have is ignored"
+    (define fitted (xgb-regressor-fit X numbers #:params quiet))
+    (define b (booster-of fitted))
+    (define expected (predict b X-test))
+    (for ([round (in-list '("6" "40"))])
+      (booster-set-attr! b "best_iteration" round)
+      (check-equal? (xgb-regressor-predict fitted X-test) expected)))
+
   (test-case "early stopping goes by the last metric of the last set"
-    (define (fit . metrics)
+    (define (fit-with-metrics . metrics)
       (~> (xgb-classifier-fit X labels #:n-estimators 40
                               #:eval-metric metrics
                               #:early-stopping-rounds 3
                               #:eval-set (list (cons X labels) (cons X-test predicted))
                               #:verbose-eval #f)
           booster-of))
-    (define b (fit "mlogloss" 'merror))
+    (define b (fit-with-metrics "mlogloss" 'merror))
     (define scores (~> b booster-eval-history (dict-ref "validation_1") (dict-ref "merror")))
     (check-equal? (booster-best-score b) (apply min scores)))
 
@@ -366,8 +386,6 @@
     (check-equal? (length (lines (printed #t))) 4)
     (check-equal? (length (lines (printed 2))) 3)
     (check-equal? (printed #f) ""))
-
-  ;; ---- results
 
   (test-case "a result prints its features and classes"
     (check-equal? (format "~a" regressor) "#<xgb-regressor-result: 3 features>")

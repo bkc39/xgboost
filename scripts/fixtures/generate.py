@@ -995,6 +995,31 @@ ESTIMATOR_CASES = [
         },
         label=regression_label,
     ),
+    # At this rate every tree is dropped, whatever the platform's random numbers are.
+    EstimatorCase(
+        name="regressor-dart",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+            "booster": "dart",
+            "rate_drop": 1,
+        },
+        label=regression_label,
+    ),
+    EstimatorCase(
+        name="classifier-linear",
+        estimator=xgb.XGBClassifier,
+        params={
+            "n_estimators": 20,
+            "learning_rate": 1.0,
+            "booster": "gblinear",
+            "updater": "coord_descent",
+        },
+        label=class_label,
+        seed=8,
+    ),
     EstimatorCase(
         name="classifier-binary",
         estimator=xgb.XGBClassifier,
@@ -1044,6 +1069,13 @@ def fit_recorded(model, x, y, **options):
     return sent, rounds
 
 
+def refuse_cancelling(booster):
+    """The importances are divided by the sum of the weights, which must not be only rounding."""
+    weights = np.array([*booster.get_score(importance_type="weight").values()])
+    if abs(weights.sum()) < 0.1 * np.abs(weights).sum():
+        raise Unsuitable("the weights cancel")
+
+
 def generate_estimator(case, version):
     rng = np.random.default_rng(case.seed)
     params = {**case.params, "n_jobs": 1}
@@ -1072,7 +1104,9 @@ def generate_estimator(case, version):
             raise Unsuitable(f"early stopping has nothing to find; best round {model.best_iteration}")
         best = [("best-iteration", model.best_iteration)]
     # The weights of gblinear follow smoothly from the data: it chooses no split.
-    if params.get("booster") != "gblinear":
+    if params.get("booster") == "gblinear":
+        refuse_cancelling(booster)
+    else:
         without_marker = np.where(x == marker, np.nan, x)
         refuse_fragile(sent, without_marker, y, weight, booster.num_boosted_rounds(), rng)
 
@@ -1114,6 +1148,21 @@ def generate_estimator_defaults(version):
             (name, ("labels", *labels), ("sent", *param_field(sent)[1:]), ("rounds", rounds))
         )
     return results
+
+
+def generate_multi_label(version):
+    """A classifier of two labels for each row, which each have a probability of their own."""
+    rng = np.random.default_rng(0)
+    x = rng.choice(LEVELS, (PREDICTION_TRAIN_ROWS, PREDICTION_COLUMNS))
+    model = xgb.XGBClassifier(n_estimators=2, max_depth=2, n_jobs=1).fit(x, two_labels(x, rng))
+    rows = rng.choice(LEVELS, (PREDICTION_ROWS, PREDICTION_COLUMNS))
+    return [
+        ("xgboost", version),
+        ("rows", *rows.tolist()),
+        ("predictions", *model.predict(rows).tolist()),
+        ("probabilities", *model.predict_proba(rows).tolist()),
+        ("model", model.get_booster().save_raw("json").decode()),
+    ]
 
 
 def atom(value):
@@ -1182,6 +1231,7 @@ def main():
     other.mkdir(exist_ok=True)
     save(other / "stopping.rktd", generate_stopping(version))
     save(other / "estimator-defaults.rktd", generate_estimator_defaults(version))
+    save(other / "multi-label.rktd", generate_multi_label(version))
     try:
         ranking = generate_ranking(version)
     except Unsuitable as problem:

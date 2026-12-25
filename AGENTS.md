@@ -130,8 +130,9 @@ from pandas categoricals, for `categorical-test.rkt`, with its `xgb.cv` output, 
 `XGBClassifier` are given, what they give to `train`, and their predictions, scores and
 importances, for `estimator-python-test.rkt`. `python/other/` holds results of another shape:
 `stopping.rktd` has scripted scores, and where Python's early stopping ends them, for
-`training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries, and
-`estimator-defaults.rktd` has what the estimators give to `train` without arguments.
+`training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries,
+`estimator-defaults.rktd` has what the estimators give to `train` without arguments, and
+`multi-label.rktd` has a model that is no classifier here.
 No test or CI job needs Python. The files ship in the package, as every test does. To
 write them again, from the repository root on x86_64-linux:
 
@@ -188,7 +189,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost. The keywords, the contracts and the check of
   `#:params` come from it. `core/estimator.rkt` trains with `core/train.rkt`, whose
-  internal `#:who` puts the caller's name in the errors.
+  internal `#:who` puts the caller's name in the errors. It predicts in place where
+  Python's estimators do, as `dart` rounds otherwise.
   The attribute `xgboost-rkt:estimator` keeps the classes and the missing marker.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.

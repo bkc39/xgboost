@@ -6,11 +6,14 @@
 
 (require (only-in json jsexpr->string)
          (only-in racket/match match)
+         (only-in racket/math nan?)
          (only-in "booster.rkt" booster-attr booster-set-attr! read-attribute)
-         (only-in "classes.rkt" classes-kind classes? labels->classes))
+         (only-in "classes.rkt" classes-kind classes? labels->classes)
+         (only-in "input.rkt" missing->flonum))
 
 (provide (struct-out estimator)
          booster-estimator
+         check-marker
          estimator-attribute
          refuse-damaged
          set-estimator!)
@@ -49,13 +52,19 @@
       [_ #f]))
   (and (classes? classes) (labels->classes classes)))
 
+(define (kind-fits? kind fields classes)
+  (match kind
+    ["classifier" (and classes #t)]
+    ["regressor" (not (hash-has-key? fields 'classes))]
+    [_ #f]))
+
 (define (parse-estimator fields)
   (match fields
     [(hash* ['version 1] ['kind (? string? kind)] ['missing (? string? marker)])
      (define missing (string->number marker 10 'number-or-false 'decimal-as-inexact))
      (define classes (read-classes (hash-ref fields 'classes #f)))
      (and (flonum? missing)
-          (or classes (not (equal? kind "classifier")))
+          (kind-fits? kind fields classes)
           (estimator (string->symbol kind) missing classes))]
     [_ #f]))
 
@@ -64,9 +73,26 @@
                          "the model's estimator attribute is damaged"
                          "attribute" (booster-attr b estimator-attribute)))
 
-;; -> an `estimator`, or #f for a model that no fit made.
 (define (booster-estimator who b)
   (define text (booster-attr b estimator-attribute))
   (and text
        (or (parse-estimator (read-attribute text))
            (refuse-damaged who b))))
+
+(define (same-marker? a b)
+  (define-values (x y) (values (missing->flonum a) (missing->flonum b)))
+  (or (= x y) (and (nan? x) (nan? y))))
+
+;; What a fit has as missing is also missing where it predicts, so the training that
+;; continues its model cannot have another marker.
+(define (check-marker who b missing)
+  (define own (booster-estimator who b))
+  (unless (or (not own) (same-marker? (estimator-missing own) missing))
+    (raise-arguments-error
+     who
+     (string-append "#:missing is not the missing marker of the fit that #:from is the model of; "
+                    "give that one, or first remove the attribute from the model with "
+                    "booster-delete-attr!")
+     "#:missing" missing
+     "marker of the fit" (estimator-missing own)
+     "attribute" estimator-attribute)))

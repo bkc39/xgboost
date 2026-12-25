@@ -3,7 +3,7 @@
 ;; A small problem of three classes for the tests of the estimators, with a missing value
 ;; in some of its rows, and what they ask of a result of either estimator.
 
-(require (only-in racket/list index-of)
+(require (only-in racket/dict dict-ref)
          (only-in racket/match match-define match-lambda)
          "../main.rkt")
 
@@ -44,8 +44,9 @@
 
 ;; The labels with the class of the same place in `names` instead.
 (define (relabel names)
+  (define renamed (map cons classes names))
   (for/list ([label (in-list labels)])
-    (list-ref names (index-of classes label))))
+    (dict-ref renamed label)))
 
 ;; Few rounds, and no output.
 (define quiet '((n_estimators . 6) (max_depth . 2) (verbosity . 0)))

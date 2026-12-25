@@ -1,7 +1,5 @@
 #lang racket/base
 
-;; The hyperparameters of the estimators.
-
 (require (only-in racket/contract/base >=/c between/c flat-named-contract integer-in or/c)
          (only-in racket/format ~a ~s)
          (only-in racket/string string-prefix?)
@@ -25,16 +23,17 @@
                   (~a (~s objective) " is a ranking objective, which a regressor cannot train")]
                  [else #f]))))
 
-(define (named/c name pattern)
-  (flat-named-contract name
-                       (lambda (v)
-                         (and (column-name? v) (regexp-match? pattern (column-name->string v))))))
+(define (choice/c . names)
+  (apply or/c (append names (map string->symbol names))))
 
-(define tree-method/c
-  (named/c '(or/c "auto" "hist" "approx" "exact") #px"^(?:auto|hist|approx|exact)$"))
+(define tree-method/c (choice/c "auto" "hist" "approx" "exact"))
 
 (define device/c
-  (named/c '(or/c "cpu" "cuda" "cuda:N" "gpu" "gpu:N") #px"^(?:cpu|(?:cuda|gpu)(?::[0-9]+)?)$"))
+  (flat-named-contract
+   '(or/c "cpu" "cuda" "cuda:N" "gpu" "gpu:N")
+   (lambda (v)
+     (and (column-name? v)
+          (regexp-match? #px"^(?:cpu|(?:cuda|gpu)(?::[0-9]+)?)$" (column-name->string v))))))
 
 (define fraction/c (between/c 0 1))
 (define nonnegative/c (>=/c 0))
@@ -57,23 +56,42 @@
   [n-jobs #f (or/c -1 exact-nonnegative-integer?) nthread (nthread)]
   [random-state 0 (integer-in 0 2147483647) seed (seed)])
 
-(define eval-metric-elsewhere "eval_metric is not a hyperparameter here; use #:eval-metric")
-(define early-stopping-elsewhere
-  "early_stopping_rounds is not a hyperparameter here; use #:early-stopping-rounds")
+;; XGBoost would only warn of these. They are the other arguments of a fit, and those that
+;; Python's classes or its `train` have besides.
+(define fit-arguments
+  (hasheq 'ncol "#:ncol"
+          'columns "#:columns"
+          'missing "#:missing"
+          'categorical "#:categorical"
+          'enable-categorical "#:categorical"
+          'unseen-category "#:unseen-category"
+          'sample-weight "#:sample-weight"
+          'eval-set "#:eval-set"
+          'sample-weight-eval-set "#:sample-weight-eval-set"
+          'eval-metric "#:eval-metric"
+          'early-stopping-rounds "#:early-stopping-rounds"
+          'verbose-eval "#:verbose-eval"
+          'verbose "#:verbose-eval"
+          'num-boost-round "#:n-estimators"
+          'importance-type "booster-feature-score"
+          'feature-types "#:categorical"
+          'callbacks "train"
+          'base-margin "dmatrix and train"
+          'base-margin-eval-set "dmatrix and train"
+          'feature-weights "dmatrix and train"
+          'xgb-model "train with #:from"))
 
 (define-estimator-parameters regressor-parameters
   (n-estimators objective learning-rate max-depth min-child-weight gamma subsample
                 colsample-bytree colsample-bynode reg-alpha reg-lambda tree-method device n-jobs
                 random-state)
-  #:refused ([eval-metric eval-metric-elsewhere]
-             [early-stopping-rounds early-stopping-elsewhere]
-             [num-class "num_class is for a classifier; use train for this objective"]))
+  #:refused ([num-class "num_class is for a classifier; use train for this objective"])
+  #:elsewhere fit-arguments)
 
 (define-estimator-parameters classifier-parameters
   (n-estimators learning-rate max-depth min-child-weight gamma subsample colsample-bytree
                 colsample-bynode reg-alpha reg-lambda scale-pos-weight tree-method device n-jobs
                 random-state)
-  #:refused ([eval-metric eval-metric-elsewhere]
-             [early-stopping-rounds early-stopping-elsewhere]
-             [num-class "num_class follows from the classes; use train for another"]
-             [objective "objective follows from the classes; use train for another"]))
+  #:refused ([num-class "num_class follows from the classes; use train for another"]
+             [objective "objective follows from the classes; use train for another"])
+  #:elsewhere fit-arguments)

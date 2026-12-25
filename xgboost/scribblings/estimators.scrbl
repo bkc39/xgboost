@@ -77,12 +77,15 @@ are as for @racket[train]: the last metric of the last set decides.
 
 A hyperparameter that is @racket[#f] has XGBoost's default. @racket[device] is
 @racket["cpu"], @racket["cuda"] or @racket["gpu"], the last two also with a number, as
-@racket["cuda:0"]. @racket[objective] is any but a ranking one.
+@racket["cuda:0"]. @racket[objective] is any but a ranking one, and but
+@racket["multi:softmax"] and @racket["multi:softprob"], which need the number of classes:
+@racket[xgb-classifier-fit] trains the second, and @racket[train] both.
 
 @racket[params] has any other parameter of XGBoost, by the name that XGBoost or this
 function has for it, with hyphens or underscores. A keyword wins over it, and it wins over
 the default of a keyword. A parameter that is there twice is an error, also by two names,
-such as @tt{eta} and @tt{learning_rate}.
+such as @tt{eta} and @tt{learning_rate}. So is another argument of the fit, or of
+Python's classes, such as @tt{missing}.
 
 @racketblock[
 (xgb-regressor-fit X y #:max-depth 3 #:params '((max_leaves . 8) (grow_policy . "lossguide")))]}
@@ -173,7 +176,7 @@ missing here.}
 @defproc[(xgb-classifier-predict [result xgb-classifier-result?]
                                  [X data/c]
                                  [#:unseen-category unseen-category (or/c 'error 'missing) 'error])
-         list?]{
+         (listof (or/c exact-integer? string? symbol?))]{
 The label of the most probable class of each row, or of the first of equally probable ones.
 @racket[X] is as for @racket[xgb-regressor-predict].}
 
@@ -217,7 +220,9 @@ The number of features.}
          (listof (or/c flonum? (listof flonum?)))])]{
 The share of each feature in the gain of all splits, in the order of the features, as
 Python's @tt{feature_importances_}. For a @tt{gblinear} model it is the share in the
-weights, with a list for each feature if there are more than two classes.
+weights, with a list for each feature if there are more than two classes. The weights of
+several classes may have a sum near 0, by which they are divided: the shares then mean
+little, and differ from Python's.
 @racket[booster-feature-score] has other kinds of importance. It has no gain for
 @tt{multi_output_tree} trees, so neither do these.}
 
@@ -225,6 +230,7 @@ weights, with a list for each feature if there are more than two classes.
 
 A result is saved as its booster. The classes and the missing marker are in the model's
 attribute @racket["xgboost-rkt:estimator"], which @racket[booster-set-attr!] does not set.
+A slice of the model has it too, and so has a model that @racket[train] continues.
 
 @racketblock[
 (save-model (xgb-classifier-result-booster fit) "iris.ubj")
@@ -233,10 +239,21 @@ attribute @racket["xgboost-rkt:estimator"], which @racket[booster-set-attr!] doe
 Python loads the file too, and predicts the same. Its classes are the integers from 0, and
 it needs @tt{missing=} again.
 
+To go on from a model with an attribute, @racket[train] needs data with the same
+@racket[#:missing], and labels that are the numbers of the classes, from 0. What was missing
+for a DMatrix is not known: there the attribute stays, and is wrong if the DMatrix had
+another marker. Nor does Python change the attribute: after
+@racketidfont{set_attr(**other.attributes())} the model has the classes and the marker of
+the other, and after more training there it keeps its own. Remove an attribute that is
+wrong; the classes are then the integers from 0, and NaN is missing:
+
+@racketblock[
+(booster-delete-attr! model "xgboost-rkt:estimator")]
+
 @defproc[(booster->xgb-classifier-result [b booster?]) xgb-classifier-result?]{
 The fit whose booster @racket[b] was. A model from @racket[train] or Python is a classifier
-if its objective is @racket["binary:logistic"] or @racket["multi:softprob"]; its classes are
-the integers from 0, and only NaN is missing.}
+if its objective is @racket["binary:logistic"], with one label for each row, or
+@racket["multi:softprob"]; its classes are the integers from 0, and only NaN is missing.}
 
 @defproc[(booster->xgb-regressor-result [b booster?]) xgb-regressor-result?]{
 The fit whose booster @racket[b] was. A model from @racket[train] or Python is a regressor
@@ -244,36 +261,40 @@ unless its objective is a ranking one or a fit made it a classifier; only NaN is
 
 @section{Differences from Python}
 
-@(define (difference racket python)
-   (list racket python))
-
 @tabular[#:style 'boxed #:column-properties '(left left) #:row-properties '(bottom-border ())
  (list
-  (difference @bold{Racket} @bold{Python 3.0.5})
-  (difference "Labels are any integers, strings or symbols." "Labels are 0 to K-1.")
-  (difference "Labels that are floats or booleans are an error." "They are read as integers.")
-  (difference "An evaluation label that is not in the training data is an error."
-              "For two classes it is scored.")
-  (difference "The objective of a classifier follows from its classes." "It may be any.")
-  (difference "A regressor has no ranking objective." "It may have one.")
-  (difference @elem{@racket[#:params] may have @tt{eta} for @racket[#:learning-rate], and other
-                    names of XGBoost; a parameter that is there twice is an error.}
-              "One of two names is ignored.")
-  (difference @elem{@racket[#:n-estimators] is at least 1.} "It may be 0.")
-  (difference @elem{@racket[#:random-state] is from 0 to 2147483647, and is 0 by default.}
-              @elem{Any integer, or @tt{None}, which is 0.})
-  (difference "A table that is predicted may have more columns, in any order."
-              "It has the same columns, in the same order.")
-  (difference "The missing marker is saved with the model." "It is not.")
-  (difference @elem{@racket[#:missing], @racket[#:eval-metric] and
-                    @racket[#:early-stopping-rounds] are arguments of the fit.}
-              "They are arguments of the class.")
-  (difference @elem{A model without a split has importances of 0, and so has a @tt{gblinear}
-                    model whose weights sum to 0.}
-              @elem{The second has its weights, undivided.})
-  (difference "One target for each row." "Several.")
-  (difference @elem{@racket[train] has callbacks, other models to go on from, and objectives
-                    and metrics that are procedures; @racket[dmatrix] has base margins.
-                    @racket[booster->xgb-regressor-result] makes a fit of such a model.}
-              @elem{They are arguments of the class or of @tt{fit}.})
-  (difference "There is no score." @elem{@tt{score} is the accuracy or R@superscript{2}.}))]
+  (list @bold{Racket} @bold{Python 3.0.5})
+  (list "Labels are any integers, strings or symbols." "Labels are 0 to K-1.")
+  (list "Labels that are floats or booleans are an error." "They are read as integers.")
+  (list "An evaluation label that is not in the training data is an error."
+        "For two classes it is scored.")
+  (list "The objective of a classifier follows from its classes." "It may be any.")
+  (list "A regressor has no ranking objective." "It may have one.")
+  (list @elem{A regressor cannot train @racket["multi:softmax"] or
+              @racket["multi:softprob"].}
+        @elem{It can, with @tt{num_class}.})
+  (list @elem{@racket[#:params] may have @tt{eta} for @racket[#:learning-rate], and other
+              names of XGBoost; a parameter that is there twice is an error.}
+        "One of two names is ignored.")
+  (list @elem{@racket[#:n-estimators] is at least 1.} "It may be 0.")
+  (list @elem{@racket[#:random-state] is from 0 to 2147483647, and is 0 by default.}
+        @elem{Any integer, or @tt{None}, which is 0.})
+  (list "A table that is predicted may have more columns, in any order."
+        "It has the same columns, in the same order.")
+  (list "The missing marker is saved with the model." "It is not.")
+  (list @elem{@racket[#:missing], @racket[#:eval-metric] and
+              @racket[#:early-stopping-rounds] are arguments of the fit.}
+        "They are arguments of the class.")
+  (list @elem{@racket[#:missing] is for the columns of numbers only.}
+        @elem{A category is missing too if its code is equal to @tt{missing}.})
+  (list @elem{A model without a split has importances of 0, and so has a @tt{gblinear}
+              model whose weights sum to 0. Where the sum is near 0, it is that of
+              double precision.}
+        @elem{The second has its weights, undivided. The sum is that of single
+              precision, so the shares differ.})
+  (list "One target for each row." "Several.")
+  (list @elem{@racket[train] has callbacks, other models to go on from, and objectives
+              and metrics that are procedures; @racket[dmatrix] has base margins.
+              @racket[booster->xgb-regressor-result] makes a fit of such a model.}
+        @elem{They are arguments of the class or of @tt{fit}.})
+  (list "There is no score." @elem{@tt{score} is the accuracy or R@superscript{2}.}))]

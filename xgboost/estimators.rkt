@@ -4,8 +4,6 @@
 ;; "provided but not defined".
 #|review: ignore|#
 
-;; The contracts of the estimators, which `xgboost` re-exports.
-
 (require (for-syntax racket/base)
          racket/contract
          syntax/parse/define
@@ -28,8 +26,6 @@
         [result (and/c hash-eq? immutable?)])
    'name))
 
-;; target/c: a function from the training data to the contract of `y`; target-problem: one of
-;; that data and the `y` of an evaluation set.
 (define-syntax-parse-rule (fit/c name:id table:table-of-parameters
                                  #:target target/c:expr
                                  #:eval-target target-problem:expr
@@ -69,7 +65,10 @@
         [result result/c])
    'name))
 
-(define-syntax-parse-rule (predict/c name:id result?:id n-features-in:id output/c:expr)
+(define-syntax-parse-rule (predict/c name:id
+                                     #:result result?:id
+                                     #:n-features-in n-features-in:id
+                                     #:output output/c:expr)
   (rename-contract
    (->i ([result result?] [X (result) (prediction-data/c (n-features-in result))])
         (#:unseen-category [|#:unseen-category| unseen-category/c])
@@ -90,7 +89,10 @@
           #:result xgb-regressor-result?)]
   [xgb-regressor-params (params/c xgb-regressor-params regressor-parameters)]
   [xgb-regressor-predict
-   (predict/c xgb-regressor-predict xgb-regressor-result? xgb-regressor-result-n-features-in list?)]
+   (predict/c xgb-regressor-predict
+              #:result xgb-regressor-result?
+              #:n-features-in xgb-regressor-result-n-features-in
+              #:output list?)]
   [xgb-regressor-result-booster (-> xgb-regressor-result? booster?)]
   [xgb-regressor-result-n-features-in (-> xgb-regressor-result? exact-positive-integer?)]
   [xgb-regressor-result-feature-importances (-> xgb-regressor-result? importances/c)]
@@ -103,14 +105,14 @@
   [xgb-classifier-params (params/c xgb-classifier-params classifier-parameters)]
   [xgb-classifier-predict
    (predict/c xgb-classifier-predict
-              xgb-classifier-result?
-              xgb-classifier-result-n-features-in
-              (listof class-label/c))]
+              #:result xgb-classifier-result?
+              #:n-features-in xgb-classifier-result-n-features-in
+              #:output (listof class-label/c))]
   [xgb-classifier-predict-proba
    (predict/c xgb-classifier-predict-proba
-              xgb-classifier-result?
-              xgb-classifier-result-n-features-in
-              (listof (listof flonum?)))]
+              #:result xgb-classifier-result?
+              #:n-features-in xgb-classifier-result-n-features-in
+              #:output (listof (listof flonum?)))]
   [xgb-classifier-result-booster (-> xgb-classifier-result? booster?)]
   [xgb-classifier-result-classes (-> xgb-classifier-result? (listof class-label/c))]
   [xgb-classifier-result-n-features-in (-> xgb-classifier-result? exact-positive-integer?)]

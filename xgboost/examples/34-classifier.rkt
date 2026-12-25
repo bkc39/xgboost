@@ -15,6 +15,7 @@ three species of iris. It chooses the objective, and remembers which class is wh
 (require (only-in datasets/core
                   dataset-table
                   dataset-table-column
+                  dataset-table-columns
                   dataset-table-names
                   dataset-table-row-count
                   load-dataset-table)
@@ -32,8 +33,7 @@ species. Every fourth flower is held out:
   (define iris (load-dataset-table 'iris))
   (define (select rows)
     (dataset-table (dataset-table-names iris)
-                   (for/list ([name (in-list (dataset-table-names iris))])
-                     (define column (dataset-table-column iris name))
+                   (for/list ([column (in-vector (dataset-table-columns iris))])
                      (for/list ([i (in-list rows)])
                        (vector-ref column i)))))
   (define-values (test-rows train-rows)
@@ -56,9 +56,7 @@ table may still have its species:
 @chunk[<r34-predict>
   (define predicted (xgb-classifier-predict fit test))
   (define accuracy
-    (/ (for/sum ([label (in-list predicted)]
-                 [species (in-vector (dataset-table-column test "species"))])
-         (if (equal? label species) 1.0 0.0))
+    (/ (count equal? predicted (vector->list (dataset-table-column test "species")))
        (length predicted)))]
 
 @racket[xgb-classifier-predict-proba] has a list for each flower, with the probability of

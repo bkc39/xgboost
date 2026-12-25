@@ -1,16 +1,13 @@
 #lang racket/base
 
-;; Tables of hyperparameters. The table of an estimator gives its functions their keywords
-;; and contracts, and says what a value is called in XGBoost.
-;;
 ;; The values are an immutable `hasheq` with every key of the table, and the other
 ;; parameters of #:params as symbols with "-".
 
 (require (for-syntax racket/base)
          (only-in racket/contract/base contract-name flat-contract-predicate or/c)
-         (only-in racket/dict dict-ref in-dict)
+         (only-in racket/dict in-dict)
          (only-in racket/format ~a)
-         (only-in racket/list first group-by)
+         (only-in racket/list group-by)
          (only-in racket/match match-define match-lambda)
          (only-in racket/string string-replace)
          syntax/parse/define
@@ -29,8 +26,8 @@
 ;; which leaves the default to XGBoost.
 (struct parameter (key default contract optional? name aliases))
 
-;; refused: pairs of a key and a sentence.
-(struct parameter-table (parameters refused))
+;; refused: a hash from a key to a sentence; elsewhere: one to what takes its value instead.
+(struct parameter-table (parameters refused elsewhere))
 
 (define unsupplied (string->uninterned-symbol "unsupplied"))
 
@@ -63,8 +60,8 @@
 (define (hyperparameters->params table hyperparameters)
   (define own
     (for*/list ([row (in-list (parameter-table-parameters table))]
-                [name (in-value (parameter-name row))]
-                [value (in-value (hash-ref hyperparameters (parameter-key row)))]
+                #:do [(match-define (parameter key _ _ _ name _) row)
+                      (define value (hash-ref hyperparameters key))]
                 #:when (and name value))
       (cons name value)))
   (define others
@@ -81,14 +78,28 @@
 
 ;; Why `params` cannot be the #:params of the estimator, or #f.
 (define (hyperparameters-problem table params)
-  (or (params-problem params)
+  (or (misplaced-problem table params)
+      (params-problem params)
       (entries-problem table
                        (for/list ([(spelling value) (in-dict (params->pairs params))])
                          (list (spelling->key table spelling) spelling value)))))
 
+;; Asked before what a value is: that of `eval_set` is no parameter's.
+(define (misplaced-problem table params)
+  (match-define (parameter-table _ refused elsewhere) table)
+  (define refusal
+    (match-lambda
+      [(cons spelling _)
+       (define key (spelling->key table spelling))
+       (define place (hash-ref elsewhere key #f))
+       (if place
+           (~a spelling " is not a hyperparameter here; use " place)
+           (hash-ref refused key #f))]
+      [_ #f]))
+  (and (or (hash? params) (list? params))
+       (ormap refusal (params->pairs params))))
+
 (define (entries-problem table entries)
-  (define (refusal entry)
-    (dict-ref (parameter-table-refused table) (first entry) #f))
   (define repetition
     (match-lambda
       [(list* (list key first-spelling _) (list _ second-spelling _) _)
@@ -97,8 +108,7 @@
   (define (violation entry)
     (match-define (list key _ value) entry)
     (value-problem table key value))
-  (or (ormap refusal entries)
-      (ormap repetition (group-by first entries))
+  (or (ormap repetition (group-by (match-lambda [(list key _ _) key]) entries))
       (ormap violation entries)))
 
 (begin-for-syntax
@@ -128,9 +138,11 @@
     ...))
 
 (define-syntax-parse-rule (define-estimator-parameters table:id (row:id ...) ;; noqa
-                            #:refused ([refused-key:id sentence:expr] ...))
+                            #:refused ([refused-key:id sentence:expr] ...)
+                            #:elsewhere elsewhere:expr)
   (begin
-    (define value (parameter-table (list row ...) (list (cons 'refused-key sentence) ...)))
+    (define value
+      (parameter-table (list row ...) (hasheq (~@ 'refused-key sentence) ...) elsewhere))
     (define-syntax table (estimator-table #'value #'(row ...)))))
 
 ;; Defines a function with the keywords of `parameters` and #:params after its own formals.

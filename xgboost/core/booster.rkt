@@ -45,6 +45,7 @@
          multi-output-trees?
          param-key->string
          params->pairs
+         predicts-in-place?
          read-attribute
          score->string
          booster-set-feature-names!
@@ -88,8 +89,14 @@
     [(keyword? v) (keyword->string v)]
     [(boolean? v) (if v "true" "false")]
     [(exact-integer? v) (number->string v)]
-    [(real? v) (number->string (real->double-flonum v))]
+    [(real? v)
+     (define x (real->double-flonum v))
+     (if (infinite? x) (infinity->string x) (number->string x))]
     [else (format "~a" v)]))
+
+;; As Python and C++ print them.
+(define (infinity->string x)
+  (if (positive? x) "inf" "-inf"))
 
 (define (booster-set-param! b key value #:who [who 'booster-set-param!])
   (foreign:booster-set-param! b
@@ -143,11 +150,10 @@
   (booster-set-attr! b best-iteration-key (number->string round))
   (booster-set-attr! b best-score-key (score->string score number->string)))
 
-;; NaN and the infinities as Python and C++ print them.
 (define (score->string score finite->string)
   (cond
     [(nan? score) "nan"]
-    [(infinite? score) (if (positive? score) "inf" "-inf")]
+    [(infinite? score) (infinity->string score)]
     [else (finite->string score)]))
 
 (define (booster-set-feature-names! b names)
@@ -177,6 +183,13 @@
 
 (define (gblinear? b #:who who)
   (equal? (booster-kind b #:who who) "gblinear"))
+
+;; Python predicts with the others from a DMatrix; for a model on a GPU, after a warning.
+(define (predicts-in-place? b #:who who)
+  (match (~> b (booster-config #:who who) learner)
+    [(hash* ['gradient_booster (hash* ['name kind])]
+            ['generic_param (hash* ['device device])])
+     (and (equal? device "cpu") (not (equal? kind "gblinear")))]))
 
 (define (booster-objective b #:who who)
   (~> b (booster-config #:who who) learner (hash-ref 'objective) (hash-ref 'name)))

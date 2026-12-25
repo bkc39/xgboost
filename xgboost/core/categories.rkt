@@ -123,12 +123,6 @@
   (with-names (coding-categories (model-coding who b))
               (foreign:booster-get-feature-info b "feature_name")))
 
-(define (->category cell)
-  (cond
-    [(symbol? cell) (symbol->immutable-string cell)]
-    [(string? cell) (string->immutable-string cell)]
-    [else cell]))
-
 ;; -> for each cell a number by its first appearance, or #f if it is missing; and
 ;; the distinct cells in the order of these.
 (define (number-cells column)

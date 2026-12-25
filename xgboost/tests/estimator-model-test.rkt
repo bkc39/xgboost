@@ -7,10 +7,8 @@
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in json jsexpr->string string->jsexpr)
            (only-in racket/dict in-dict)
-           (only-in racket/file file->lines)
+           (only-in racket/flonum flsingle)
            (only-in racket/list last make-list)
-           (only-in racket/match match match-define)
-           (only-in racket/string string-split)
            rackunit
            (only-in threading ~>)
            (prefix-in foreign: "../foreign.rkt")
@@ -36,8 +34,6 @@
   (define (mark rows marker)
     (for/list ([row (in-list rows)])
       (for/list ([x (in-list row)]) (if (eqv? x +nan.0) marker x))))
-
-  ;; ---- save and load
 
   (test-case "the missing marker of a fit is that of its predictions, also when it is loaded"
     (define plain (xgb-regressor-fit X numbers #:params quiet))
@@ -90,14 +86,47 @@
       (check-equal? (xgb-regressor-predict (booster->xgb-regressor-result copy) table)
                     (xgb-regressor-predict fitted table))))
 
-  (test-case "a slice and a continued model are of the fit's kind"
+  (test-case "a continued model is of the fit's kind, with its classes and missing marker"
+    (define codes (relabel '(0 1 2)))
+    (define marked (mark X -999))
+    (define b (booster-of (xgb-classifier-fit marked labels #:missing -999 #:params quiet)))
+    (for ([from (in-list (list* b (booster->model-bytes b) (copies b)))])
+      (define continued (train marked #:labels codes #:missing -999.0 #:rounds 4 #:from from))
+      (define result (booster->xgb-classifier-result continued))
+      (check-equal? (booster-boosted-rounds continued) 10)
+      (check-equal? (xgb-classifier-result-classes result) classes)
+      (check-equal? (xgb-classifier-predict-proba result (mark X-test -999))
+                    (predict continued X-test))))
+
+  (test-case "training goes on from a fit only with its missing marker"
+    (define b (booster-of (xgb-regressor-fit X numbers #:params quiet)))
+    (define marked (booster-of (xgb-regressor-fit (mark X -999) numbers #:missing -999
+                                                  #:params quiet)))
+    (define (go-on from data . missing)
+      (keyword-apply train (if (null? missing) '() '(#:missing)) missing (list data)
+                     #:labels numbers #:from from #:rounds 2))
+    (define sentence "#:missing is not the missing marker of the fit that #:from is the model of")
+    (refused read train (sentence "booster-delete-attr!" "#:missing: -999" "of the fit: +nan.0" key)
+             (go-on b (mark X -999) -999))
+    (refused read train (sentence "#:missing: +nan.0" "of the fit: -999.0") (go-on marked X))
+    (refused read train (sentence "#:missing: 0") (go-on (booster->model-bytes marked) X 0))
+    ;; XGBoost has the marker as a float32.
+    (define tenth (booster-of (xgb-regressor-fit X numbers #:missing 0.1 #:params quiet)))
+    (check-equal? (booster-boosted-rounds (go-on tenth X (flsingle 0.1))) 8)
+    (booster-delete-attr! marked key)
+    (define continued (go-on marked X))
+    (check-equal? (xgb-regressor-predict (booster->xgb-regressor-result continued) X-test)
+                  (predict continued X-test))
+    (define from-matrix (train (dmatrix (mark X -999) #:labels numbers #:missing -999)
+                               #:from b #:rounds 2))
+    (check-equal? (booster-boosted-rounds from-matrix) 8))
+
+  (test-case "a slice is of the fit's kind"
     (define fitted (xgb-classifier-fit X labels #:params quiet))
     (define slice (booster-slice (booster-of fitted) 0 2))
     (check-equal? (xgb-classifier-result-classes (booster->xgb-classifier-result slice)) classes)
     (check-equal? (xgb-classifier-predict-proba (booster->xgb-classifier-result slice) X-test)
                   (predict (booster-of fitted) X-test #:iteration-range '(0 . 2))))
-
-  ;; ---- models that no fit made
 
   (test-case "a model of `train` has the classes from 0"
     (define ys (for/list ([label (in-list labels)]) (if (equal? label "low") 0 1)))
@@ -118,8 +147,6 @@
     (check-eq? (xgb-regressor-result-booster result) b)
     (check-equal? (xgb-regressor-result-n-features-in result) 3)
     (check-equal? (xgb-regressor-predict result X-test) (predict b X-test)))
-
-  ;; ---- damage
 
   (define fitted (xgb-classifier-fit X labels #:params quiet))
   (define own-text (booster-attr (booster-of fitted) key))
@@ -163,7 +190,14 @@
           (cons "classes of another type" (with-classes #:type "integer" classes))
           (cons "integers as symbols" (with-classes #:type "symbol" '(0 1 2)))
           (cons "an unknown type" (with-classes #:type "float" classes))
+          (cons "an unknown kind" (hash-set fields 'kind "classifiers"))
+          (cons "a regressor with classes" (hash-set fields 'kind "regressor"))
+          (cons "a regressor with classes that are no classes"
+                (~> fields (hash-set 'kind "regressor") (hash-set 'classes 5)))
           (list "a list" 1)))
+
+  ;; What is wrong only for a model of three classes.
+  (define model-damage '("too few classes" "too many classes"))
 
   (define damaged-texts
     (list (cons "nothing" "")
@@ -178,9 +212,13 @@
                             (for/list ([(damage value) (in-dict damaged-fields)])
                               (cons damage (jsexpr->string value)))))])
       (with-check-info (['damage damage])
-        (refused read booster->xgb-classifier-result
-                 ("the model's estimator attribute is damaged" "attribute: ")
-                 (booster->xgb-classifier-result (with-attribute value))))))
+        (define b (with-attribute value))
+        (define sentence "the model's estimator attribute is damaged")
+        (refused read booster->xgb-classifier-result (sentence "attribute: ")
+                 (booster->xgb-classifier-result b))
+        (unless (member damage model-damage)
+          (refused read booster->xgb-regressor-result (sentence "attribute: ")
+                   (booster->xgb-regressor-result b))))))
 
   (test-case "a program cannot set the attribute, and may delete it"
     (define b (with-attribute own-text))
@@ -191,17 +229,6 @@
     (booster-set-attr! b (string-append key "s") "note")
     (booster-delete-attr! b key)
     (check-equal? (xgb-classifier-result-classes (booster->xgb-classifier-result b)) '(0 1 2)))
-
-  ;; ---- memory
-
-  ;; In KiB, or #f where the system does not tell.
-  (define (resident-memory)
-    (define status "/proc/self/status")
-    (and (file-exists? status)
-         (for/first ([line (in-list (file->lines status))]
-                     #:when (regexp-match? #rx"^VmRSS:" line))
-           (match-define (list _ kib _) (string-split line))
-           (string->number kib))))
 
   (define (collect!)
     (for ([_ (in-range 3)])
@@ -221,10 +248,10 @@
       (cycle))
     (collect!)
     (define buffers (pinned-buffer-count))
-    (define memory (resident-memory))
+    (define memory (process-memory "VmRSS:"))
     (define boosters (for/list ([_ (in-range 60)]) (cycle)))
     (collect!)
     (check-equal? (filter weak-box-value boosters) '())
     (check-equal? (pinned-buffer-count) buffers)
     (when memory
-      (check < (- (resident-memory) memory) (* 30 1024)))))
+      (check < (- (process-memory "VmRSS:") memory) (* 30 1024)))))

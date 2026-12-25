@@ -1,15 +1,13 @@
 #lang racket/base
 
-;; The labels of a classifier: their classes, in order, and the code of each, by which
-;; XGBoost knows it. The labels of one classifier are of one kind.
+;; The labels of one classifier are of one kind.
 
 (require (only-in ffi/vector list->f32vector)
          (only-in polars series->vector series?)
          (only-in racket/format ~a ~s)
          (only-in racket/list first remove-duplicates)
          (only-in racket/match match)
-         (only-in racket/symbol symbol->immutable-string)
-         (only-in "input.rkt" cells->list column-cells column-name? missing? refuse))
+         (only-in "input.rkt" ->category cells->list column-cells column-name? missing? refuse))
 
 (provide classes-kind
          classes-problem
@@ -33,12 +31,10 @@
 (define (classes-kind classes)
   (label-kind (first classes)))
 
-;; The labels as a list. Those of a series of text are strings, also where Polars has symbols.
 (define (label-cells y X)
   (define cells (if (column-name? y) (column-cells X y) y))
   (if (series? cells)
-      (for/list ([cell (in-vector (series->vector cells))])
-        (if (symbol? cell) (symbol->immutable-string cell) cell))
+      (map ->category (vector->list (series->vector cells)))
       (cells->list cells)))
 
 (define (kind->string kind)
@@ -64,15 +60,11 @@
     [(list class) (~a "every label is " (~s class) "; a classifier needs at least two classes")]
     [_ #f]))
 
-;; labels: without a problem.
 (define (labels->classes labels)
-  (define distinct
-    (for/list ([label (in-list (remove-duplicates labels))])
-      (if (string? label) (string->immutable-string label) label)))
+  (define distinct (remove-duplicates labels))
   (match distinct
-    ['() '()]
     [(cons (? exact-integer?) _) (sort distinct <)]
-    [(cons (? string?) _) (sort distinct string<?)]
+    [(cons (? string?) _) (sort (map string->immutable-string distinct) string<?)]
     [_ (sort distinct symbol<?)]))
 
 ;; Whether `v` is what `labels->classes` gives for some labels.

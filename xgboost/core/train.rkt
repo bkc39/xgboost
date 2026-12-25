@@ -27,6 +27,7 @@
          "callback.rkt"
          (only-in "categories.rkt" matrix-coding model-coding uncoded)
          "dmatrix.rkt"
+         (only-in "estimator-attribute.rkt" check-marker)
          "evaluation.rkt"
          "features.rkt"
          "input.rkt")
@@ -151,7 +152,8 @@
   b)
 
 ;; What the model that training continues says of the features of raw data.
-(define (features-to-continue s model X labels weights columns)
+(define (features-to-continue s model X labels weights columns missing)
+  (check-marker 'train model missing)
   (when (named-data? X)
     (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
   (model-coding 'train model))
@@ -228,7 +230,8 @@
   (define names (dict-keys named-sets))
   (define first-scores #f)
   (define (scores round)
-    (define built-in (~> b (foreign:booster-eval-one-iter round named-sets #:who who) (parse-scores names)))
+    (define built-in
+      (~> b (foreign:booster-eval-one-iter round named-sets #:who who) (parse-scores names)))
     (define all (if metric-fn (add-scores who built-in (own-scores)) built-in))
     (when (and early-stopping-rounds (null? all))
       (raise-arguments-error who
@@ -277,7 +280,7 @@
                 #:categorical categorical
                 #:unseen-category unseen-category
                 #:features (if (and start (not (foreign:dmatrix? X)))
-                               (features-to-continue s start X labels weights columns)
+                               (features-to-continue s start X labels weights columns missing)
                                uncoded)))
   (match-define (list (cons eval-names eval-data) ...) evals) ;; noqa
   (define eval-subjects

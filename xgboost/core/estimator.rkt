@@ -1,12 +1,9 @@
 #lang racket/base
 
-;; The estimators: a fit reads its data as `train` does, and trains with `train`. A result
-;; is the model with what XGBoost does not know of it, which is also saved in the model.
-
 (require (only-in ffi/vector f32vector->list f32vector-ref)
          (only-in racket/dict in-dict)
-         (only-in racket/list index-of range)
-         (only-in racket/match match match-define)
+         (only-in racket/list argmax make-list range)
+         (only-in racket/match match match* match-define match-lambda)
          (only-in racket/set list->set set-member?)
          syntax/parse/define
          (only-in "../foreign.rkt" dmatrix-cols)
@@ -17,7 +14,8 @@
                   booster-num-feature
                   booster-objective
                   booster-outputs
-                  gblinear?)
+                  gblinear?
+                  predicts-in-place?)
          (only-in "categories.rkt" matrix-coding)
          (only-in "classes.rkt" label-cells labels->classes labels->codes)
          (only-in "dmatrix.rkt" dmatrix)
@@ -45,7 +43,7 @@
                   subject
                   used-columns)
          (only-in "parameter-table.rkt" define-with-parameters hyperparameters->params)
-         (only-in "predict.rkt" predict)
+         (only-in "predict.rkt" inplace-predict predict)
          (only-in "train.rkt" evals-subject train))
 
 (provide booster->xgb-classifier-result
@@ -88,10 +86,20 @@
              (features-text result)
              (counted (length classes) "class" "classes"))))
 
-(define xgb-regressor-result-booster estimator-result-booster)
-(define xgb-classifier-result-booster estimator-result-booster)
-(define xgb-regressor-result-n-features-in estimator-result-n-features-in)
-(define xgb-classifier-result-n-features-in estimator-result-n-features-in)
+(define-syntax-parse-rule (define-accessors booster:id n-features-in:id importances:id)
+  (begin
+    (define booster estimator-result-booster)
+    (define n-features-in estimator-result-n-features-in)
+    (define (importances result)
+      (feature-importances 'importances result))))
+
+(define-accessors xgb-regressor-result-booster
+  xgb-regressor-result-n-features-in
+  xgb-regressor-result-feature-importances)
+
+(define-accessors xgb-classifier-result-booster
+  xgb-classifier-result-n-features-in
+  xgb-classifier-result-feature-importances)
 
 (define-with-parameters regressor-parameters (xgb-regressor-params) hyperparameters
   hyperparameters)
@@ -99,19 +107,20 @@
   hyperparameters)
 
 (define (->result who b own)
-  (match-define (estimator _ missing classes) own)
+  (match-define (estimator kind missing classes) own)
   (define features (booster-num-feature b #:who who))
-  (if classes
-      (xgb-classifier-result b features missing classes)
-      (xgb-regressor-result b features missing)))
+  (match kind
+    ['regressor (xgb-regressor-result b features missing)]
+    ['classifier (xgb-classifier-result b features missing classes)]))
 
-;; The columns of a table that are the features `names`, or #f for all columns of `X`.
 (define (columns-by-name s names X)
   (define own (and names (named-data? X) (list->set (data-names X))))
-  (define absent (and own (findf (lambda (name) (not (set-member? own name))) names)))
-  (when absent
-    (refuse s "has no column that the model was trained with" "column" absent))
-  (and own names))
+  (cond
+    [(not own) #f]
+    [(findf (lambda (name) (not (set-member? own name))) names)
+     => (lambda (absent)
+          (refuse s "has no column that the model was trained with" "column" absent))]
+    [else names]))
 
 (define (sent-params params classes)
   (define objective
@@ -121,7 +130,11 @@
       [_ `((objective . "multi:softprob") (num_class . ,(length classes)))]))
   (append '((validate_parameters . #t)) params objective))
 
-(define (fit who kind params rounds X y
+(define (fit X y
+             #:who who
+             #:kind kind
+             #:params params
+             #:rounds rounds
              #:ncol ncol
              #:columns columns
              #:missing missing
@@ -170,7 +183,7 @@
     dm)
   (define evals
     (for/list ([(data target) (in-dict eval-set)]
-               [weights (in-list (or eval-weights (map (lambda (_) #f) eval-set)))]
+               [weights (in-list (or eval-weights (make-list (length eval-set) #f)))]
                [i (in-naturals)])
       (define name (evaluation-set-name i))
       (cons name (evaluation-set name data target weights))))
@@ -202,12 +215,12 @@
           #:early-stopping-rounds [early-stopping-rounds #f]
           #:verbose-eval [verbose-eval #t])
     hyperparameters
-    (fit 'name
-         'kind
-         (hyperparameters->params parameters hyperparameters)
-         (hash-ref hyperparameters 'n-estimators)
-         X
+    (fit X
          y
+         #:who 'name
+         #:kind 'kind
+         #:params (hyperparameters->params parameters hyperparameters)
+         #:rounds (hash-ref hyperparameters 'n-estimators)
          #:ncol ncol
          #:columns columns
          #:missing missing
@@ -223,8 +236,8 @@
 (define-fit xgb-regressor-fit regressor regressor-parameters)
 (define-fit xgb-classifier-fit classifier classifier-parameters)
 
-;; Up to the best round, as Python. A gblinear model has only its last round, and a slice
-;; may have fewer than it was best with.
+;; Up to the best round, as Python. A gblinear model has only its last round, and attributes
+;; copied from another model may say a round that this one does not have.
 (define (rounds-to-use who b)
   (define best (booster-best-iteration b #:who who))
   (if (and best
@@ -233,33 +246,35 @@
       (cons 0 (add1 best))
       '(0 . 0)))
 
-(define (predict-rows who result X unseen-category)
+(define (predict-with result X unseen-category #:who who)
   (match-define (estimator-result b features missing) result)
-  (predict b X
-           #:ncol (and (flat? X) features)
-           #:columns (columns-by-name (subject who "X" '()) (model-names b) X)
-           #:missing missing
-           #:unseen-category unseen-category
-           #:iteration-range (rounds-to-use who b)
-           #:who who))
+  (define predict-rows (if (predicts-in-place? b #:who who) inplace-predict predict))
+  (predict-rows b X
+                #:ncol (and (flat? X) features)
+                #:columns (columns-by-name (subject who "X" '()) (model-names b) X)
+                #:missing missing
+                #:unseen-category unseen-category
+                #:iteration-range (rounds-to-use who b)
+                #:who who))
 
-(define (predict-probabilities who result X unseen-category)
-  (for/list ([prediction (in-list (predict-rows who result X unseen-category))])
-    (if (list? prediction)
-        prediction
-        (list (- 1.0 prediction) prediction))))
+(define (predict-probabilities result X unseen-category #:who who)
+  (map (match-lambda
+         [(? list? probabilities) probabilities]
+         [probability (list (- 1.0 probability) probability)])
+       (predict-with result X unseen-category #:who who)))
 
 (define (xgb-regressor-predict result X #:unseen-category [unseen-category 'error])
-  (predict-rows 'xgb-regressor-predict result X unseen-category))
+  (predict-with result X unseen-category #:who 'xgb-regressor-predict))
 
 (define (xgb-classifier-predict-proba result X #:unseen-category [unseen-category 'error])
-  (predict-probabilities 'xgb-classifier-predict-proba result X unseen-category))
+  (predict-probabilities result X unseen-category #:who 'xgb-classifier-predict-proba))
 
 (define (xgb-classifier-predict result X #:unseen-category [unseen-category 'error])
-  (define classes (list->vector (xgb-classifier-result-classes result)))
+  (define classes (xgb-classifier-result-classes result))
   (for/list ([row (in-list
-                   (predict-probabilities 'xgb-classifier-predict result X unseen-category))])
-    (vector-ref classes (index-of row (apply max row)))))
+                   (predict-probabilities result X unseen-category #:who 'xgb-classifier-predict))])
+    (match-define (cons class _) (argmax cdr (map cons classes row)))
+    class))
 
 ;; As Python's `feature_importances_`: a share of the total for each feature, or for a
 ;; gblinear model of several classes a list of them. The scores leave out features without
@@ -290,12 +305,6 @@
   (for/list ([name (in-list names)])
     (hash-ref shares name 0.0)))
 
-(define (xgb-regressor-result-feature-importances result)
-  (feature-importances 'xgb-regressor-result-feature-importances result))
-
-(define (xgb-classifier-result-feature-importances result)
-  (feature-importances 'xgb-classifier-result-feature-importances result))
-
 (define (saved-estimator who kind b)
   (define own (booster-estimator who b))
   (when (and own (not (eq? (estimator-kind own) kind)))
@@ -310,17 +319,26 @@
     (raise-arguments-error who "the model is not a regressor" "objective" objective))
   (->result who b (or own (estimator 'regressor +nan.0 #f))))
 
+(define (class-count who b)
+  (define objective (booster-objective b #:who who))
+  (define outputs (booster-outputs b #:who who))
+  (match* (objective outputs)
+    [("binary:logistic" 1) 2]
+    [("multi:softprob" (? (lambda (count) (> count 1)))) outputs]
+    [((or "binary:logistic" "multi:softprob") _)
+     (raise-arguments-error who
+                            "the model does not choose one of several classes for each row"
+                            "objective" objective
+                            "outputs" outputs)]
+    [(_ _)
+     (raise-arguments-error who
+                            "the model's objective does not give the probability of each class"
+                            "objective" objective)]))
+
 (define (booster->xgb-classifier-result b)
   (define who 'booster->xgb-classifier-result)
   (define own (saved-estimator who 'classifier b))
-  (define count
-    (match (booster-objective b #:who who)
-      ["binary:logistic" 2]
-      ["multi:softprob" (booster-outputs b #:who who)]
-      [objective
-       (raise-arguments-error who
-                              "the model's objective does not give the probability of each class"
-                              "objective" objective)]))
+  (define count (class-count who b))
   (unless (or (not own) (= (length (estimator-classes own)) count))
     (refuse-damaged who b))
   (->result who b (or own (estimator 'classifier +nan.0 (range count)))))

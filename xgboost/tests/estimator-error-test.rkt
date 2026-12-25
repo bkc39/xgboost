@@ -7,9 +7,10 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in datasets/core dataset-missing dataset-table)
-           (only-in ffi/vector make-f32vector)
+           (only-in ffi/vector f32vector make-f32vector)
            (only-in polars polars-null series)
-           (only-in racket/dict dict-set in-dict)
+           (only-in racket/dict dict-keys dict-set in-dict)
+           (only-in racket/flonum flvector)
            (only-in racket/list take)
            (only-in racket/match match-define)
            (only-in racket/set list->seteq)
@@ -18,6 +19,7 @@
            "../main.rkt"
            "categorical-table.rkt"
            "estimator-data.rkt"
+           "log-lines.rkt"
            "refusal.rkt")
 
   (define rows '((1.0 0.5) (2.0 1.5) (3.0 0.0) (4.0 2.0)))
@@ -166,6 +168,25 @@
              ("the #:params argument of" "objective follows from the classes; use train for another")
              (xgb-classifier-fit rows words #:params '((objective . "binary:logitraw")))))
 
+  (test-case "the other arguments of a fit are not hyperparameters"
+    (for ([(key place)
+           (in-dict
+            '((missing . "#:missing") ("missing" . "#:missing") (sample_weight . "#:sample-weight")
+              (eval-set . "#:eval-set") (sample-weight-eval-set . "#:sample-weight-eval-set")
+              (ncol . "#:ncol") (columns . "#:columns") (categorical . "#:categorical")
+              (enable_categorical . "#:categorical") (unseen-category . "#:unseen-category")
+              (verbose . "#:verbose-eval") (verbose-eval . "#:verbose-eval")
+              (num_boost_round . "#:n-estimators") (importance_type . "booster-feature-score")
+              (base_margin . "dmatrix and train") (feature_weights . "dmatrix and train")
+              (base-margin-eval-set . "dmatrix and train") (feature-types . "#:categorical")
+              (callbacks . "train") (xgb_model . "train with #:from")))])
+      (define sentence (format "~a is not a hyperparameter here; use ~a" key place))
+      (for ([params (in-list (list (list (cons key -999)) (hash key "w") (list (cons key rows))))])
+        (refused contract xgb-regressor-fit ("the #:params argument of" sentence)
+                 (xgb-regressor-fit rows ys #:params params))
+        (refused contract xgb-classifier-params ("the #:params argument of" sentence)
+                 (xgb-classifier-params #:params params)))))
+
   (test-case "a regressor has no ranking objective"
     (for ([objective (in-list '("rank:ndcg" rank:pairwise))])
       (define sentence
@@ -178,15 +199,15 @@
   ;; For each hyperparameter, values just outside its bounds, and those at its bounds.
   (define bounds
     `((n-estimators (0 1.0 -1) (1))
-      (learning-rate (-1e-9 "0.1" +nan.0) (0 1))
+      (learning-rate (-1e-9 "0.1" +nan.0 -inf.0) (0 1))
       (max-depth (-1 2.5) (0 2))
-      (min-child-weight (-1e-9 +nan.0) (0))
-      (gamma (-1e-9 +nan.0) (0))
+      (min-child-weight (-1e-9 +nan.0) (0 +inf.0))
+      (gamma (-1e-9 +nan.0) (0 +inf.0))
       (subsample (-1e-9 1.000001 +nan.0) (1 0.5))
       (colsample-bytree (-1e-9 1.000001 +nan.0) (1 0.5))
       (colsample-bynode (-1e-9 1.000001 +nan.0) (1 0.5))
       (reg-alpha (-1e-9 +nan.0) (0))
-      (reg-lambda (-1e-9 +nan.0) (0))
+      (reg-lambda (-1e-9 +nan.0) (0 +inf.0))
       (scale-pos-weight (-1e-9 +nan.0) (0))
       (n-jobs (-2 1.0) (-1 0 1))
       (random-state (-1 2147483648 #f) (0 2147483647))
@@ -194,7 +215,7 @@
       (device ("cuda:x" "tpu" "my-cpu" 0) (cpu "cpu"))))
 
   (test-case "every hyperparameter has its bounds, as a keyword and in #:params"
-    (check-equal? (list->seteq (map car bounds)) (list->seteq (hash-keys (xgb-classifier-params))))
+    (check-equal? (list->seteq (dict-keys bounds)) (list->seteq (hash-keys (xgb-classifier-params))))
     (for ([row (in-list bounds)])
       (match-define (list key outside inside) row)
       (define argument (format "the #:~a argument of" key))
@@ -218,11 +239,10 @@
 
   (test-case "XGBoost warns about a name that it does not know"
     (define lines '())
-    (dynamic-wind
-      (lambda () (xgboost-register-log-callback! (lambda (line) (set! lines (cons line lines)))))
-      (lambda ()
-        (xgb-regressor-fit rows ys #:n-estimators 1 #:params '((max_dept . 3) (verbosity . 1))))
-      (lambda () (xgboost-register-log-callback! #f)))
+    (call-with-log-callback
+     (lambda (line) (set! lines (cons line lines)))
+     (lambda ()
+       (xgb-regressor-fit rows ys #:n-estimators 1 #:params '((max_dept . 3) (verbosity . 1)))))
     (check-true (ormap (lambda (line) (regexp-match? #rx"max_dept.*not used" line)) lines)))
 
   (test-case "an error of XGBoost is the fit's"
@@ -234,8 +254,6 @@
                                     #:eval-set (list (cons rows ys)))))
     (check-exn #rx"^booster->xgb-regressor-result: "
                (lambda () (booster->xgb-regressor-result (booster)))))
-
-  ;; ---- prediction
 
   (define regressor (xgb-regressor-fit rows ys #:params quiet))
   (define classifier (xgb-classifier-fit rows words #:params quiet))
@@ -251,12 +269,14 @@
              (xgb-classifier-predict-proba classifier '((1.0))))
     (refused contract xgb-regressor-predict ("the X argument of")
              (xgb-regressor-predict regressor (vector 1.0 2.0 3.0)))
+    (for ([flat (in-list (list (f32vector 1.0 2.0 3.0) (flvector 1.0 2.0 3.0)))])
+      (refused contract xgb-regressor-predict
+               ("the X argument of" "3 values do not make rows of 2")
+               (xgb-regressor-predict regressor flat)))
     (refused contract xgb-regressor-predict ("the X argument of")
              (xgb-regressor-predict regressor (dmatrix rows)))
     (refused contract xgb-regressor-predict ("the result argument of")
              (xgb-regressor-predict classifier rows)))
-
-  ;; ---- models
 
   (test-case "a result is made from a model of its own kind"
     (refused read booster->xgb-classifier-result ("the model is not a classifier" "kind: 'regressor")
@@ -273,6 +293,11 @@
                ("the model's objective does not give the probability of each class"
                 (format "objective: ~s" objective))
                (booster->xgb-classifier-result b)))
+    (define one-class
+      (train rows #:labels '(0 0 0 0) #:rounds 1 #:objective "multi:softprob" #:num-class 1))
+    (refused read booster->xgb-classifier-result
+             ("the model does not choose one of several classes for each row" "outputs: 1")
+             (booster->xgb-classifier-result one-class))
     (define ranked
       (train (dmatrix rows #:labels '(0 1 0 1) #:group '(2 2)) #:rounds 1 #:objective "rank:ndcg"))
     (refused read booster->xgb-regressor-result ("the model is not a regressor" "rank:ndcg")

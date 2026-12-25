@@ -16,6 +16,7 @@ set, and stops when more rounds no longer help.
 (require (only-in datasets/core
                   dataset-table
                   dataset-table-column
+                  dataset-table-columns
                   dataset-table-names
                   dataset-table-row-count
                   load-dataset-table)
@@ -36,8 +37,7 @@ set:
       (filter (lambda (i) (memv (modulo i 4) remainders))
               (range (dataset-table-row-count diabetes))))
     (dataset-table (dataset-table-names diabetes)
-                   (for/list ([name (in-list (dataset-table-names diabetes))])
-                     (define column (dataset-table-column diabetes name))
+                   (for/list ([column (in-vector (dataset-table-columns diabetes))])
                      (for/list ([i (in-list rows)])
                        (vector-ref column i)))))
   (define test (select 0))
