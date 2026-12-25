@@ -319,6 +319,49 @@
                       (lambda () (cv dm #:params (params "rank:map") #:rounds 1 #:folds 2)))
     (check-equal? (booster-boosted-rounds (train dm #:params (params "rank:ndcg") #:rounds 1)) 1))
 
+  ;; XGBoost would read past the end of the weights.
+  (define no-query-weights "the booster gblinear cannot train with a weight for each query")
+
+  (test-case "a fit refuses a weight for each query if its booster is gblinear"
+    (for* ([params (in-list (list '((booster . "gblinear"))
+                                  '(("booster" . gblinear))
+                                  '((#:booster . #:gblinear))
+                                  (hash 'booster "gblinear")
+                                  (xgb-ranker-params #:params '((booster . gblinear)))))]
+           [queries (in-list `((#:qid . ,ids) (#:group . ,sizes)))])
+      (with-check-info (['params params] ['queries queries])
+        (refused contract xgb-ranker-fit ("the #:sample-weight argument of" no-query-weights)
+                 (keyword-apply/dict xgb-ranker-fit (list queries) (list X grades)
+                                     #:sample-weight weights #:params params))))
+    (check-pred xgb-ranker-result?
+                (xgb-ranker-fit (take X 4) (take grades 4) #:qid '(0 1 2 3)
+                                #:sample-weight '(1 2 1 1) #:n-estimators 2
+                                #:params '((booster . "gblinear") (verbosity . 0)))))
+
+  (test-case "gblinear does not train on a DMatrix with a weight for each query"
+    (define linear '((booster . "gblinear") (objective . "rank:ndcg") (verbosity . 0)))
+    (define (matrix query-weights)
+      (dmatrix X #:labels grades #:group sizes #:weights query-weights))
+    (define dm (matrix weights))
+    (define of-linear (train (matrix #f) #:params linear #:rounds 1))
+    (define ones (make-list 90 1))
+    (define (own-objective _predictions _dtrain)
+      (values ones ones))
+    (define (check-refused-by who thunk #:counts [counts '("weights: 6" "rows: 90")])
+      (check-refused 'read who (cons no-query-weights counts) thunk))
+    (check-refused-by 'train (lambda () (train dm #:params linear #:rounds 1)))
+    (check-refused-by 'train
+                      (lambda () (train dm #:params linear #:objective-fn own-objective #:rounds 1)))
+    (check-refused-by 'train (lambda () (train dm #:from of-linear #:rounds 1)))
+    (check-refused-by 'cv
+                      #:counts '("weights: 3")
+                      (lambda () (cv dm #:params linear #:rounds 1 #:folds 2)))
+    (check-refused-by 'booster-update-one-iter!
+                      (lambda () (booster-update-one-iter! of-linear 1 dm)))
+    (check-refused-by 'booster-train-one-iter!
+                      (lambda () (booster-train-one-iter! of-linear 1 dm ones ones)))
+    (check-equal? (booster-boosted-rounds (train dm #:rounds 1 #:objective "rank:ndcg")) 1))
+
   (test-case "query ids are integers from 0 to 4294967295"
     (define (fit . first-ids)
       (xgb-ranker-fit (take X 4) (take grades 4) #:qid (append first-ids '(4294967295 4294967295))

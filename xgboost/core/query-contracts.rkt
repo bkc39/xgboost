@@ -14,7 +14,7 @@
                   source-X
                   source-rows)
          (only-in "input.rkt" cells->list column-name? integer-cells numbers-length numbers?)
-         (only-in "query-limits.rkt" needs-rows? no-empty-query))
+         (only-in "query-limits.rkt" linear? needs-rows? no-empty-query no-query-weights))
 
 (provide eval-queries-agree
          group-problem
@@ -70,9 +70,21 @@
     [(eq? groups 'unknown) #f]
     [else (count-problem (numbers-length v) groups "groups")]))
 
-(define (weights/c src #:group [group #f] #:qid [qid #f] #:groups [groups #f])
+;; booster: the one that a training on this data makes, or #f.
+(define (weights/c src
+                   #:group [group #f]
+                   #:qid [qid #f]
+                   #:groups [groups #f]
+                   #:booster [booster #f])
   (define n (query-count src group qid groups))
-  (explained 'weights/c (lambda (v) (weights-problem src n v))))
+  (define (linear-problem v)
+    (and v
+         booster
+         (linear? booster)
+         (exact-integer? n)
+         (not (equal? n (source-rows src)))
+         no-query-weights))
+  (explained 'weights/c (lambda (v) (or (weights-problem src n v) (linear-problem v)))))
 
 (define (has-queries group qid)
   (agrees (and (not (or (given group) (given qid))) "a ranker needs #:group or #:qid")))

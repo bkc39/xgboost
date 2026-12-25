@@ -58,9 +58,10 @@
                                                     objective-argument))]
                  #:qid [qid (X |#:ncol|) (row-values/c (data-source X |#:ncol|) #:ids? #t)]))
          #:sample-weight
-         [|#:sample-weight| (X |#:ncol| (~? (~@ group qid)))
+         [|#:sample-weight| (X |#:ncol| (~? (~@ group qid |#:params|)))
                             (~? (weights/c (data-source X |#:ncol|)
-                                           #:group group #:qid qid #:groups 'unknown)
+                                           #:group group #:qid qid #:groups 'unknown
+                                           #:booster (hyperparameter-of table 'booster |#:params|))
                                 (row-values/c (data-source X |#:ncol|)))]
          #:eval-set
          [|#:eval-set| (X y |#:ncol| |#:columns| |#:sample-weight| query ...)

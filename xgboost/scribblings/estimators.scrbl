@@ -211,8 +211,9 @@ entry for each set, and their weights are one per query too. The scores are not 
 unless @racket[verbose-eval] asks for it. The other arguments are those of
 @racket[xgb-regressor-fit].
 
-XGBoost 3.0.5 reads the weights of the queries wrongly for a @tt{gblinear} model. The
-scores then differ from run to run, in Python too.}
+@racket[sample-weight] is an error with the @tt{gblinear} booster, unless each query has one
+row: XGBoost 3.0.5 would read past the end of the weights. Leave them out, or train
+@tt{gbtree}. @racket[train] and @racket[cv] refuse the same.}
 
 @deftogether[(
 @defproc[(xgb-rf-regressor-fit [X data/c]
@@ -506,6 +507,8 @@ its objective is a ranking one; only NaN is missing.}
   (list "A ranker may give its scores by query." "It gives them by row.")
   (list @elem{A query without rows is an error for @racket["rank:map"].}
         "It ends the process.")
+  (list @elem{Query weights are an error for @tt{gblinear}.}
+        "Its scores differ from run to run.")
   (list @elem{@racket[#:params] may have @tt{eta} or @tt{lambda} for a forest.}
         "The default of the forest wins over them.")
   (list @elem{@tt{num_parallel_tree} is an error for a forest: @racket[#:n-estimators] is the

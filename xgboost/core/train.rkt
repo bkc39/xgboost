@@ -214,6 +214,8 @@
                           #:metric-fn metric-fn
                           #:early-stopping-rounds early-stopping-rounds)
   (define (update! round)
+    (when (zero? round)
+      (check-queries who b dtrain #:own-objective? (and objective-fn #t)))
     (cond
       [objective-fn
        (define-values (preds _shape)
@@ -222,10 +224,7 @@
        (foreign:booster-train-one-iter! b round dtrain
                                         (derivatives who "the gradient" gradient)
                                         (derivatives who "the Hessian" hessian))]
-      [else
-       (when (zero? round)
-         (check-queries who b dtrain))
-       (foreign:booster-update-one-iter! b round dtrain #:who who)]))
+      [else (foreign:booster-update-one-iter! b round dtrain #:who who)]))
   (define output (if objective-fn 'margin 'value))
   (define (own-scores)
     (for/list ([(name dm) (in-dict named-sets)])
@@ -356,6 +355,7 @@
 (define (booster-train-one-iter! b iter dtrain gradient hessian)
   (define who 'booster-train-one-iter!)
   (adopt-features! (subject who "dtrain" '()) b dtrain)
+  (check-queries who b dtrain #:own-objective? #t)
   (foreign:booster-train-one-iter! b iter dtrain
                                    (derivatives who "gradient" gradient)
                                    (derivatives who "hessian" hessian)))
