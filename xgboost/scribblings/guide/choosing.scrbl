@@ -8,7 +8,7 @@
 
 @(define ev (make-xgboost-eval))
 
-@title[#:tag "choosing"]{Estimators, @racket[train] and @racket[cv]}
+@title[#:tag "choosing"]{Fits, @racket[train] and @racket[cv]}
 
 @tabular[#:style 'boxed #:column-properties '(left left) #:row-properties '(bottom-border ())
  (list
@@ -25,9 +25,10 @@
         @elem{@racket[cv], then a fit or @racket[train]: see @secref["cross-validation"]})
   (list "do something between two rounds" @elem{a loop of your own: see @secref["own-loop"]}))]
 
-A fit and @racket[train] give the same model for the same parameters. The table
-@racket['diabetes] has ten features of 442 patients, and in @tt{response} how far the
-disease went in a year (B. Efron and others, @italic{Least Angle Regression}, 2004, from
+A fit and @racket[train] give the same model for the same parameters. After early stopping a
+fit predicts with the rounds up to the best, and @racket[predict] on its booster with all.
+The table @racket['diabetes] has ten features of 442 patients, and in @tt{response} how far
+the disease went in a year (B. Efron and others, @italic{Least Angle Regression}, 2004, from
 the R package @tt{lars}, under GPL-2):
 
 @examples[#:eval ev #:label #f
@@ -65,7 +66,8 @@ These names differ:
   (list @racket[#:learning-rate] @racket[#:eta])
   (list @racket[#:sample-weight] @racket[#:weights])
   (list @elem{@racket[#:eval-set], pairs of data and targets}
-        @elem{@racket[#:evals] in @racket[train], pairs of a name and data})
+        @elem{@racket[#:evals] in @racket[train], pairs of a name and a set: see
+              @secref["early-stopping"]})
   (list @racket[#:random-state]
         @elem{@racket['seed] in @racket[#:params]; the @racket[#:random-state] of
               @racket[cv] draws the folds}))]
@@ -94,6 +96,10 @@ A keyword wins over the same parameter in @racket[#:params]. Here the depth is 3
 (equal? (booster->model-bytes shallow)
         (booster->model-bytes (train patients #:labels "response" #:max-depth 3)))
 ]
+
+There are two exceptions. The metrics of @racket[#:eval-metric] come after those of
+@racket[#:params], and do not replace them. And XGBoost has a second name for some
+parameters: @tt{learning_rate} in @racket[#:params] wins over @racket[#:eta].
 
 @racket[xgb-regressor-params] and its like check the hyperparameters of a fit, and keep
 them for several:

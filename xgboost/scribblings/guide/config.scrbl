@@ -2,7 +2,8 @@
 
 @(require scribble/example
           "../utils.rkt"
-          (for-label racket/base
+          (for-label datasets/core
+                     racket/base
                      "../../main.rkt"))
 
 @(define ev (make-xgboost-eval))
@@ -29,7 +30,6 @@ written as JSON. This turns XGBoost's messages off for a while:
 @examples[#:eval ev #:label #f
 (define saved (xgboost-global-config))
 (xgboost-set-global-config! "{\"verbosity\": 0}")
-(code:comment "quiet work")
 (xgboost-set-global-config! saved)
 ]
 
@@ -38,12 +38,14 @@ standard error port, and @racket[#f] ends that. Here XGBoost warns of a paramete
 does not know, since @tt{max_dept} should be @tt{max_depth}:
 
 @examples[#:eval ev #:label #f
+(require datasets/core)
+
 (define messages '())
 (xgboost-register-log-callback!
  (lambda (message) (set! messages (cons message messages))))
 
-(define fit
-  (xgb-regressor-fit '((1.0) (2.0) (3.0)) '(1 2 3) #:params '((max-dept . 3))))
+(void (xgb-regressor-fit (load-dataset-table 'diabetes) "response"
+                         #:params '((max-dept . 3))))
 (xgboost-register-log-callback! #f)
 (length messages)
 ]

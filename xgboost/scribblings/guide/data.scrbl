@@ -6,6 +6,7 @@
                      ffi/vector
                      racket/base
                      (only-in racket/flonum flvector)
+                     racket/function
                      racket/list
                      racket/math
                      (only-in polars dataframe polars-null series)
@@ -15,7 +16,8 @@
 
 @title[#:tag "data"]{Data}
 
-Every function that takes data takes the same kinds of it. A @deftech{DMatrix} is
+The fits, @racket[train], @racket[cv], @racket[predict] and @racket[dmatrix] take the same
+kinds of data. A @deftech{DMatrix} is
 XGBoost's own copy: a matrix of features with labels, weights and the like. @racket[train],
 @racket[cv] and @racket[predict] make one from other data, so make it yourself to use it
 more than once, or for what only a DMatrix can carry. Racket's garbage collector frees it.
@@ -85,7 +87,7 @@ is missing to the side that it learned to be better. The sun was not measured on
 the days:
 
 @examples[#:eval ev #:label #f
-(require racket/list racket/math)
+(require racket/function racket/list racket/math)
 
 (define sun (dmatrix->list (dmatrix air #:columns '("solar-r"))))
 (count (lambda (row) (nan? (first row))) sun)
@@ -102,16 +104,11 @@ A label cannot be missing, so leave such rows out:
 @examples[#:eval ev #:label #f
 (eval:error (dmatrix air #:labels "ozone"))
 
-(define measured
-  (for/list ([ozone (in-vector (dataset-table-column air "ozone"))]
-             [day (in-naturals)]
-             #:unless (dataset-missing? ozone))
-    day))
+(define ozone (vector->list (dataset-table-column air "ozone")))
+(define measured (indexes-where ozone (negate dataset-missing?)))
 (define weather (dmatrix air #:columns '("solar-r" "wind" "temp" "month")))
 (define dtrain (dmatrix-slice weather measured))
-(dmatrix-set-label! dtrain
-                    (for/list ([day (in-list measured)])
-                      (vector-ref (dataset-table-column air "ozone") day)))
+(dmatrix-set-label! dtrain (filter (negate dataset-missing?) ozone))
 (dmatrix-rows dtrain)
 ]
 
@@ -168,7 +165,8 @@ Values for each row are a sequence, or the name of a column:
  @item{@racket[#:feature-names], @racket[#:feature-types] and @racket[#:feature-weights]
   have one entry for each feature.}]
 
-Each has a setter for a DMatrix that exists, and most have a getter:
+All but @racket[#:qid] and @racket[#:feature-weights] have a setter for a DMatrix that
+exists, and most have a getter:
 
 @examples[#:eval ev #:label #f
 (define people
@@ -184,22 +182,28 @@ Each has a setter for a DMatrix that exists, and most have a getter:
 @section[#:tag '("guide-sparse" "Sparse_and_columnar_inputs")]{Sparse and columnar data}
 
 @racket[csr->dmatrix], @racket[csc->dmatrix] and @racket[columns->dmatrix] take data that is
-already in such a layout. The first two matrices are the same, with two missing cells:
+already in such a layout. @racket[csr->dmatrix] takes row offsets, column indices, values
+and the number of columns. @racket[csc->dmatrix] takes column offsets, row indices, values
+and the number of rows. Here both make the same matrix, with two missing cells:
 
 @examples[#:eval ev #:label #f
-(code:comment "row offsets, column indices, values, number of columns")
-(dmatrix->list (csr->dmatrix (u64vector 0 2 4)
-                             (u32vector 0 2 1 2)
-                             (f32vector 1.0 3.0 5.0 6.0)
-                             3))
+(define by-row
+  (csr->dmatrix (u64vector 0 2 4)
+                (u32vector 0 2 1 2)
+                (f32vector 1.0 3.0 5.0 6.0)
+                3))
+(define by-column
+  (csc->dmatrix (u64vector 0 1 2 4)
+                (u32vector 0 1 0 1)
+                (f32vector 1.0 5.0 3.0 6.0)
+                2))
+(dmatrix->list by-row)
+(equal? (dmatrix->list by-column) (dmatrix->list by-row))
+]
 
-(code:comment "column offsets, row indices, values, number of rows")
-(dmatrix->list (csc->dmatrix (u64vector 0 1 2 4)
-                             (u32vector 0 1 0 1)
-                             (f32vector 1.0 5.0 3.0 6.0)
-                             2))
+@racket[columns->dmatrix] takes one vector for each column:
 
-(code:comment "one vector for each column")
+@examples[#:eval ev #:label #f
 (dmatrix->list (columns->dmatrix (list (f32vector 1.0 4.0)
                                        (f32vector 2.0 5.0)
                                        (f32vector 3.0 6.0))))

@@ -6,15 +6,17 @@
                      ffi/vector
                      racket/base
                      racket/dict
+                     racket/function
                      racket/list
+                     threading
                      "../../main.rkt"))
 
 @(define ev (make-xgboost-eval))
 
 @title[#:tag "training"]{Training}
 
-@racket[train] trains a model, called a booster, on a @tech{DMatrix} or on any data that
-@racket[dmatrix] takes, with its @racket[#:labels]. This chapter predicts the
+@racket[train] trains a booster on a @tech{DMatrix}, or on any data that @racket[dmatrix]
+takes, with its @racket[#:labels]. This chapter predicts the
 @tt{response} of the @racket['diabetes] table, which @secref["choosing"] describes. Every
 fifth patient is kept to test the model, and every fifth to follow the training:
 
@@ -22,6 +24,7 @@ fifth patient is kept to test the model, and every fifth to follow the training:
 (require datasets/core
          ffi/vector
          racket/dict
+         racket/function
          racket/list
          threading
          xgboost)
@@ -42,7 +45,10 @@ fifth patient is kept to test the model, and every fifth to follow the training:
 @section[#:tag '("early-stopping" "Evaluation_sets")]{Scores and early stopping}
 
 @racket[#:evals] names the data to score after each round, and @racket[#:eval-metric] the
-metrics. Training on for too long makes a model worse on new data.
+metrics. A set is a DMatrix with labels. If the training data is a table or DataFrame, and
+@racket[#:labels] names its column, a set can be one too.
+
+Training on for too long makes a model worse on new data.
 @racket[#:early-stopping-rounds] ends it when the last metric of the last set has not
 improved for that many rounds:
 
@@ -69,18 +75,17 @@ told otherwise:
 (booster-boosted-rounds stopped)
 (booster-best-iteration stopped)
 (booster-best-score stopped)
-(define best (predict stopped dtest #:iteration-range 'best))
+(take (predict stopped dtest #:iteration-range 'best) 3)
 ]
 
 @racket[booster-eval-history] has the scores of all rounds, by set and metric:
 
 @examples[#:eval ev #:label #f
 (~> stopped booster-eval-history (dict-ref "valid") (dict-ref "rmse") (take 3))
-(define table (eval-history->dataframe (booster-eval-history stopped)))
 ]
 
-The last is a Polars @tech{DataFrame}, with a column such as @racket["valid-rmse"] for each
-metric of each set.
+@racket[eval-history->dataframe] makes a Polars @tech{DataFrame} of them, with a column such
+as @racket["valid-rmse"] for each metric of each set.
 
 @section[#:tag "cross-validation"]{Cross-validation}
 
@@ -101,8 +106,11 @@ deviation of the scores:
 (map car (cv-result-scores scores))
 ]
 
-It keeps none of the boosters. Rounds are counted from 0, so train the model on all rows
-with one round more than the number of the best:
+@racket[cv-result->dataframe] makes a DataFrame of the scores. The boosters are dropped,
+unless you give @racket[#:keep-models? #t].
+
+Rounds are counted from 0, so train the model on all rows with one round more than the
+number of the best:
 
 @examples[#:eval ev #:label #f
 (define final
@@ -145,11 +153,11 @@ each round, and returns a name and a number. That is printed, kept, and used to 
 the scores of XGBoost are. This one is the share of predictions within 50 of the truth:
 
 @examples[#:eval ev #:label #f
-(define (close predictions dm)
+(define (within-50 predictions dm)
   (define labels (dmatrix-label dm))
   (define near
     (count (lambda (p y) (< (abs (- p y)) 50)) (f32vector->list predictions) labels))
-  (cons "close" (/ near (length labels))))
+  (cons "within-50" (/ near (length labels))))
 
 (define by-share
   (train dtrain
@@ -157,7 +165,7 @@ the scores of XGBoost are. This one is the share of predictions within 50 of the
          #:max-depth 3
          #:eta 0.1
          #:evals (list (cons "valid" dvalid))
-         #:metric-fn close
+         #:metric-fn within-50
          #:early-stopping-rounds 20
          #:maximize? #t
          #:verbose-eval #f))
@@ -225,6 +233,8 @@ learning rate. @racket[training-checkpoint] saves the model every so many rounds
 ]
 
 A booster brings its parameters along. A file does not have them, so give them again.
+Only the @tt{booster} cannot change: the trees of a @racket["gbtree"] model are not those of
+a @racket["dart"] model.
 
 @section[#:tag '("objectives"
                  "The___objective-fn_keyword"
@@ -237,7 +247,7 @@ row by its score. For half the squared error these are the error and 1:
 @examples[#:eval ev #:label #f
 (define (squared-error scores dm)
   (define errors (map - (f32vector->list scores) (dmatrix-label dm)))
-  (values errors (map (lambda (_) 1) errors)))
+  (values errors (map (const 1) errors)))
 
 (define own
   (train dtrain #:rounds 50 #:max-depth 3 #:eta 0.1 #:objective-fn squared-error))

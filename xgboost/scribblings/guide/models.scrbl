@@ -6,6 +6,7 @@
                      ffi/vector
                      racket/base
                      racket/list
+                     threading
                      "../../main.rkt"))
 
 @(define ev (make-xgboost-eval))
@@ -16,7 +17,7 @@ This chapter saves a model of the @racket['diabetes] table, which @secref["choos
 describes, and looks into it:
 
 @examples[#:eval ev #:label #f
-(require datasets/core ffi/vector racket/list xgboost)
+(require datasets/core ffi/vector racket/list threading xgboost)
 
 (define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
 (define model (train patients #:rounds 20 #:max-depth 2))
@@ -39,7 +40,9 @@ form of JSON:
 @examples[#:eval ev #:label #f
 (define kept (booster->model-bytes model))
 (equal? (predict (model-bytes->booster kept) patients) (predict model patients))
-(substring (bytes->string/utf-8 (booster->model-bytes model #:format "json")) 0 20)
+(~> (booster->model-bytes model #:format "json")
+    bytes->string/utf-8
+    (substring 0 20))
 ]
 
 @section[#:tag '("snapshots" "Full-state_snapshots")]{Snapshots}
@@ -90,6 +93,10 @@ language of Graphviz, which draws it:
 (display (first (booster-dump model #:format "dot")))
 ]
 
+The features of a model trained on plain rows are @tt{f0}, @tt{f1} and so on.
+@racket[booster-set-feature-names!] gives the model names. The @racket[#:feature-names] and
+@racket[#:feature-types] of @racket[booster-dump], given together, are for that one dump.
+
 @section[#:tag '("importances" "Feature_importance")]{Feature importance}
 
 @racket[booster-feature-score] tells how much each feature is used. @racket["weight"], the
@@ -97,14 +104,13 @@ default, is the number of splits on it, and @racket["gain"] their mean gain:
 
 @examples[#:eval ev #:label #f
 (define gains (booster-feature-score model #:importance-type "gain"))
-(define by-gain
-  (sort (map cons (hash-ref gains 'features) (f32vector->list (hash-ref gains 'scores)))
-        > #:key cdr))
-(take by-gain 3)
+(~> (map cons (hash-ref gains 'features) (f32vector->list (hash-ref gains 'scores)))
+    (sort > #:key cdr)
+    (take 3))
 ]
 
-A feature without a split is not in the list. A fit has the share of every feature in the
-gain of all splits, in the order of the features:
+A feature without a split is not in the list. A fit has the mean gain of every feature,
+divided by the sum of these, in the order of the features:
 
 @examples[#:eval ev #:label #f
 (define fit

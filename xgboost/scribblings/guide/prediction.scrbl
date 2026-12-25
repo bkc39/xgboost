@@ -38,8 +38,8 @@ cultivars:
 (define cultivar
   (train wine
          #:columns measurements
-         #:labels (map (lambda (name) (sub1 (string->number name)))
-                       (vector->list (dataset-table-column wine "cultivar")))
+         #:labels (for/list ([name (in-vector (dataset-table-column wine "cultivar"))])
+                    (sub1 (string->number name)))
          #:objective "multi:softprob"
          #:num-class 3
          #:rounds 20
@@ -70,7 +70,8 @@ same ones in the same order:
 (take (predict alcohol wine #:columns (booster-feature-names alcohol)) 3)
 ]
 
-Rows without names need only the right number of features. A model with categories also
+Rows without names need only the right number of features. @racket[#:validate-features? #f]
+skips the check of the names, but not that of the number. A model with categories also
 needs names, to know which column is text: see @secref["guide-categories"].
 
 @section[#:tag '("outputs" "Choosing_what_to_predict")]{What to predict}
@@ -98,22 +99,27 @@ each tree in which the row ends. @racket[predict] in the reference has the shape
 
 @section[#:tag "rounds"]{Rounds and starting scores}
 
-@racket[#:iteration-range] is a pair of the first round to use and the one after the last;
+@racket[#:iteration-range] is a pair of the first round to use and the one after the last.
+An end of 0 means all that follow, so the default, @racket['(0 . 0)], is all rounds.
 @racket['best] means the rounds up to the best one, for a model that stopped early:
-
-@examples[#:eval ev #:label #f
-(define ten (predict alcohol X #:iteration-range '(0 . 10) #:output 'margin))
-(define rest (predict alcohol X #:iteration-range '(10 . 20) #:output 'margin))
-(equal? ten (predict (booster-slice alcohol 0 10) X #:output 'margin))
-]
-
-@racket[#:base-margin] is the raw score to start from, such as that of another model:
 
 @examples[#:eval ev #:label #f
 (define first-half (booster-slice alcohol 0 10))
 (define second-half (booster-slice alcohol 10 20))
-(dmatrix-set-base-margin! X (predict first-half X #:output 'margin))
-(take (predict second-half X) 3)
+
+(equal? (predict alcohol X #:iteration-range '(0 . 10)) (predict first-half X))
+(equal? (predict alcohol X #:iteration-range '(10 . 0)) (predict second-half X))
+]
+
+@racket[#:base-margin] is the raw score to start from, such as that of another model. Raw
+data takes it in @racket[predict], and a DMatrix holds its own:
+
+@examples[#:eval ev #:label #f
+(define both-halves
+  (predict second-half wine
+           #:columns (booster-feature-names alcohol)
+           #:base-margin (predict first-half X #:output 'margin)))
+(take both-halves 3)
 ]
 
 @section[#:tag '("in-place" "In-place_prediction")]{In-place prediction}
@@ -132,9 +138,7 @@ rows at a time. It gives values and margins only:
 layouts of @racket[csr->dmatrix] and @racket[columns->dmatrix]:
 
 @examples[#:eval ev #:label #f
-(define columns
-  (for/list ([value (in-list bottle)])
-    (f32vector (exact->inexact value))))
+(define columns (map (compose1 f32vector exact->inexact) bottle))
 (equal? (inplace-predict-columns alcohol columns) (inplace-predict alcohol (list bottle)))
 ]
 

@@ -46,8 +46,7 @@ test the model, and every fourth to decide when to stop the training:
 (define (select table rows)
   (dataset-table (dataset-table-names table)
                  (for/list ([column (in-vector (dataset-table-columns table))])
-                   (for/list ([i (in-list rows)])
-                     (vector-ref column i)))))
+                   (map (lambda (i) (vector-ref column i)) rows))))
 
 (define (every-fourth start)
   (range start (dataset-table-row-count tumours) 4))
