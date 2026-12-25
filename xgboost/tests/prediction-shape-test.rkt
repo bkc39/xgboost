@@ -46,9 +46,6 @@
       (with-check-info (['model (trained-name t)])
         (check t))))
 
-  (define all-outputs
-    '(value margin contribs approx-contribs interactions approx-interactions leaf))
-
   (define (outputs-of t)
     (map car (fixture-ref (trained-fixture t) 'outputs)))
 
