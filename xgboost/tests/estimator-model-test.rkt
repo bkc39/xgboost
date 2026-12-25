@@ -128,6 +128,29 @@
     (check-equal? (xgb-classifier-result-classes of-several) '(0 1 2 3))
     (check-equal? (xgb-classifier-predict-proba of-several X-test) (predict several X-test)))
 
+  (test-case "a model of `train` that stopped early predicts up to its best round"
+    (define (check-best objective labels labels-test make-result predict-rows . groups)
+      (define (matrix rows ys sizes)
+        (dmatrix rows #:labels ys #:group sizes))
+      (define-values (sizes sizes-test)
+        (if (null? groups) (values #f #f) (apply values groups)))
+      (define b
+        (train (matrix X labels sizes)
+               #:evals (list (cons "test" (matrix X-test labels-test sizes-test)))
+               #:rounds 60 #:eta 1 #:objective objective #:verbosity 0 #:verbose-eval #f
+               #:early-stopping-rounds 2))
+      (check-false (booster-attr b key))
+      (check < (add1 (booster-best-iteration b)) (booster-boosted-rounds b))
+      (define best (predict b X-test #:iteration-range 'best))
+      (check-not-equal? best (predict b X-test))
+      (check-equal? (predict-rows (make-result b) X-test) best))
+    (define (above limit)
+      (lambda (number) (if (> number limit) 1 0)))
+    (check-best "reg:squarederror" numbers numbers-test
+                booster->xgb-regressor-result xgb-regressor-predict)
+    (check-best "rank:pairwise" (map (above 3) numbers) (map (above 3) numbers-test)
+                booster->xgb-ranker-result xgb-ranker-predict '(40 50) '(15 25)))
+
   (test-case "a model of `train` is a regressor, whatever its objective but a ranking one"
     (define b (train X #:labels numbers #:rounds 3 #:objective "reg:absoluteerror"))
     (define result (booster->xgb-regressor-result b))
