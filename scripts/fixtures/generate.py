@@ -8,7 +8,7 @@ import math
 import re
 import sys
 import textwrap
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -75,7 +75,7 @@ CASES = [
         },
         label=regression_label,
         missing=0.1,
-        extras=("custom-metric", "learning-rates"),
+        extras=("custom-metric", "learning-rates", "continued-sampled"),
     ),
     Case(
         name="binary",
@@ -192,14 +192,19 @@ def splits(booster):
     return [shape(json.loads(tree)) for tree in booster.get_dump(dump_format="json")]
 
 
-def refuse_fragile(params, x, y, weight, stopped_rounds, rng, **options):
+def refuse_fragile(params, x, y, weight, stopped_rounds, rng, earlier_rounds=0, **options):
     """Another platform rounds differently; it must still choose the same splits."""
     rounds = max(ROUNDS, stopped_rounds)
     weight = np.ones(len(x)) if weight is None else weight
-    expected = splits(xgb.train(params, matrix(x, y, weight), rounds, **options))
+
+    def train(weight):
+        data = matrix(x, y, weight)
+        earlier = xgb.train(params, data, earlier_rounds) if earlier_rounds else None
+        return splits(xgb.train(params, data, rounds, xgb_model=earlier, **options))
+
+    expected = train(weight)
     for _ in range(NOISE_TRIALS):
-        noisy = weight * (1 + NOISE * rng.normal(0, 1, len(x)))
-        if splits(xgb.train(params, matrix(x, y, noisy), rounds, **options)) != expected:
+        if train(weight * (1 + NOISE * rng.normal(0, 1, len(x)))) != expected:
             raise Unsuitable("rounding changes a split")
 
 
@@ -213,6 +218,17 @@ def history(evals_result):
 
 def cv_scores(results):
     return [[key, *map(float, values)] for key, values in results.items()]
+
+
+def param_field(params):
+    return (
+        "params",
+        *(
+            [key, value]
+            for key, values in params.items()
+            for value in (values if isinstance(values, list) else [values])
+        ),
+    )
 
 
 def data(name, x, y, weight):
@@ -345,13 +361,6 @@ def learning_rates(problem):
     )
 
 
-EXTRAS = {
-    "custom-metric": (custom_metric, {}),
-    "custom-objective": (custom_objective, {"obj": logistic}),
-    "learning-rates": (learning_rates, {"callbacks": [scheduler(RATES)]}),
-}
-
-
 def continued(problem):
     earlier, _ = problem.train(EARLIER_ROUNDS)
     model, scores = problem.train(ROUND_LIMIT, early_stopping_rounds=PATIENCE, xgb_model=earlier)
@@ -365,6 +374,24 @@ def continued(problem):
         ("best-score", float(model.best_score)),
         ("predictions", ("eval", *model.predict(problem.deval).tolist())),
     )
+
+
+# The rows of a round are drawn by its number.
+SAMPLED = {"subsample": 0.5, "seed_per_iteration": True}
+
+
+def continued_sampled(problem):
+    _, (_, *fields) = continued(replace(problem, params={**problem.params, **SAMPLED}))
+    return "continued-sampled", param_field(SAMPLED), *fields
+
+
+# How to make it, and the parameters and options with which no split may be fragile.
+EXTRAS = {
+    "custom-metric": (custom_metric, {}, {}),
+    "custom-objective": (custom_objective, {}, {"obj": logistic}),
+    "learning-rates": (learning_rates, {}, {"callbacks": [scheduler(RATES)]}),
+    "continued-sampled": (continued_sampled, SAMPLED, {"earlier_rounds": EARLIER_ROUNDS}),
+}
 
 
 def generate(case, version):
@@ -428,22 +455,15 @@ def generate(case, version):
     refuse_fragile(params, x, y, weight, continued_model.num_boosted_rounds(), rng)
     extras = []
     for extra in case.extras:
-        make, options = EXTRAS[extra]
+        make, more_params, options = EXTRAS[extra]
         extras.append(make(problem))
-        if options:
-            refuse_fragile(params, x, y, weight, ROUNDS, rng, **options)
+        if more_params or options:
+            refuse_fragile({**params, **more_params}, x, y, weight, ROUNDS, rng, **options)
 
     return [
         ("case", case.name),
         ("xgboost", version),
-        (
-            "params",
-            *(
-                [key, value]
-                for key, values in params.items()
-                for value in (values if isinstance(values, list) else [values])
-            ),
-        ),
+        param_field(params),
         data("train", x, y, weight),
         data("eval", eval_x, eval_y, eval_weight),
         (

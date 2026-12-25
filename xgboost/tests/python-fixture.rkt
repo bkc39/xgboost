@@ -56,8 +56,6 @@
 (define (fixture-params fixture)
   (map (match-lambda [(list key value) (cons key value)]) (fixture-ref fixture 'params)))
 
-;; The derivatives of the logistic loss, with the weights of the data: the custom
-;; objective of the fixtures.
 (define (logistic-loss margins dm)
   (for/lists (_gradient _hessian)
              ([margin (in-list (f32vector->list margins))]

@@ -24,10 +24,11 @@
                #:from [from #f]
                #:metric-fn [metric-fn #f]
                #:objective-fn [objective-fn #f]
-               #:callbacks [callbacks '()])
+               #:callbacks [callbacks '()]
+               #:params [more-params '()])
     (~> evals
         (dict-ref "train")
-        (train #:params (fixture-params fixture) #:rounds rounds #:evals evals
+        (train #:params (append (fixture-params fixture) more-params) #:rounds rounds #:evals evals
                #:early-stopping-rounds patience #:from from #:metric-fn metric-fn
                #:objective-fn objective-fn #:callbacks callbacks #:verbose-eval #f)))
 
@@ -116,12 +117,25 @@
                                     (fixture-ref fixture field 'best-score)
                                     (list (booster-best-score booster)))))
 
-  ;; An untrained model with the attributes that Python wrote.
   (define (python-booster iteration score)
     (define b (booster))
     (booster-set-attr! b "best_iteration" iteration)
     (booster-set-attr! b "best_score" score)
     b)
+
+  (define (check-continued name fixture field params)
+    (define what (format "~a ~a" name field))
+    (define evals (fixture->evals fixture))
+    (define earlier
+      (fit fixture evals (fixture-value fixture field 'earlier-rounds) #:params params))
+    (for ([from (in-list (list earlier (booster->model-bytes earlier)))])
+      (define booster
+        (fit fixture evals (fixture-value fixture field 'rounds)
+             #:from from
+             #:params params
+             #:patience (fixture-value fixture field 'patience)))
+      (check-trained what fixture field booster evals)
+      (check-best what fixture field booster)))
 
   (define (check-fixture name)
     (define fixture (read-fixture name))
@@ -181,15 +195,7 @@
                     (fixture-ref fixture 'early-stopping 'best-score)))
 
     (test-case (string-append name ": continuing with early stopping equals Python's")
-      (define evals (fixture->evals fixture))
-      (define earlier (fit fixture evals (fixture-value fixture 'continued 'earlier-rounds)))
-      (define (check-results booster)
-        (check-trained (string-append name " continued") fixture 'continued booster evals)
-        (check-best (string-append name " continued") fixture 'continued booster))
-      (for ([from (in-list (list earlier (booster->model-bytes earlier)))])
-        (check-results (fit fixture evals (fixture-value fixture 'continued 'rounds)
-                            #:from from
-                            #:patience (fixture-value fixture 'continued 'patience)))))
+      (check-continued name fixture 'continued '()))
 
     (test-case (string-append name ": cross-validation scores equal Python's")
       (check-scores (string-append name " cv")
@@ -239,6 +245,11 @@
     (define booster
       (fit fixture evals (length rates) #:callbacks (list (learning-rate-scheduler rates))))
     (check-trained "regression with learning rates" fixture 'learning-rates booster evals))
+
+  (test-case "continuing on sampled rows draws those that Python draws"
+    (define fixture (read-fixture "regression"))
+    (check-continued "regression" fixture 'continued-sampled
+                     (fixture-params (fixture-ref fixture 'continued-sampled))))
 
   (test-case "an input has missing values"
     (define (missing? fixture set)
