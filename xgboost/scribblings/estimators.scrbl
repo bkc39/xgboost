@@ -194,7 +194,7 @@ second.}
          xgb-ranker-result?]{
 Trains a ranker, as Python's @tt{XGBRanker}. The rows of a query are together.
 @racket[group] has the number of rows of each query, or @racket[qid] the query of each row,
-as ids that ascend; one of them is needed. @racket[qid] may be the name of a column of
+as ids that ascend, integers from 0 to 4294967295; one of them is needed. @racket[qid] may be the name of a column of
 @racket[X], which is then not a feature.
 
 @racketblock[
@@ -501,6 +501,8 @@ its objective is a ranking one; only NaN is missing.}
         @elem{They are arguments of the class or of @tt{fit}.})
   (list @elem{The @racket[#:qid] of a ranker may be any column.}
         @elem{It may be only a column with the name @tt{qid}.})
+  (list "A query id is an integer from 0 to 4294967295."
+        "It may be a float, a negative or a larger number.")
   (list "A ranker may give its scores by query." "It gives them by row.")
   (list @elem{A query without rows is an error for @racket["rank:map"].}
         "It ends the process.")

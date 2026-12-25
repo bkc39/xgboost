@@ -6,7 +6,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in racket/dict in-dict keyword-apply/dict)
-           (only-in racket/list add-between append* make-list rest)
+           (only-in racket/list add-between append* make-list rest take)
            (only-in racket/match match-define)
            (only-in racket/math exact-floor)
            (only-in racket/port with-output-to-string)
@@ -318,6 +318,14 @@
                       #:query 2
                       (lambda () (cv dm #:params (params "rank:map") #:rounds 1 #:folds 2)))
     (check-equal? (booster-boosted-rounds (train dm #:params (params "rank:ndcg") #:rounds 1)) 1))
+
+  (test-case "query ids are integers from 0 to 4294967295"
+    (define (fit . first-ids)
+      (xgb-ranker-fit (take X 4) (take grades 4) #:qid (append first-ids '(4294967295 4294967295))
+                      #:params quiet))
+    (check-pred xgb-ranker-result? (fit 0 0))
+    (for ([id (in-list '(1.0 -1 4294967296))])
+      (refused read xgb-ranker-fit ("#:qid" "row: 0") (fit id id))))
 
   (test-case "a weight for each query"
     (refused contract xgb-ranker-fit ("the #:sample-weight argument of" "90 values for 6 groups")
