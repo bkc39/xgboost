@@ -12,7 +12,9 @@
          (only-in "../array-interface.rkt" columnar-array-interface with-array-interfaces)
          (only-in "../dmatrix/ops.rkt" dmatrix-nrow)
          "../error.rkt"
-         "../raw/booster.rkt")
+         "../raw/booster.rkt"
+         (only-in "kept-predictions.rkt" follow-margin! keep-all! start-use!)
+         (only-in "output-widths.rkt" keep-output-width! learn-output-width! output-width))
 
 (provide booster-predict
          booster-predict-from-dense
@@ -21,22 +23,33 @@
 
 (define all-rounds '(0 . 0))
 
-(define (copy-prediction-result who guess raw)
-  (define (attempt buf)
-    (define-values (rc shape dim) (xgb-probe who (raw buf)))
+;; A prediction for training may have a second native call only if there are no
+;; rounds, and that is `untrained`, which draws no random numbers.
+(define (copy-prediction-result who b output rows raw #:untrained [untrained #f])
+  (define (attempt predict buf)
+    (define-values (rc shape dim) (xgb-probe who (predict buf)))
     (values rc (prediction-shape shape dim)))
+  (define width
+    (if untrained
+        (learn-output-width! who b output)
+        (output-width b output)))
+  (define guess (max 1 (* rows width)))
   (define buf (make-f32vector guess))
-  (define-values (rc shape) (attempt buf))
+  (define-values (rc shape) (attempt raw buf))
   (define len (apply * shape))
+  (when (positive? rows)
+    (keep-output-width! b output (quotient len rows)))
   (cond
     [(and (= rc xgb-ok) (= len guess)) (values buf shape)]
     [(= rc xgb-ok)
      (define trimmed (make-f32vector len))
      (memcpy (f32vector->cpointer trimmed) (f32vector->cpointer buf) len _float)
      (values trimmed shape)]
+    [(and untrained (positive? (xgb-check who (xgb-booster-boosted-rounds/raw b))))
+     (error who "expected at most ~a values for each row, got a prediction of shape ~a" width shape)]
     [else
      (define buf2 (make-f32vector len))
-     (define-values (rc2 shape2) (attempt buf2))
+     (define-values (rc2 shape2) (attempt (or untrained raw) buf2))
      (unless (and (= rc2 xgb-ok) (equal? shape2 shape))
        (error who "expected a prediction of shape ~a, got ~a" shape shape2))
      (values buf2 shape)]))
@@ -46,10 +59,23 @@
                          #:iteration-range [iteration-range all-rounds]
                          #:training? [training? #f])
   (match-define (cons begin end) iteration-range)
-  (copy-prediction-result
-   'booster-predict
-   (max 1 (dmatrix-nrow dmat))
-   (lambda (buf) (xgb-booster-predict/raw h output begin end dmat training? buf))))
+  (define rows (dmatrix-nrow dmat))
+  (define ((raw drop-trees?) buf)
+    (xgb-booster-predict/raw h output begin end dmat drop-trees? buf))
+  (cond
+    ;; XGBoost keeps these only.  Of these only, a dart booster drops trees, and
+    ;; draws them again in each call.
+    [(memq output '(value margin))
+     (define use (start-use! 'booster-predict h dmat))
+     (define-values (predictions shape)
+       (copy-prediction-result 'booster-predict h output rows (raw training?)
+                               #:untrained (and training? (raw #f))))
+     (when (equal? iteration-range all-rounds)
+       (keep-all! use (output-width h output)))
+     (values predictions shape)]
+    [else
+     (follow-margin! 'booster-predict h dmat)
+     (copy-prediction-result 'booster-predict h output rows (raw training?))]))
 
 (define (booster-predict-from-dense h data nrow ncol
                                     #:missing [missing +nan.0]
@@ -64,6 +90,8 @@
   (match-define (cons begin end) iteration-range)
   (copy-prediction-result
    who
+   h
+   output
    nrow
    (lambda (buf)
      (xgb-booster-predict-from-dense/raw h output begin end data nrow ncol missing margin buf))))
@@ -76,7 +104,9 @@
   (match-define (cons begin end) iteration-range)
   (copy-prediction-result
    'booster-predict-from-csr
-   (max 1 (sub1 (u64vector-length indptr)))
+   h
+   output
+   (sub1 (u64vector-length indptr))
    (lambda (buf)
      (xgb-booster-predict-from-csr/raw h output begin end
                                        indptr indices data ncol missing margin buf))))
@@ -95,7 +125,9 @@
   (with-array-interfaces ([columns-json (columnar-array-interface columns nrow)])
     (copy-prediction-result
      who
-     (max 1 nrow)
+     h
+     output
+     nrow
      (lambda (buf)
        (xgb-booster-predict-from-columnar/raw h output begin end
                                               columns-json nrow missing margin buf)))))

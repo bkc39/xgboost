@@ -11,6 +11,7 @@ int xgbcompat_c_api_header_smoke(void) {
          xgb_booster_train_one_iter(NULL, NULL, 0, NULL, NULL, 0, 1) == 1 &&
          xgb_booster_predict(NULL, XGB_OUTPUT_LEAF, 0, 0, NULL, 0, 0, NULL,
                              shape, &dim) == 1 &&
+         xgb_booster_refresh_predictions(NULL, NULL) == 1 &&
          xgb_booster_predict_from_dense(NULL, XGB_OUTPUT_VALUE, 0, 0, NULL, 0,
                                         0, 0.0f, NULL, 0, 0, NULL, shape,
                                         &dim) == 1 &&

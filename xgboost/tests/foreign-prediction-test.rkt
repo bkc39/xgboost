@@ -7,6 +7,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
+           (only-in racket/contract/combinator exn:fail:contract:blame?)
            (only-in racket/match match-define)
            rackunit
            (only-in threading ~>)
@@ -174,6 +175,29 @@
     (for ([predict (in-hash-values in-place)])
       (check-exn #rx"Invalid shape of base_margin"
                  (lambda () (predict b #:base-margin (make-f32vector 16 1.0))))))
+
+  (define-check (check-blamed problem predict)
+    (check-exn (lambda (e)
+                 (and (exn:fail:contract:blame? e) (regexp-match? problem (exn-message e))))
+               predict))
+
+  (test-case "the contract refuses a base margin that does not fit the rows"
+    (define-values (b _dtrain) (train-booster #:rounds 2))
+    (for* ([predict (in-hash-values in-place)]
+           [len (in-list '(0 7 9))])
+      (check-blamed (format "base_margin has length ~a, but there are 8 rows" len)
+                    (lambda () (predict b #:base-margin (make-f32vector len 1.0)))))
+    (for ([predict (in-list (list (on-data booster-predict-from-csr
+                                           (u64vector 0) (u32vector) (f32vector) 3)
+                                  (on-data booster-predict-from-columnar
+                                           (for/list ([_ (in-range 3)]) (f32vector)))))])
+      (check-equal? (f32vector-length (predicted (predict b #:base-margin (f32vector)))) 0)
+      (check-blamed #rx"base_margin has length 1, but there are 0 rows"
+                    (lambda () (predict b #:base-margin (f32vector 1.0))))))
+
+  (test-case "the contract refuses a prediction without columns"
+    (define-values (b _dtrain) (train-booster #:rounds 2))
+    (check-blamed #rx"non-empty-listof" (lambda () (booster-predict-from-columnar b '()))))
 
   (test-case "the missing value may be an exact number"
     (define-values (b _dtrain) (train-booster))

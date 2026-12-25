@@ -9,7 +9,8 @@
          racket/string
          "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "../structs.rkt" booster-impl-line-capacity set-booster-impl-line-capacity!))
+         (only-in "../structs.rkt" booster-impl-line-capacity set-booster-impl-line-capacity!)
+         (only-in "kept-predictions.rkt" keep-all! start-use!))
 
 (provide booster-set-attr!
          booster-delete-attr!
@@ -144,11 +145,17 @@
 ;; matching the format XGBoost prints during default training.
 (define (booster-eval-one-iter h iter eval-set)
   (match-define (list (cons names dmats) ...) eval-set) ;; noqa
+  (define uses
+    (for/list ([dm (in-list dmats)])
+      (start-use! 'booster-eval-one-iter h dm)))
   (define capacity (booster-impl-line-capacity h))
   (define buf (make-bytes capacity))
   (define-values (rc len)
     (xgb-probe 'booster-eval-one-iter
                (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf)))
+  ;; The line does not tell the width.
+  (for ([use (in-list uses)])
+    (keep-all! use 0))
   (cond
     [(= rc xgb-ok) (bytes->string/utf-8 buf #f 0 len)]
     [else

@@ -72,6 +72,38 @@
     (collect-garbage) (collect-garbage) (collect-garbage)
     (check-true #t))
 
+  (test-case "a slice that ends at 0 has the rounds up to the last"
+    (for ([params (in-list '(() (("booster" . "dart") ("rate_drop" . "0.5") ("one_drop" . "1"))))])
+      (define-values (b dtrain) (train-booster #:params params #:rounds 5))
+      (for ([begin-round (in-list '(0 2))])
+        (check-true (equal? (booster-save-model-to-bytes (booster-slice b begin-round 0))
+                            (booster-save-model-to-bytes (booster-slice b begin-round 5)))))
+      (check-equal? (f32vector->list (predicted (booster-predict (booster-slice b 0 0) dtrain)))
+                    (f32vector->list (predicted (booster-predict b dtrain))))))
+
+  (test-case "a slice outlives its source"
+    (define classes (f32vector 0.0 1.0 2.0 0.0 1.0 2.0 0.0 1.0))
+    (define (train-multi-output)
+      (train-booster #:params '(("objective" . "multi:softprob")
+                                ("num_class" . "3")
+                                ("multi_strategy" . "multi_output_tree"))
+                     #:labels classes))
+    (define rows (dmatrix-create-from-mat (regression-features) 8 3))
+    (define-values (kept _dtrain) (train-multi-output))
+    (define expected
+      (~> kept (booster-predict rows #:iteration-range '(1 . 3)) predicted f32vector->list))
+    (for ([_ (in-range 20)])
+      (define-values (source _source-dtrain) (train-multi-output))
+      (define slice (booster-slice source 1 3))
+      (booster-free! source)
+      ;; These take the memory of the source.
+      (define others
+        (for/list ([_ (in-range 3)])
+          (define-values (other _other-dtrain) (train-booster))
+          other))
+      (check-equal? (predictions slice rows) expected)
+      (for-each booster-free! others)))
+
   ;; --- Save / load ------------------------------------------------------
 
   (test-case "save/load via file: predictions survive serde"

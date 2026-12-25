@@ -225,9 +225,46 @@ OwnedDMatrix margin_proxy(BoosterHandle booster, BaseMargin base_margin,
   return proxy;
 }
 
+void predict_margin(BoosterHandle booster, DMatrixHandle dmat, Rounds range) {
+  const std::string config =
+      "{" + predict_config(XGB_OUTPUT_MARGIN, range, false) + "}";
+  Prediction out;
+  xgbcompat::check(
+      XGBoosterPredictFromDMatrix(booster, dmat, config.c_str(), &out.shape,
+                                  &out.dim, &out.values),
+      "XGBoosterPredictFromDMatrix");
+}
+
 }  // namespace
 
 extern "C" {
+
+int xgb_booster_refresh_predictions(xgb_booster_t handle, xgb_dmatrix_t dmat) {
+  const char* const where = "xgb_booster_refresh_predictions";
+  if (!handle || !dmat) {
+    return invalid(where);
+  }
+  auto* const booster = static_cast<BoosterHandle>(handle);
+  try {
+    const std::uint64_t rounds = check_rounds(booster, XGB_OUTPUT_MARGIN, {});
+    // It keeps no predictions, and refuses a range that does not begin at 0.
+    if (is_booster(booster, "gblinear")) {
+      return 0;
+    }
+    // The rounds after the last are none, and XGBoost keeps nothing for a range
+    // that does not begin at 0.  The second prediction starts from the margin.
+    if (rounds > 0) {
+      predict_margin(booster, dmat, {rounds, 0});
+    }
+    predict_margin(booster, dmat, {0, 0});
+    return 0;
+  } catch (const std::exception&) {
+    return 1;
+  } catch (...) {
+    xgbcompat::g_last_error = std::string(where) + ": unknown exception";
+    return 1;
+  }
+}
 
 int xgb_booster_predict(xgb_booster_t handle, int output,
                         uint64_t iteration_begin, uint64_t iteration_end,
