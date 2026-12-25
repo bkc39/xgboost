@@ -86,7 +86,10 @@ read the same data. The contracts of this chapter use these names, which
   @racket[flvector] or Polars series.}
  @item{@racketidfont{row-values/c}: @racket[#f]; a @racketidfont{numbers/c} with one
   entry per row; or, for a table or DataFrame, the name of a column, as a string or
-  symbol.}]
+  symbol.}
+ @item{@racketidfont{base-margin/c}: a @racketidfont{row-values/c}; or, with a number
+  for each output of a model, a list or vector of rows of numbers, or a
+  @racketidfont{numbers/c} of all of them, row by row.}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
@@ -126,7 +129,7 @@ the names, not that of their number.
                   [#:missing missing real? +nan.0]
                   [#:labels labels row-values/c #f]
                   [#:weights weights row-values/c #f]
-                  [#:base-margin base-margin row-values/c #f]
+                  [#:base-margin base-margin base-margin/c #f]
                   [#:group group (or/c #f numbers/c) #f]
                   [#:qid qid row-values/c #f]
                   [#:label-lower-bound lower row-values/c #f]
@@ -142,7 +145,8 @@ named column is not a feature; @racket[columns] selects and orders the features.
 
 Ranking data has @racket[group], the number of rows of each query, or
 @racket[qid], a non-decreasing query id per row, and then one weight per query.
-@racket[base-margin] may have several values per row, one per class.
+@racket[base-margin] is the raw score to start from, such as the @racket['margin]
+prediction of another model.
 @racket[upper] is @racket[+inf.0] for a right-censored row.
 
 @racketblock[
@@ -166,7 +170,7 @@ being copied.
                        [#:missing missing real? +nan.0]
                        [#:labels labels row-values/c #f]
                        [#:weights weights row-values/c #f]
-                       [#:base-margin base-margin row-values/c #f]
+                       [#:base-margin base-margin base-margin/c #f]
                        [#:group group (or/c #f numbers/c) #f]
                        [#:qid qid row-values/c #f]
                        [#:label-lower-bound lower row-values/c #f]
@@ -197,7 +201,7 @@ empty, and @racket[(u64vector 0)] describes a matrix without rows.
                        [#:missing missing real? +nan.0]
                        [#:labels labels row-values/c #f]
                        [#:weights weights row-values/c #f]
-                       [#:base-margin base-margin row-values/c #f]
+                       [#:base-margin base-margin base-margin/c #f]
                        [#:group group (or/c #f numbers/c) #f]
                        [#:qid qid row-values/c #f]
                        [#:label-lower-bound lower row-values/c #f]
@@ -214,7 +218,7 @@ the row of each entry in @racket[indices], below @racket[nrow].
                            [#:missing missing real? +nan.0]
                            [#:labels labels row-values/c #f]
                            [#:weights weights row-values/c #f]
-                           [#:base-margin base-margin row-values/c #f]
+                           [#:base-margin base-margin base-margin/c #f]
                            [#:group group (or/c #f numbers/c) #f]
                            [#:qid qid row-values/c #f]
                            [#:label-lower-bound lower row-values/c #f]
@@ -298,8 +302,8 @@ exists. They take a sequence, not a column name.
               @defproc[(dmatrix-set-label-lower-bound! [dm dmatrix?] [xs numbers/c]) void?]
               @defproc[(dmatrix-set-label-upper-bound! [dm dmatrix?] [xs numbers/c]) void?])]{
 Set one value per row, except that the weights of ranking data are one per
-query, and that a margin may have several values per row. Labels, weights and
-margins must be finite, weights not negative, and bounds not NaN.
+query, and that a margin may have several values per row, in rows or row by row.
+Labels, weights and margins must be finite, weights not negative, and bounds not NaN.
 }
 
 @defproc[(dmatrix-set-group! [dm dmatrix?] [sizes numbers/c]) void?]{
@@ -600,7 +604,7 @@ similar XGBoost importance modes.
                   [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
                   [#:missing missing real? +nan.0]
                   [#:validate-features? validate-features? any/c #t]
-                  [#:base-margin base-margin (or/c #f numbers/c string? symbol?) #f]
+                  [#:base-margin base-margin base-margin/c #f]
                   [#:output output (or/c 'value 'margin 'contribs
                                           'approx-contribs 'interactions
                                           'approx-interactions 'leaf)
@@ -623,12 +627,13 @@ check. See @secref["reference-feature-names"].
 @racketblock[
 (predict model df #:columns (booster-feature-names model))]
 
-The result has one entry per row: a flonum, or a list where a row has several.
-@racket[#:as 'f32vector] gives the numbers in one flat vector, row by row, and
-@racket[#:as 'predictions] adds their shape.
+The result has one entry per row: a flonum, or a list where a row has several, such
+as the probabilities of a @racket["multi:softprob"] model. @racket[#:as 'f32vector]
+gives the numbers in one flat vector, row by row, and @racket[#:as 'predictions] adds
+their shape.
 
 @racketblock[
-(predict model X)                       (code:comment "softprob: '((0.8 0.1 0.1) ...)")
+(predict model X)
 (predictions-shape (predict model X #:as 'predictions #:output 'contribs))]
 
 The shape is that of the array Python returns, for @math{n} rows, @math{F}
@@ -644,24 +649,30 @@ quantiles of the model:
  (list @elem{@racket['interactions], @racket['approx-interactions]} @math{(n F+1 F+1)} @math{(n K F+1 F+1)})
  (list @elem{@racket['leaf]} @elem{@math{(n T)}, or @math{(n)} for one tree} @math{(n T)}))]
 
-Data without rows gives @racket['()], of shape @racket['(0)]. Contributions and
+Contributions and interactions are an error for a model with trees of several outputs,
+those of @racket["multi_output_tree"]. A @racket["gblinear"] model has contributions,
+but no interactions or leaves.
+
+Data without rows gives @racket['()], of shape @racket['(0)]. A model without rounds
+gives leaves of shape @math{(n 0)}, where Python's have @math{(0)}. Contributions and
 interactions need a DMatrix with all of the model's features.
 
 @racket[iteration-range] is a pair of the first round and the one after the last;
 an end of @racket[0] is the last round, and @racket['best] stands for the rounds up
 to @racket[booster-best-iteration], for a model trained with early stopping. A range
-without rounds, or past the last one, is an error, where Python returns the base
-score. Contributions, interactions and leaves begin at round 0: for later rounds, use
-@racket[booster-slice]. A @racket["gblinear"] model has only its last round, so any
-range but all of its rounds is an error; Python uses the last round instead.
+past the last round is an error, and so is one without rounds, for which Python returns
+the base score. Contributions, interactions and leaves begin at round 0: for later
+rounds, use @racket[booster-slice]. A @racket["gblinear"] model has only its last round,
+so any range but all of its rounds is an error; Python uses the last round instead.
 
 @racketblock[
 (predict model X #:iteration-range '(10 . 20))
 (predict model X #:iteration-range 'best)]
 
 @racket[base-margin] is the raw score to start from, instead of the model's base
-score: one number per row, or for each row one per output, row by row. It may be the
-name of a column of @racket[X], which is then not a feature. A DMatrix has its own.
+score. It has a number for each row and output, as the @racket['margin] prediction of a
+model with as many outputs has. A column that it names is not a feature. A DMatrix has
+its own.
 }
 
 @defstruct*[predictions ([vector f32vector?] [shape (listof exact-nonnegative-integer?)])
@@ -675,7 +686,7 @@ row-major order, and their shape, which is that of the array Python returns.}
                           [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
                           [#:missing missing real? +nan.0]
                           [#:validate-features? validate-features? any/c #t]
-                          [#:base-margin base-margin (or/c #f numbers/c string? symbol?) #f]
+                          [#:base-margin base-margin base-margin/c #f]
                           [#:output output (or/c 'value 'margin) 'value]
                           [#:iteration-range iteration-range
                                              (or/c (cons/c exact-nonnegative-integer?
@@ -696,7 +707,7 @@ As @racket[predict], without building a DMatrix; only values and margins. A
                                             [ncol exact-positive-integer?]
                                             [#:missing missing real? +nan.0]
                                             [#:validate-features? validate-features? any/c #t]
-                                            [#:base-margin base-margin (or/c #f numbers/c) #f]
+                                            [#:base-margin base-margin base-margin/c #f]
                                             [#:output output (or/c 'value 'margin) 'value]
                                             [#:iteration-range iteration-range
                                                                (or/c (cons/c exact-nonnegative-integer?
@@ -709,7 +720,7 @@ As @racket[predict], without building a DMatrix; only values and margins. A
                                                 [columns (non-empty-listof f32vector?)]
                                                 [#:missing missing real? +nan.0]
                                                 [#:validate-features? validate-features? any/c #t]
-                                                [#:base-margin base-margin (or/c #f numbers/c) #f]
+                                                [#:base-margin base-margin base-margin/c #f]
                                                 [#:output output (or/c 'value 'margin) 'value]
                                                 [#:iteration-range iteration-range
                                                                    (or/c (cons/c exact-nonnegative-integer?

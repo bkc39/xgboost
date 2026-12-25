@@ -48,6 +48,7 @@
          first-row
          flat?
          integer-cells
+         margins->f32vector
          missing->flonum
          name-problem
          named-data?
@@ -58,6 +59,7 @@
          row-values->f32vector
          row-values->u32vector
          row?
+         rows?
          series->f32vector
          used-columns)
 
@@ -103,6 +105,11 @@
 
 (define (first-row rows)
   (if (list? rows) (car rows) (vector-ref rows 0)))
+
+;; Sequences of cells, going by the first, rather than cells.
+(define (rows? v)
+  (and (or (pair? v) (and (vector? v) (positive? (vector-length v))))
+       (row? (first-row v))))
 
 (define (column-name? v)
   (or (string? v) (symbol? v)))
@@ -252,16 +259,19 @@
   (define nrow (row-length X))
   (define ncol (row-length (first-row X)))
   (define out (make-f32vector (* nrow ncol)))
-  (define write! (feature-writer out missing (refuse-cell-of s)))
+  (for-each-cell-of-rows (feature-writer out missing (refuse-cell-of s)) s X ncol)
+  (dense out nrow ncol #f #f))
+
+;; proc: (index row column cell) -> any, the index row-major.
+(define (for-each-cell-of-rows proc s rows ncol)
   (for-each-cell (lambda (i row)
                    (define cells (row-length row))
                    (unless (= cells ncol)
                      (refuse s "has a row that changed while it was read"
                              "row" i "cells" cells "columns" ncol))
                    (define start (* i ncol))
-                   (for-each-cell (lambda (j cell) (write! (+ start j) i j cell)) row))
-                 X)
-  (dense out nrow ncol #f #f))
+                   (for-each-cell (lambda (j cell) (proc (+ start j) i j cell)) row))
+                 rows))
 
 (define (refuse-column s name type)
   (refuse s "has a column that is not numeric" "column" name "type" type))
@@ -320,23 +330,43 @@
       cells
       (cells->f32vector s cells accept)))
 
+;; Why the number of a cell, or #f where it has none, is not accepted, or #f.
+(define (number-problem x accept)
+  (cond
+    [(not x) not-real]
+    [(and (nan? x) (not (eq? accept 'any))) "has a missing value"]
+    [(and (memq accept '(finite nonnegative)) (not (fl< (flabs x) f32-overflow))) infinite-single]
+    [(and (eq? accept 'nonnegative) (fl< x 0.0)) "has a negative element"]
+    [else #f]))
+
 (define (cells->f32vector s cells accept)
   (define out (if (f32vector? cells) cells (make-f32vector (cells-length cells))))
-  (define (refuse-cell problem i cell)
-    (refuse s problem "row" i "element" cell))
   (for-each-cell
    (lambda (i cell)
      (define x (cell->flonum cell))
+     (define problem (number-problem x accept))
      (cond
-       [(not x) (refuse-cell not-real i cell)]
-       [(and (nan? x) (not (eq? accept 'any))) (refuse-cell "has a missing value" i cell)]
-       [(and (memq accept '(finite nonnegative)) (not (fl< (flabs x) f32-overflow)))
-        (refuse-cell infinite-single i cell)]
-       [(and (eq? accept 'nonnegative) (fl< x 0.0)) (refuse-cell "has a negative element" i cell)]
+       [problem (refuse s problem "row" i "element" cell)]
        [(eq? out cells) (void)]
        [else (f32vector-set! out i x)]))
    cells)
   out)
+
+;; Base margins: a number per row, all of them row by row, or rows of them.
+(define (margins->f32vector s v X)
+  (cond
+    [(rows? v)
+     (define outputs (row-length (first-row v)))
+     (define out (make-f32vector (* (row-length v) outputs)))
+     (define (write! at row output cell)
+       (define x (cell->flonum cell))
+       (define problem (number-problem x 'finite))
+       (when problem
+         (refuse s problem "row" row "output" output "element" cell))
+       (f32vector-set! out at x))
+     (for-each-cell-of-rows write! s v outputs)
+     out]
+    [else (row-values->f32vector s v X 'finite)]))
 
 (define (cells-length cells)
   (if (f64vector? cells) (f64vector-length cells) (numbers-length cells)))

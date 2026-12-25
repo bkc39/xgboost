@@ -5,6 +5,7 @@
 
 (require ffi/vector
          (only-in racket/contract/base
+                  and/c
                   cons/c
                   flat-contract-with-explanation
                   flat-named-contract
@@ -20,9 +21,9 @@
          (only-in "booster.rkt"
                   booster-best-iteration
                   booster-boosted-rounds
+                  booster-kind
                   booster-outputs
-                  dart?
-                  gblinear?)
+                  multi-output-trees?)
          "input.rkt")
 
 (provide base-margin/c
@@ -42,6 +43,7 @@
          feature-weights/c
          group/c
          indptr/c
+         inplace-output/c
          input-agrees
          iteration-range/c
          metric-name/c
@@ -50,6 +52,7 @@
          numbers/c
          params/c
          prediction-margin/c
+         prediction-output/c
          raw-only/c
          row-values/c
          training-input-agrees
@@ -70,17 +73,21 @@
 
 (define not-data "expected rows, a table, a DataFrame, or a flat f32vector or flvector")
 
-(define (rows-problem rows)
-  (define width (row-length (first-row rows)))
+(define (widths-problem rows width cells whose)
   (define (problem row i)
     (cond
       [(not (row? row)) (~a "row " i " is not a list, vector, f32vector or flvector")]
       [(= (row-length row) width) #f]
-      [else (~a "row " i " has " (row-length row) " cells, row 0 has " width)]))
-  (cond
-    [(zero? width) "expected at least one column"]
-    [(list? rows) (for/or ([row (in-list rows)] [i (in-naturals)]) (problem row i))]
-    [else (for/or ([row (in-vector rows)] [i (in-naturals)]) (problem row i))]))
+      [else (~a "row " i " has " (row-length row) " " cells ", " whose)]))
+  (if (list? rows)
+      (for/or ([row (in-list rows)] [i (in-naturals)]) (problem row i))
+      (for/or ([row (in-vector rows)] [i (in-naturals)]) (problem row i))))
+
+(define (rows-problem rows)
+  (define width (row-length (first-row rows)))
+  (if (zero? width)
+      "expected at least one column"
+      (widths-problem rows width "cells" (~a "row 0 has " width))))
 
 (define (data-problem X)
   (cond
@@ -256,14 +263,23 @@
   (explained 'row-values/c
              (lambda (v) (row-values-problem src v #:valid? (if accept-ids? ids? numbers?)))))
 
+(define (margin-rows-problem v n width whose)
+  (cond
+    [(not (= (row-length v) n)) (~a (row-length v) " rows of values for " n " rows")]
+    [(zero? width) "row 0 has no values"]
+    [else (widths-problem v width "values" whose)]))
+
 (define (base-margin/c src)
   (explained 'base-margin/c
              (lambda (v)
                (define rows (source-rows src))
                (define n (and (numbers? v) (numbers-length v)))
-               (if (and rows n (positive? rows) (positive? n) (zero? (remainder n rows)))
-                   #f
-                   (row-values-problem src v)))))
+               (cond
+                 [(and rows (rows? v))
+                  (define width (row-length (first-row v)))
+                  (margin-rows-problem v rows width (~a "row 0 has " width))]
+                 [(and rows n (positive? rows) (positive? n) (zero? (remainder n rows))) #f]
+                 [else (row-values-problem src v)]))))
 
 (define (group/c src)
   (explained
@@ -393,28 +409,45 @@
   (flat-named-contract 'eval-history/c
                        (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
 
+(define shap-outputs '(contribs approx-contribs interactions approx-interactions))
+(define inplace-output/c (or/c 'value 'margin))
+(define output/c
+  (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
+
+(define (prediction-output/c who b)
+  (define (output-problem output)
+    (and (memq output shap-outputs)
+         (multi-output-trees? b #:who who)
+         (string-append "the model has trees that give several outputs each "
+                        "(multi_strategy is multi_output_tree), "
+                        "and XGBoost has no contributions or interactions of such trees")))
+  (and/c output/c (explained 'output/c output-problem)))
+
+(define (outputs-problem v rows outputs)
+  (define n (if (column-name? v) rows (numbers-length v)))
+  (define needed (* rows outputs))
+  (define model-outputs (~a outputs (if (= outputs 1) " output" " outputs")))
+  (cond
+    [(rows? v) (margin-rows-problem v rows outputs (~a "the model has " model-outputs))]
+    [(= n needed) #f]
+    [else (~a n " values for " rows " rows of " model-outputs ", which need " needed)]))
+
 ;; The number of outputs is asked for last: it takes the model's whole configuration.
-(define (prediction-margin/c b src #:in-place? in-place?)
+(define (prediction-margin/c who b src #:in-place? in-place?)
   (define (margin-problem v)
     (cond
-      [(and in-place? (dart? b))
+      [(not v) #f]
+      [(and in-place? (equal? (booster-kind b #:who who) "dart"))
        (string-append "a dart model takes no base margin in place; "
                       "give it to dmatrix, and that DMatrix to predict")]
       [(and (column-name? v) (column-problem (source-names src) v))]
       [(not (or (column-name? v) (numbers? v))) (row-values-problem src v)]
-      [(not (source-rows src)) #f]
-      [else
-       (define rows (source-rows src))
-       (define n (if (column-name? v) rows (numbers-length v)))
-       (define outputs (booster-outputs b))
-       (define needed (* rows outputs))
-       (and (not (= n needed))
-            (~a n " values for " rows " rows of " outputs (if (= outputs 1) " output" " outputs")
-                ", which need " needed))]))
-  (explained 'base-margin/c (lambda (v) (and v (margin-problem v)))))
+      [(source-rows src) => (lambda (rows) (outputs-problem v rows (booster-outputs b #:who who)))]
+      [else #f]))
+  (explained 'base-margin/c margin-problem))
 
-(define (range-problem b output begin end)
-  (define rounds (booster-boosted-rounds b))
+(define (range-problem who b output begin end)
+  (define rounds (booster-boosted-rounds b #:who who))
   (define last (if (zero? end) rounds end))
   (cond
     [(or (>= begin rounds) (> last rounds))
@@ -423,24 +456,23 @@
     [(and (positive? begin) (memq output rounds-from-0))
      (~a "#:output '" output " needs a range that begins at 0; "
          "for later rounds, use booster-slice")]
-    [(and (< (- last begin) rounds) (gblinear? b))
+    [(and (< (- last begin) rounds) (equal? (booster-kind b #:who who) "gblinear"))
      (~a "a gblinear model has only its last round, " (sub1 rounds)
          "; without #:iteration-range it predicts with that")]
     [else #f]))
 
-(define rounds-from-0
-  '(contribs approx-contribs interactions approx-interactions leaf))
+(define rounds-from-0 (cons 'leaf shap-outputs))
 
-(define (iteration-range/c b output)
+(define (iteration-range/c who b output)
   (explained '(or/c (cons/c exact-nonnegative-integer? exact-nonnegative-integer?) 'best)
              (match-lambda
                ['(0 . 0) #f]
                [(cons (? exact-nonnegative-integer? begin) (? exact-nonnegative-integer? end))
-                (range-problem b output begin end)]
+                (range-problem who b output begin end)]
                ['best
-                (define best (booster-best-iteration b))
+                (define best (booster-best-iteration b #:who who))
                 (if best
-                    (range-problem b output 0 (add1 best))
+                    (range-problem who b output 0 (add1 best))
                     "the model was not trained with early stopping, so it has no best round")]
                [_ "expected a pair of the first round and the one after the last, or 'best"])))
 

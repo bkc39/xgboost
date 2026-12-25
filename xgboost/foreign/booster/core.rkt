@@ -37,11 +37,11 @@
                             (xgb-booster-slice/raw b begin-layer end-layer step))
                 '()))
 
-(define (booster-boosted-rounds h)
-  (xgb-check 'booster-boosted-rounds (xgb-booster-boosted-rounds/raw h)))
+(define (booster-boosted-rounds h #:who [who 'booster-boosted-rounds])
+  (xgb-check who (xgb-booster-boosted-rounds/raw h)))
 
-(define (booster-num-feature h)
-  (xgb-check 'booster-num-feature (xgb-booster-num-feature/raw h)))
+(define (booster-num-feature h #:who [who 'booster-num-feature])
+  (xgb-check who (xgb-booster-num-feature/raw h)))
 
 (define (booster-set-param! h key value)
   (xgb-check 'booster-set-param! (xgb-booster-set-param/raw h key value)))

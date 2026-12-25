@@ -17,6 +17,7 @@
            (only-in "../foreign.rkt" dmatrix-set-float-info!)
            "../main.rkt"
            "input-kinds.rkt"
+           "predictors.rkt"
            "python-fixture.rkt"
            (only-in "trained-boosters.rkt" on-data))
 
@@ -68,17 +69,6 @@
     (for ([x (in-list got)] [y (in-list want)])
       (check-= x y (* tolerance (max 1 (abs y))))))
 
-  ;; The functions, by name, that predict from these rows with the booster and the
-  ;; keywords they are given.
-  (define (predictors rows)
-    (define ncol (length (car rows)))
-    (define-values (indptr indices entries) (rows->csr rows))
-    (define columns (rows->columns rows))
-    (hash 'predict (on-data predict rows)
-          'inplace-predict (on-data inplace-predict rows)
-          'inplace-predict-csr (on-data inplace-predict-csr indptr indices entries ncol)
-          'inplace-predict-columns (on-data inplace-predict-columns columns)))
-
   (test-case "every kind of model has a fixture of the XGBoost under test"
     (check-equal? (length models) 10)
     (for-each-model
@@ -123,7 +113,6 @@
                                      #:base-margin margin
                                      #:as 'predictions))))))
 
-  ;; '(rows inner ...) of nested lists of numbers.
   (define (list-shape v)
     (match v
       [(cons (? list? first) _) (cons (length v) (list-shape first))]
@@ -156,8 +145,46 @@
               [base-margin (in-list (if (dart? t) '(#f) (list #f margin (->f32vector margin))))])
          (define want ((hash-ref functions 'predict) b #:output output #:base-margin base-margin))
          (for ([(name predict-with) (in-hash functions)])
+           (define got (predict-with b #:output output #:base-margin base-margin))
            (with-check-info (['function name] ['output output])
-             (check-equal? (predict-with b #:output output #:base-margin base-margin) want)))))))
+             ;; An existing DMatrix may add up a dart's rounds in another order.
+             (if (dart? t)
+                 (check-near got want 1e-6)
+                 (check-equal? got want))))))))
+
+  (test-case "a margin prediction is a base margin, as it is and in any rows"
+    (for-each-model
+     (lambda (t)
+       (define b (trained-model t))
+       (define rows (trained-rows t))
+       (define margin (predict b rows #:output 'margin))
+       (define flat (->f32vector margin))
+       (define forms
+         (if (list? (car margin))
+             (list margin (list->vector (map list->vector margin)) (map ->f32vector margin))
+             (list margin (list->vector margin) (map list margin))))
+       (for* ([(name predict-with) (in-hash (predictors rows))]
+              #:unless (and (dart? t) (not (eq? name 'predict)))
+              [form (in-list forms)])
+         (with-check-info (['function name] ['margin form])
+           (check-equal? (predict-with b #:base-margin form)
+                         (predict-with b #:base-margin flat))))
+       (define-values (indptr indices entries) (rows->csr rows))
+       (for ([form (in-list forms)])
+         (define by-setter (dmatrix rows))
+         (dmatrix-set-base-margin! by-setter form)
+         (for ([dm (in-list (list by-setter
+                                  (dmatrix rows #:base-margin form)
+                                  (csr->dmatrix indptr indices entries (length (car rows))
+                                                #:base-margin form)))])
+           (check-equal? (dmatrix-base-margin dm) (f32vector->list flat))
+           (check-equal? (predict b dm) (predict b (dmatrix rows #:base-margin flat))))))))
+
+  (test-case "a model without rounds has a row of no leaves for each row"
+    (define untrained (train '((1.0) (2.0)) #:labels '(1 2) #:rounds 0 #:verbosity 0))
+    (define leaves (predict untrained '((1.0) (2.0)) #:output 'leaf #:as 'predictions))
+    (check-equal? (predictions-shape leaves) '(2 0))
+    (check-equal? (predict untrained '((1.0) (2.0)) #:output 'leaf) '(() ())))
 
   (define check-nothing
     (make-keyword-procedure
@@ -218,20 +245,20 @@
     (for-each-model
      (lambda (t)
        (unless (or (dart? t) (= (rounds-of t) 1))
-         (for* ([range (in-list '((0 . 1) (0 . 3) (1 . 4) (2 . 0) (4 . 5)))]
+         (for* ([(begin end) (in-dict '((0 . 1) (0 . 3) (1 . 4) (2 . 0) (4 . 5)))]
                 [output (in-list (outputs-of t))]
-                #:when (or (zero? (car range)) (memq output '(value margin))))
-           (match-define (cons begin end) range)
+                #:when (or (zero? begin) (memq output '(value margin))))
            (define slice (booster-slice (trained-model t) begin (if (zero? end) (rounds-of t) end)))
            (define from-range
-             (predict (trained-model t) (trained-rows t) #:output output #:iteration-range range
+             (predict (trained-model t) (trained-rows t)
+                      #:output output
+                      #:iteration-range (cons begin end)
                       #:as 'predictions))
            (define from-slice
              (predict slice (trained-rows t) #:output output #:as 'predictions))
            (check-equal? (predictions-shape from-range) (predictions-shape from-slice))
            (check-near (numbers-of from-range) (numbers-of from-slice) 1e-6))))))
 
-  ;; What a model predicts before its first round, as a margin.
   (define (base-score t)
     (define learner (~> t trained-model booster-config string->jsexpr (hash-ref 'learner)))
     (define score

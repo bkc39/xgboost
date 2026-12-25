@@ -1,22 +1,22 @@
 #lang racket/base
 
-;; Iteration ranges, base margins and widths that a prediction refuses.
+;; Outputs, iteration ranges, base margins and widths that a prediction refuses.
 
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
-           (only-in racket/list make-list)
+           (only-in racket/file make-temporary-file)
+           (only-in racket/list flatten make-list)
            rackunit
            "../main.rkt"
            "input-kinds.rkt"
+           "predictors.rkt"
            "refusals.rkt")
 
   (define rows '((1.0 2.0) (3.0 4.0) (5.0 6.0) (7.0 8.0)))
   (define names '("a" "b"))
   (define dm (dmatrix rows))
-  (define-values (indptr indices entries) (rows->csr rows))
-  (define columns (rows->columns rows))
 
   (define (fit #:labels [labels '(1.0 2.0 3.0 4.0)] #:rounds [rounds 3] #:params [params '()])
     (train rows
@@ -30,30 +30,15 @@
   (define three-classes
     (fit #:labels '(0 1 2 0) #:params '((objective . "multi:softprob") (num_class . 3))))
 
-  (define in-place
-    (hash 'inplace-predict
-          (lambda (b #:iteration-range [range '(0 . 0)] #:base-margin [margin #f])
-            (inplace-predict b rows #:iteration-range range #:base-margin margin))
-          'inplace-predict-csr
-          (lambda (b #:iteration-range [range '(0 . 0)] #:base-margin [margin #f])
-            (inplace-predict-csr b indptr indices entries 2
-                                 #:iteration-range range #:base-margin margin))
-          'inplace-predict-columns
-          (lambda (b #:iteration-range [range '(0 . 0)] #:base-margin [margin #f])
-            (inplace-predict-columns b columns #:iteration-range range #:base-margin margin))))
-
-  (define predictors
-    (hash-set in-place
-              'predict
-              (lambda (b #:iteration-range [range '(0 . 0)] #:base-margin [margin #f])
-                (predict b rows #:iteration-range range #:base-margin margin))))
+  (define in-place (in-place-predictors rows))
+  (define all-predictors (predictors rows))
 
   (define (check-range-refused b range #:output [output #f] . patterns)
     (define all (cons "the #:iteration-range argument of" patterns))
     (if output
         (check-refused 'contract 'predict all
                        (lambda () (predict b dm #:output output #:iteration-range range)))
-        (for ([(who predict-with) (in-hash predictors)])
+        (for ([(who predict-with) (in-hash all-predictors)])
           (check-refused 'contract who all
                          (lambda () (predict-with b #:iteration-range range))))))
 
@@ -96,7 +81,7 @@
 
   (test-case "a base margin has one number for each row and output"
     (define in-margin "the #:base-margin argument of")
-    (for ([(who predict-with) (in-hash predictors)])
+    (for ([(who predict-with) (in-hash all-predictors)])
       (define (check-margin b margin . patterns)
         (check-refused 'contract who (cons in-margin patterns)
                        (lambda () (predict-with b #:base-margin margin))))
@@ -112,14 +97,34 @@
         (check-refused 'read who '("#:base-margin has" "row: 1")
                        (lambda () (predict-with model #:base-margin (list 1 bad 1 1)))))))
 
+  (test-case "a base margin in rows has one number for each output"
+    (for ([(who predict-with) (in-hash all-predictors)])
+      (define (check-margin kind b margin . patterns)
+        (check-refused kind who patterns (lambda () (predict-with b #:base-margin margin))))
+      (define in-margin "the #:base-margin argument of")
+      (check-margin 'contract three-classes '((1 2 3) (1 2) (1 2 3) (1 2 3))
+                    in-margin "row 1 has 2 values, the model has 3 outputs")
+      (check-margin 'contract three-classes (make-vector 4 (f32vector 1.0 2.0 3.0 4.0))
+                    in-margin "row 0 has 4 values, the model has 3 outputs")
+      (check-margin 'contract model '((1) (1) (1) (1 2))
+                    in-margin "row 3 has 2 values, the model has 1 output")
+      (check-margin 'contract three-classes (make-list 5 '(1 2 3))
+                    in-margin "5 rows of values for 4 rows")
+      (check-margin 'contract three-classes '((1 2 3) 1 (1 2 3) (1 2 3))
+                    in-margin "row 1 is not a list")
+      (check-margin 'read three-classes '((1 2 3) (1 2 +nan.0) (1 2 3) (1 2 3))
+                    "#:base-margin has a missing value" "row: 1" "output: 2")
+      (check-margin 'read three-classes '((1 2 3) (1 2 3) (a 2 3) (1 2 3))
+                    "#:base-margin has an element that is not a real number"
+                    "row: 2" "output: 0" "element: 'a")))
+
   (test-case "a column gives a margin to a model with one output"
     (define in-margin "the #:base-margin argument of")
     (define cells (for/list ([row (in-list rows)] [m (in-list '(1 0 2 5))]) (append row (list m))))
     (define named-model (train (rows->table rows names) #:labels '(1 2 3 4) #:verbosity 0))
-    (for ([convert (in-list (list rows->table rows->dataframe))]
-          #:when #t
-          [(who predict-with)
-           (in-hash (hash 'predict predict 'inplace-predict inplace-predict))])
+    (for* ([convert (in-list (list rows->table rows->dataframe))]
+           [(who predict-with)
+            (in-hash (hash 'predict predict 'inplace-predict inplace-predict))])
       (define X (convert cells '("a" "b" "m")))
       (check-refused 'contract who (list in-margin "X has no column named \"z\"")
                      (lambda () (predict-with named-model X #:base-margin "z")))
@@ -149,6 +154,82 @@
                (predict model narrow #:output output)))
     (for ([output (in-list '(value margin leaf))])
       (check-equal? (length (predict model narrow #:output output)) 4)))
+
+  (test-case "trees of several outputs have no contributions or interactions"
+    (define params '((multi_strategy . multi_output_tree)
+                     (objective . "multi:softprob")
+                     (num_class . 3)
+                     (num_parallel_tree . 2)))
+    (define trained (fit #:labels '(0 1 2 0) #:rounds 4 #:params params))
+    (define (reload b [format "ubj"])
+      (model-bytes->booster (booster->model-bytes b #:format format)))
+    (define (load-saved b extension)
+      (define file (make-temporary-file (string-append "~a." extension)))
+      (save-model b file)
+      (begin0 (load-model file)
+        (delete-file file)))
+    (define reset (reload trained))
+    (booster-reset! reset)
+    (define (train-on b strategy)
+      (booster-set-param! b 'multi_strategy strategy)
+      (booster-update-one-iter! b (booster-boosted-rounds b) (dmatrix rows #:labels '(0 1 2 0)))
+      b)
+    (define boosters
+      (hash 'trained trained
+            'json (load-saved trained "json")
+            'ubj (load-saved trained "ubj")
+            'json-bytes (reload trained "json")
+            'ubj-bytes (reload trained)
+            'snapshot (bytes->booster (booster->bytes trained))
+            'slice (booster-slice trained 0 2)
+            'loaded-slice (reload (booster-slice trained 1 3))
+            'slice-of-loaded (booster-slice (reload trained) 0 4 2)
+            'reset reset
+            'trained-further (train-on (reload trained) 'one_output_per_tree)
+            'last-round-only (reload (train-on (reload three-classes) 'multi_output_tree))))
+    (for* ([(how b) (in-hash boosters)]
+           [output (in-list '(contribs approx-contribs interactions approx-interactions))]
+           [X (in-list (list rows dm))])
+      (with-check-info (['booster how] ['output output])
+        (check-refused 'contract 'predict
+                       (list "the #:output argument of" "multi_output_tree" (format "'~a" output))
+                       (lambda () (predict b X #:output output)))))
+    (for* ([b (in-hash-values boosters)] [output (in-list '(value margin leaf))])
+      (check-equal? (length (predict b dm #:output output)) 4)))
+
+  (test-case "trees of one output have contributions, however they were trained and loaded"
+    (define (sums contributions)
+      (for/list ([row (in-list contributions)])
+        (if (list? (car row)) (sums row) (apply + row))))
+    (define forest
+      (fit #:labels '(0 1 2 0)
+           #:params '((objective . "multi:softprob") (num_class . 3) (num_parallel_tree . 2))))
+    (define one-output (fit #:params '((multi_strategy . multi_output_tree))))
+    (for ([b (in-list (list model three-classes forest linear dart one-output))])
+      (define loaded (model-bytes->booster (booster->model-bytes b)))
+      (for ([sum (in-list (flatten (sums (predict loaded dm #:output 'contribs))))]
+            [margin (in-list (flatten (predict loaded dm #:output 'margin)))])
+        (check-= sum margin 1e-5))))
+
+  (test-case "a booster without a model is reported by the function that was called"
+    (define untrained (booster))
+    (define (check-reported who thunk)
+      (check-exn (regexp (format "^~a: .*0 feature is supplied" who)) thunk))
+    (for ([(who predict-with) (in-hash all-predictors)])
+      (check-reported who (lambda () (predict-with untrained)))
+      (check-reported who (lambda () (predict-with untrained #:base-margin '(1 2 3 4))))
+      (check-reported who (lambda () (predict-with untrained #:iteration-range '(0 . 1)))))
+    (for ([output (in-list '(contribs interactions leaf))])
+      (check-reported 'predict (lambda () (predict untrained dm #:output output))))
+    (check-reported 'predict (lambda () (predict untrained (rows->table rows names))))
+    (check-reported 'booster-config (lambda () (booster-config untrained))))
+
+  (test-case "a damaged best round is reported by the function that was called"
+    (define damaged (booster-slice model 0 2))
+    (booster-set-attr! damaged "best_iteration" "two")
+    (for ([(who predict-with) (in-hash all-predictors)])
+      (check-refused 'read who '("the model's attribute best_iteration is not a round's number" "two")
+                     (lambda () (predict-with damaged #:iteration-range 'best)))))
 
   (test-case "what XGBoost refuses is reported by the function that was called"
     (for ([(who predict-with) (in-hash in-place)])

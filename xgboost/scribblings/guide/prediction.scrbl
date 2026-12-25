@@ -24,12 +24,13 @@ the probabilities of each class.
 
 For large results, @racket[#:as 'f32vector] gives the same numbers in one
 @racket[f32vector?], row by row, and @racket[#:as 'predictions] adds their shape,
-as NumPy has it:
+as NumPy has it. For 150 flowers and three classes that is @racket['(150 3)], and the
+vector has 450 numbers:
 
 @racketblock[
 (define flowers (predict iris-model X #:as 'predictions))
-(predictions-shape flowers)          (code:comment "'(150 3)")
-(predictions-vector flowers)         (code:comment "450 numbers")
+(predictions-shape flowers)
+(predictions-vector flowers)
 ]
 
 @section{Feature names}
@@ -73,7 +74,7 @@ default, @racket['(0 . 0)], means all of them, also after early stopping;
 model's base score:
 
 @racketblock[
-(define start (predict first-model X #:output 'margin #:as 'f32vector))
+(define start (predict first-model X #:output 'margin))
 (predict second-model X #:base-margin start)
 ]
 

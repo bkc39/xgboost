@@ -135,6 +135,23 @@
     (refused contract dmatrix ("the #:base-margin argument of" "6 values for 4 rows")
              (dmatrix rows #:base-margin '(1 2 3 4 5 6))))
 
+  (test-case "base margins in rows"
+    (define (check margin . patterns)
+      (check-refused 'contract 'dmatrix (cons "the #:base-margin argument of" patterns)
+                     (lambda () (dmatrix rows #:base-margin margin)))
+      (check-refused 'contract 'dmatrix-set-base-margin! (cons "the xs argument of" patterns)
+                     (lambda () (dmatrix-set-base-margin! (dmatrix rows) margin))))
+    (check '((1 2) (1 2) (1) (1 2)) "row 2 has 1 values, row 0 has 2")
+    (check (vector '(1) (f32vector 1.0) '(1) (vector 1 2)) "row 3 has 2 values, row 0 has 1")
+    (check '((1 2) (1 2) (1 2)) "3 rows of values for 4 rows")
+    (check '((1 2) (1 2) 1 2) "row 2 is not a list")
+    (check '(() () () ()) "row 0 has no values")
+    (refused read dmatrix ("#:base-margin has a missing value" "row: 1" "output: 0")
+             (dmatrix rows #:base-margin '((1 2) (+nan.0 2) (1 2) (1 2))))
+    (refused read dmatrix-set-base-margin! (#rx"^dmatrix-set-base-margin!: xs has an element that is infinite"
+                                            "row: 3" "output: 1")
+             (dmatrix-set-base-margin! (dmatrix rows) '((1 2) (1 2) (1 2) (1 +inf.0)))))
+
   (test-case "groups"
     (define in-group "the #:group argument of")
     (refused contract dmatrix (in-group "the group sizes sum to 5, but there are 4 rows")
