@@ -180,19 +180,20 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
   `input-contracts`, `query-contracts`, `training-contracts`, `categories`,
-  `category-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`, `booster`, `evaluation`, `callback`, `train`, `folds`,
-  `cv`, `predict`, `persist`, `parameter-table`, `hyperparameters`, `classes`,
-  `estimator-attribute`, `estimator-contracts`, `estimator`, `ranker`. `cv` trains with the
-  loop of `train.rkt`. Every input to `dmatrix`, `train`, `cv`, `predict` and the setters goes through `core/input.rkt`;
-  `core/categories.rkt` codes the categorical columns, and keeps the categories in the
+  `category-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`,
+  `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
+  `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
+  `estimator-contracts`, `estimator`, `ranker`. `cv` trains with the loop of `train.rkt`.
+  Every input to `dmatrix`, `train`, `cv`, `predict` and the setters goes through
+  `core/input.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
   DMatrix struct and in the model's attribute `xgboost-rkt:categories`. The input never
   makes array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
   for columns and for the `xgb_*` functions that take JSON.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost; the tables of the ranker and the forests change
-  some rows of the regressor's or the classifier's. The keywords, the contracts and the check of
-  `#:params` come from it. `core/estimator.rkt` trains with `core/train.rkt`, whose
+  some rows of the regressor's or the classifier's. The keywords, the contracts and the
+  check of `#:params` come from it. `core/estimator.rkt` trains with `core/train.rkt`, whose
   internal `#:who` puts the caller's name in the errors. It predicts in place where
   Python's estimators do, as `dart` rounds otherwise.
   The attribute `xgboost-rkt:estimator` keeps the classes and the missing marker.
