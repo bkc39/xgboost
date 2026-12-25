@@ -153,16 +153,14 @@
     (check-equal? (booster-eval-history (fit #:rounds 2 #:evals '() #:callbacks (list callback)))
                   '()))
 
-  (test-case "a hook's cost does not grow with the rounds"
-    (define (allocated rounds)
-      (define nothing (training-callback #:after-iteration (lambda (_model _round _scores) #f)))
-      (define (bytes-with callbacks)
-        (define start (current-memory-use 'cumulative))
-        (fit #:rounds rounds #:callbacks callbacks)
-        (- (current-memory-use 'cumulative) start))
-      (- (bytes-with (list nothing)) (bytes-with '())))
-    (allocated 10)
-    (check-true (< (allocated 800) (* 8 (allocated 200)))))
+  (test-case "a hook that does nothing adds little to a long training"
+    (define nothing (training-callback #:after-iteration (lambda (_model _round _scores) #f)))
+    (define (allocated callbacks)
+      (define start (current-memory-use 'cumulative))
+      (fit #:rounds 800 #:callbacks callbacks)
+      (- (current-memory-use 'cumulative) start))
+    (define without (allocated '()))
+    (check-true (< (allocated (list nothing)) (* 2 without))))
 
   (test-case "a hook gets the model as it is, and may set its parameters"
     (define seen '())

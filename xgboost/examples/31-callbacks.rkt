@@ -4,7 +4,6 @@
                      racket/base
                      racket/dict
                      racket/list
-                     threading
                      xgboost))
 
 @section[#:tag "ex-callbacks"]{Metrics, callbacks and continuing}

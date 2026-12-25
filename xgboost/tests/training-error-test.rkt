@@ -192,21 +192,21 @@
     (call-with-temporary-directory
      (lambda (dir)
        (for ([kind (in-list kinds)])
-         (define model (model-of kind))
+         (define earlier (model-of kind))
          (define file (build-path dir (string-append kind ".ubj")))
-         (save-model model file)
-         (for* ([from (in-list (list model (booster->model-bytes model) file))]
+         (save-model earlier file)
+         (for* ([from (in-list (list earlier (booster->model-bytes earlier) file))]
                 [new-kind (in-list kinds)])
-           (define (continue)
+           (define (attempt)
              (train dm #:rounds 1 #:from from #:params (params new-kind)))
            (if (equal? kind new-kind)
-               (check-equal? (booster-boosted-rounds (continue)) 3)
+               (check-equal? (booster-boosted-rounds (attempt)) 3)
                (check-refused 'read 'train
                               (list dropped
                                     (format "of #:from: ~s" kind)
                                     (format "of the parameters: ~s" new-kind)
                                     "rounds of #:from: 2")
-                              continue))))))
+                              attempt))))))
     (define unboosted (train dm #:rounds 0 #:verbosity 0))
     (check-equal? (booster-boosted-rounds
                    (train dm #:rounds 1 #:from unboosted #:params (params "dart")))
