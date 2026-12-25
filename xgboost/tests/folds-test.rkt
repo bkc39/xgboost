@@ -82,7 +82,15 @@
     (define data (dmatrix (take rows 11) #:labels '(1 0 1 1 2 0 1 0 0 1 2)))
     (check-equal? (draw data 3 #:shuffle? #f #:stratified? #t)
                   '((0 1 2 4) (3 5 6 10) (7 8 9)))
+    (define four (dmatrix (take rows 4) #:labels '(1 1 1 0)))
+    (check-equal? (draw four 2 #:shuffle? #f #:stratified? #t) '((0 1) (2 3)))
     (check-not-equal? (draw data 3 #:stratified? #t) (draw data 3 #:shuffle? #f #:stratified? #t)))
+
+  (test-case "0.0 and -0.0 are one class"
+    (define (folds-of zero)
+      (define labels (list 0.0 zero 1.0 zero 0.0 1.0 zero 1.0))
+      (draw (dmatrix (take rows 8) #:labels labels) 5 #:stratified? #t))
+    (check-equal? (folds-of -0.0) (folds-of 0.0)))
 
   (test-case "the current random numbers are neither used nor changed"
     (define (folds-and-next seed)

@@ -2,6 +2,7 @@
 
 @(require (for-label racket/base
                      racket/list
+                     racket/match
                      xgboost
                      xgboost/private/demo-utils))
 
@@ -13,6 +14,7 @@ and how many rounds to train.
 
 @chunk[<r32-require>
 (require racket/list
+         racket/match
          xgboost
          xgboost/private/demo-utils)]
 
@@ -48,8 +50,8 @@ judged by the same ones:
   (define results
     (for/list ([depth (in-list '(1 2 3 6))])
       (cons depth (validate depth))))
-  (define best
-    (argmin (lambda (result) (cv-result-best-score (cdr result))) results))]
+  (match-define (cons depth best)
+    (argmin (compose1 cv-result-best-score cdr) results))]
 
 @bold{The model.} The boosters of the folds have not seen all rows. Train one that does,
 with the depth and the number of rounds that were best; rounds count from 0:
@@ -57,9 +59,9 @@ with the depth and the number of rounds that were best; rounds count from 0:
 @chunk[<r32-train>
   (define model
     (train dtrain
-           #:rounds (add1 (cv-result-best-iteration (cdr best)))
+           #:rounds (add1 (cv-result-best-iteration best))
            #:eta 0.05
-           #:max-depth (car best)))]
+           #:max-depth depth))]
 
 The harness @filepath{test/32-cross-validation.rkt} prints the best score of each depth
 and the last rounds of the best one, as a DataFrame of @racket[cv-result->dataframe].
@@ -70,7 +72,7 @@ and the last rounds of the best one, as a DataFrame of @racket[cv-result->datafr
   <r32-cv>
   <r32-choose>
   <r32-train>
-  (values results model))]
+  (values results best model))]
 
 @chunk[<*>
   <r32-require>

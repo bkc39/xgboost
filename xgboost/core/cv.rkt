@@ -6,13 +6,12 @@
 (require (only-in polars dataframe series)
          (only-in racket/dict dict-ref in-dict in-dict-keys)
          (only-in racket/list take-right)
-         (only-in racket/match match-define)
+         (only-in racket/math sqr)
          (only-in threading ~>)
          (prefix-in foreign: "../foreign.rkt")
          (only-in "booster.rkt" booster-best-iteration booster-best-score)
          (only-in "callback.rkt" built-in-callbacks training-callback-after-training)
-         (only-in "dmatrix.rkt" dmatrix)
-         (only-in "evaluation.rkt" log->history metric-names)
+         (only-in "evaluation.rkt" check-same-names log->history)
          (only-in "features.rkt" adopt-features!)
          (only-in "folds.rkt"
                   default-folds
@@ -23,6 +22,7 @@
                   take-part)
          (only-in "input.rkt" subject)
          (only-in "train.rkt"
+                  as-dmatrix
                   log-scores!
                   round-procedures
                   run-rounds!
@@ -41,37 +41,25 @@
 ;; The mean and the standard deviation of the numbers themselves, not of a sample.
 (define (mean+deviation numbers)
   (define center (mean numbers))
-  (define (squared-distance number)
-    (define distance (- number center))
-    (* distance distance))
-  (cons center (~> (map squared-distance numbers) mean sqrt)))
-
-(define (check-same-names round names other-names fold)
-  (unless (equal? names other-names)
-    (raise-arguments-error 'cv
-                           "#:metric-fn, or a callback, gave the folds different metrics"
-                           "metrics of fold 0" names
-                           "fold" fold
-                           "its metrics" other-names
-                           "round" round)))
+  (cons center (~> (map (lambda (number) (sqr (- number center))) numbers) mean sqrt)))
 
 ;; One round's scores of all folds, as those of one booster.
 (define (combine round by-fold)
-  (match-define (cons first-scores others) by-fold)
-  (for ([scores (in-list others)]
-        [fold (in-naturals 1)])
-    (check-same-names round (metric-names first-scores) (metric-names scores) fold))
+  (define first-scores (car by-fold))
+  (for ([scores (in-list by-fold)]
+        [fold (in-naturals)])
+    (check-same-names 'cv round fold first-scores scores))
   (for/list ([(set metrics) (in-dict first-scores)])
     (cons set
           (for/list ([metric (in-dict-keys metrics)])
-            (define scores
+            (define values-by-fold
               (for/list ([scores (in-list by-fold)])
                 (~> scores (dict-ref set) (dict-ref metric))))
-            (cons metric (mean+deviation scores))))))
+            (cons metric (mean+deviation values-by-fold))))))
 
 ;; A log of pairs as Python's keys, each with a number for each round.
-(define (log->scores log)
-  (for*/list ([(set metrics) (in-dict (log->history log))]
+(define (log->scores rounds-log)
+  (for*/list ([(set metrics) (in-dict (log->history rounds-log))]
               [(metric scores) (in-dict metrics)]
               [(statistic of) (in-dict (list (cons "mean" car) (cons "std" cdr)))])
     (cons (string-append set "-" metric "-" statistic) (map of scores))))
@@ -103,22 +91,25 @@
             #:verbosity [verbosity #f])
   (define s (subject 'cv "X" '()))
   (define data
-    (if (foreign:dmatrix? X)
-        X
-        (dmatrix X
-                 #:labels labels
-                 #:weights weights
-                 #:columns columns
-                 #:ncol ncol
-                 #:missing missing
-                 #:subject s)))
+    (as-dmatrix s X
+                #:labels labels
+                #:weights weights
+                #:columns columns
+                #:ncol ncol
+                #:missing missing))
   (define folds
     (make-folds data given-folds
                 #:stratified? stratified?
                 #:shuffle? shuffle?
                 #:random-state random-state))
   (define pairs
-    (training-params params objective eta max-depth num-class eval-metric verbosity))
+    (training-params params
+                     #:objective objective
+                     #:eta eta
+                     #:max-depth max-depth
+                     #:num-class num-class
+                     #:eval-metric eval-metric
+                     #:verbosity verbosity))
   (define-values (models updates scorers)
     (for/lists (_models _updates _scorers) ([fold (in-list folds)])
       (define dtrain (take-part data (fold-train fold)))
@@ -126,13 +117,13 @@
       (define b (foreign:booster-create (list dtrain dtest)))
       (adopt-features! s b dtrain)
       (set-params! b pairs)
-      (define-values (update! scores)
+      (define-values (update! fold-scores)
         (round-procedures 'cv b dtrain (list (cons "train" dtrain) (cons "test" dtest))
                           #:objective-fn objective-fn
                           #:metric-fn metric-fn
                           #:early-stopping-rounds early-stopping-rounds))
-      (values b update! scores)))
-  (define log '())
+      (values b update! fold-scores)))
+  (define rounds-log '())
   ;; XGBoost has one source of random numbers, so the folds take turns, as in Python.
   (define (update-all! round)
     (for ([update! (in-list updates)])
@@ -143,7 +134,7 @@
         (fold-scores round)))
     (for-each log-scores! models by-fold)
     (define combined (combine round by-fold))
-    (set! log (cons combined log))
+    (set! rounds-log (cons combined rounds-log))
     combined)
   (define callbacks
     (append own-callbacks
@@ -160,9 +151,9 @@
                              "#:after-training returned a model; cv has one for each fold"
                              "folds" (length models))))
   (define kept-log
-    (if (and stopped? best (< best (length log)))
-        (take-right log (add1 best))
-        log))
+    (if (and stopped? best (< best (length rounds-log)))
+        (take-right rounds-log (add1 best))
+        rounds-log))
   (cv-result (log->scores kept-log)
              best
              best-score

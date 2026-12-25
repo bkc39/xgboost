@@ -379,6 +379,29 @@
                         #:labels "y" #:weights 'w #:params quiet #:rounds 3)
                     expected)))
 
+  (test-case "the missing value and the columns of the data are those given"
+    (define all (cv data #:params quiet #:rounds 3))
+    (define missing (cv rows #:labels labels #:missing 2.0 #:params quiet #:rounds 3))
+    (check-equal? missing
+                  (cv (dmatrix rows #:labels labels #:missing 2.0) #:params quiet #:rounds 3))
+    (check-not-equal? missing all)
+    (define table (rows->table rows '("a" "b" "c")))
+    (define selected
+      (cv table #:labels labels #:columns '("b" c) #:params quiet #:rounds 3))
+    (check-equal? selected
+                  (cv (dmatrix (map cdr rows) #:labels labels) #:params quiet #:rounds 3))
+    (check-not-equal? selected all))
+
+  (test-case "the number of classes and the verbosity can be keywords"
+    (define data (dmatrix rows #:labels classes))
+    (check-equal? (cv data #:params quiet #:rounds 3 #:objective "multi:softprob" #:num-class 3)
+                  (cv data #:params class-params #:rounds 3))
+    (define (verbosity-after verbosity)
+      (cv data #:rounds 1 #:verbosity verbosity)
+      (regexp-match #rx"\"verbosity\":[0-9]" (xgboost-global-config)))
+    (check-equal? (map verbosity-after '(0 1 0))
+                  '(("\"verbosity\":0") ("\"verbosity\":1") ("\"verbosity\":0"))))
+
   (test-case "the keywords for parameters are those of train"
     (define (scores params)
       (cv-result-scores (cv data #:params params #:rounds 3)))

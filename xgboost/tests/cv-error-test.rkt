@@ -97,6 +97,16 @@
     (refused read cv (splits "query: 1") (given '(4 5 7 8 9 6)))
     (refused read cv (splits "query: 0") (given '((0 1 2) . (4 5 6)))))
 
+  (test-case "ranking data has a weight for each query, or none"
+    (define data (dmatrix rows #:labels '(0 1 0 1 0 1 0 1 0 1) #:group '(5 5) #:weights '(1 2)))
+    (dmatrix-set-group! data '(4 3 3))
+    (refused read cv ("X is ranking data, whose weights" "weights: 2" "queries: 3")
+             (cv data #:verbosity 0))
+    (define by-row (dmatrix rows #:labels '(0 1 0 1 0 1 0 1 0 1) #:weights (range 10)))
+    (dmatrix-set-group! by-row '(4 3 3))
+    (refused read cv ("X is ranking data, whose weights" "weights: 10" "queries: 3")
+             (cv by-row #:verbosity 0)))
+
   (test-case "a query without rows is not a fold"
     (define data (dmatrix rows #:labels '(0 1 0 1 0 1 0 1 0 1) #:group '(5 0 5)))
     (refused read cv ("a fold drawn from the queries has no rows" "fold: 1" "queries: '(1)")

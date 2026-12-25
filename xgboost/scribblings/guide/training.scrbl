@@ -150,8 +150,18 @@ The same @racket[#:random-state] gives the same folds, so parameters can be comp
 ]
 
 Use @racket[#:stratified? #t] for classes of which some are rare. Rows that belong
-together, or follow each other in time, need folds of your own, which
-@racket[#:folds] takes too. See @secref["ex-cross-validation"] for a complete program.
+together, or follow each other in time, need folds of your own. Give the rows to test in
+each fold, or a pair of the rows to train on and those to test. For rows in the order of
+time, train on the earlier ones:
+
+@racketblock[
+(cv dtrain #:folds (list (range 0 20) (range 20 40)))
+(cv dtrain
+    #:folds (list (cons (range 0 20) (range 20 30))
+                  (cons (range 0 30) (range 30 40))))
+]
+
+See @secref["ex-cross-validation"] for a complete program.
 
 @section[#:tag "metric-functions"]{Your own metric}
 

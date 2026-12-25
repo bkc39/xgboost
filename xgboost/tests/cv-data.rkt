@@ -5,6 +5,7 @@
 ;; test-runtime first: it pins OpenMP before the FFI loads.
 (require "../private/test-runtime.rkt" ;; noqa
          (only-in racket/list range)
+         (only-in racket/match match-define)
          (only-in "../main.rkt" dmatrix))
 
 (provide classes
@@ -30,8 +31,9 @@
     (/ (modulo (* i factor) 17) 4.0)))
 (define rows (build-list n row))
 (define (value i)
+  (match-define (list a b _) (row i))
   (define noise (/ (modulo (* i 29) 7) 8.0))
-  (+ (* 2.0 (car (row i))) (- (cadr (row i))) noise))
+  (+ (* 2.0 a) (- b) noise))
 (define labels (build-list n value))
 (define classes (for/list ([i (in-range n)]) (modulo (+ (quotient i 5) (* i i)) 3)))
 (define data (dmatrix rows #:labels labels))

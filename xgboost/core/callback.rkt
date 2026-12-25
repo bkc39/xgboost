@@ -41,6 +41,10 @@
 (define (boosters model)
   (if (list? model) model (list model)))
 
+(define (refuse-folds who message model)
+  (when (list? model)
+    (raise-arguments-error who message "folds" (length model))))
+
 (define (print-scores period)
   (define print-skipped #f)
   (define (before-training _model)
@@ -92,10 +96,10 @@
       [(if (eq? maximize? 'auto) (maximized? metric) maximize?) (> (- score min-delta) best-score)]
       [else (> (- best-score min-delta) score)]))
   (define (before-training model)
-    (when (and save-best? (list? model))
-      (raise-arguments-error 'early-stopping
-                             "#:save-best? is for train; cv has a model for each fold"
-                             "folds" (length model)))
+    (when save-best?
+      (refuse-folds 'early-stopping
+                    "#:save-best? is for train; cv has a model for each fold"
+                    model))
     (when (and save-best? (gblinear? model #:who 'early-stopping))
       (raise-arguments-error
        'early-stopping
@@ -147,10 +151,9 @@
   (define (checkpoint-file round)
     (build-path complete-directory (format "~a_~a.ubj" name (+ earlier-rounds round))))
   (define (before-training model)
-    (when (list? model)
-      (raise-arguments-error 'training-checkpoint
-                             "checkpoints are for train; cv has a model for each fold"
-                             "folds" (length model)))
+    (refuse-folds 'training-checkpoint
+                  "checkpoints are for train; cv has a model for each fold"
+                  model)
     (set! earlier-rounds (booster-boosted-rounds model))
     (set! complete-directory (path->complete-path directory))
     (unless (directory-exists? complete-directory)

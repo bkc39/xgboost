@@ -4,13 +4,12 @@
 ;; taking their rows. Ranking data is divided by query, and a query stays whole.
 
 (require ffi/vector
-         (only-in racket/contract/base the-unsupplied-arg)
          (only-in racket/format ~a ~s)
-         (only-in racket/list argmax check-duplicates split-at)
+         (only-in racket/list argmax check-duplicates group-by list-prefix? range split-at)
          (only-in racket/match match match-define match-lambda)
          (only-in threading ~>)
          (prefix-in foreign: "../foreign.rkt")
-         (only-in "input-contracts.rkt" data-source explained source-rows))
+         (only-in "input-contracts.rkt" data-source explained given source-rows))
 
 (provide (struct-out fold)
          default-folds
@@ -37,10 +36,8 @@
   (- (u32vector-ref bounds (add1 query)) (u32vector-ref bounds query)))
 
 (define (query-rows bounds query)
-  (for/list ([row (in-range (u32vector-ref bounds query) (u32vector-ref bounds (add1 query)))])
-    row))
+  (range (u32vector-ref bounds query) (u32vector-ref bounds (add1 query))))
 
-;; A test list that is given has its rows; a pair, those to train on and to test.
 (define (row-numbers? v)
   (or (list? v) (vector? v)))
 
@@ -72,7 +69,6 @@
        [else #f])]
     [_ "is not a list or vector of the rows to test, or a pair of those to train on and to test"]))
 
-;; Why there cannot be k folds, or #f.
 (define (number-problem k X ncol)
   (define bounds (and (foreign:dmatrix? X) (query-bounds X)))
   (define-values (limit unit)
@@ -100,12 +96,11 @@
 ;; A precondition: #t, or a sentence. The contract of an argument is not that of its
 ;; default.
 (define (folds-agree X ncol folds stratified?)
-  (define stratify? (and stratified? (not (eq? stratified? the-unsupplied-arg))))
   (define default-problem
-    (and (eq? folds the-unsupplied-arg) (number-problem default-folds X ncol)))
+    (and (not (given folds)) (number-problem default-folds X ncol)))
   (cond
     [default-problem (string-append "#:folds is missing: " default-problem)]
-    [(not stratify?) #t]
+    [(not (given stratified?)) #t]
     [(pair? folds) "#:stratified? is for drawing folds, but #:folds has them"]
     [(and (foreign:dmatrix? X) (query-bounds X))
      "#:stratified? is for the classes of rows, but X is ranking data, divided by query"]
@@ -140,30 +135,24 @@
                            "#:stratified? needs a label for each row"
                            "labels" (f32vector-length labels)
                            "rows" n))
-  (define-values (by-class classes)
-    (for/fold ([by-class (hasheqv)]
-               [classes '()])
-              ([label (in-list (f32vector->list labels))]
-               [row (in-naturals)])
-      (unless (and (integer? label) (>= label 0.0))
-        (raise-arguments-error 'cv
-                               "#:stratified? needs labels that are the numbers of classes, from 0"
-                               "label" label
-                               "row" row))
-      (define class (inexact->exact label))
-      (values (hash-update by-class class (lambda (rows) (cons row rows)) '())
-              (if (hash-has-key? by-class class) classes (cons class classes)))))
-  (define (size class)
-    (length (hash-ref by-class class)))
-  (define largest (argmax size (sort (hash-keys by-class) <)))
-  (when (< (size largest) k)
+  (for ([label (in-list (f32vector->list labels))]
+        [row (in-naturals)])
+    (unless (and (integer? label) (>= label 0.0))
+      (raise-arguments-error 'cv
+                             "#:stratified? needs labels that are the numbers of classes, from 0"
+                             "label" label
+                             "row" row)))
+  (define (class-of row)
+    (inexact->exact (f32vector-ref labels row)))
+  (define classes (group-by class-of (range n)))
+  (define largest (argmax length (sort classes < #:key (compose1 class-of car))))
+  (when (< (length largest) k)
     (raise-arguments-error 'cv
                            "#:stratified? needs a class with a row for every fold"
                            "folds" k
-                           "largest class" largest
-                           "its rows" (size largest)))
-  (for/list ([class (in-list (reverse classes))])
-    (reverse (hash-ref by-class class))))
+                           "largest class" (class-of (car largest))
+                           "its rows" (length largest)))
+  classes)
 
 ;; scikit-learn's rule: with the rows sorted by class, the i-th counts for fold i mod k.
 ;; So many rows of each class go to each fold, which is drawn, or in order.
@@ -219,34 +208,30 @@
                              "queries" (part-queries side)))
     drawn))
 
-;; The queries that the rows are, one after another.
 (define (rows->queries rows bounds fold-index)
   (define query-of
     (for*/vector #:length (u32vector-ref bounds (query-count bounds))
                  ([query (in-range (query-count bounds))]
                   [_ (in-range (query-size bounds query))])
       query))
-  (define (refuse query)
-    (raise-arguments-error 'cv
-                           "#:folds has a fold that splits a query, or reorders its rows"
-                           "fold" fold-index
-                           "query" query
-                           "rows of the query" (query-rows bounds query)))
   (let loop ([left (rows->list rows)] [queries '()])
     (match left
       ['() (reverse queries)]
       [(cons row _)
        (define query (vector-ref query-of row))
-       (loop (for/fold ([left left]) ([expected (in-list (query-rows bounds query))])
-               (match left
-                 [(cons next later) #:when (eqv? next expected) later]
-                 [_ (refuse query)]))
-             (cons query queries))])))
+       (define whole (query-rows bounds query))
+       (unless (list-prefix? whole left)
+         (raise-arguments-error 'cv
+                                "#:folds has a fold that splits a query, or reorders its rows"
+                                "fold" fold-index
+                                "query" query
+                                "rows of the query" whole))
+       (loop (list-tail left (length whole)) (cons query queries))])))
 
-(define (read-folds dm given)
+(define (read-folds dm folds)
   (define bounds (query-bounds dm))
   (define n (foreign:dmatrix-rows dm))
-  (for/list ([v (in-list given)]
+  (for/list ([v (in-list folds)]
              [i (in-naturals)])
     (define (->part rows)
       (part rows (and bounds (rows->queries rows bounds i))))
@@ -270,20 +255,26 @@
   (for/list ([f (in-list folds)])
     (part-rows (fold-test f))))
 
+(define (query-weights dm bounds)
+  (define weights (foreign:dmatrix-get-float-info dm "weight"))
+  (define n (f32vector-length weights))
+  (unless (memv n (list 0 (query-count bounds)))
+    (raise-arguments-error 'cv
+                           "X is ranking data, whose weights are not one for each query"
+                           "weights" n
+                           "queries" (query-count bounds)))
+  (and (positive? n) weights))
+
 ;; XGBoost's slice has neither the queries nor their weights.
 (define (take-part dm p)
   (match-define (part rows queries) p)
+  (define bounds (and queries (query-bounds dm)))
+  (define weights (and queries (query-weights dm bounds)))
   (define slice (foreign:dmatrix-slice dm rows #:allow-groups? #t))
   (when queries
-    (define bounds (query-bounds dm))
-    (define weights (foreign:dmatrix-get-float-info dm "weight"))
-    (foreign:dmatrix-set-uint-info!
-     slice
-     "group"
-     (list->u32vector (for/list ([query (in-list queries)]) (query-size bounds query))))
-    (when (= (f32vector-length weights) (query-count bounds))
-      (foreign:dmatrix-set-float-info!
-       slice
-       "weight"
-       (list->f32vector (for/list ([query (in-list queries)]) (f32vector-ref weights query))))))
+    (define sizes (map (lambda (query) (query-size bounds query)) queries))
+    (foreign:dmatrix-set-uint-info! slice "group" (list->u32vector sizes)))
+  (when weights
+    (define own (map (lambda (query) (f32vector-ref weights query)) queries))
+    (foreign:dmatrix-set-float-info! slice "weight" (list->f32vector own)))
   slice)

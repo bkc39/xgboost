@@ -5,7 +5,6 @@
                      racket/base
                      racket/contract
                      racket/dict
-                     (only-in racket/list range)
                      (only-in racket/flonum flvector flvector?)
                      (only-in polars dataframe? series?)
                      "../main.rkt"))
@@ -283,7 +282,8 @@ Returns a fresh DMatrix containing the rows of @racket[dm] selected by
 @racket[indices]. Pass @racket[#:allow-groups? #t] to slice a DMatrix that
 carries ranking group information; the result has neither the groups nor the
 weights of the queries, so set them again. An index outside @racket[dm]'s rows raises
-@racket[exn:fail:contract].
+@racket[exn:fail:contract], and so do weights that are neither one for each row nor one
+for each query.
 }
 
 @defproc[(dmatrix-save-binary! [dm dmatrix?]
@@ -641,13 +641,7 @@ Hessian vectors. Both vectors must have one entry per row of
          cv-result?]{
 Trains a booster for each fold on the rows outside it, and scores all of them after each
 round. The keywords that @racket[train] has mean the same here, but nothing is printed
-unless @racket[verbose-eval] asks for it.
-
-@racketblock[
-(define r
-  (cv houses #:labels "price" #:folds 5 #:rounds 200 #:early-stopping-rounds 20))
-(cv-result->dataframe r)
-(train houses #:labels "price" #:rounds (add1 (cv-result-best-iteration r)))]
+unless @racket[verbose-eval] asks for it. See @secref["cross-validation"] for examples.
 
 With a number of @racket[folds], from 2 to the number of rows, the rows are shuffled and
 divided into parts whose sizes differ by at most one, the larger first. The same
@@ -659,30 +653,31 @@ gives other folds there.
 
 Or give the folds. Each @racketidfont{fold/c} is a list or vector of the rows to test,
 where the others are trained on, or a pair of two: the rows to train on, and those to
-test. The two of a pair may overlap, and repeat rows. For rows in the order of time,
-train on the earlier ones:
-
-@racketblock[
-(cv dtrain #:folds (list (range 0 20) (range 20 40)))
-(cv dtrain
-    #:folds (list (cons (range 0 20) (range 20 30))
-                  (cons (range 0 30) (range 30 40))))]
+test. The two of a pair may overlap, and repeat rows.
 
 A DMatrix has its rows' weights, margins and bounds, and the features' names, types and
 weights, in every fold. Ranking data is divided by query: a number of @racket[folds]
 counts queries, a fold that is given must have whole queries, with their rows in order,
-and @racket[stratified?] is an error. The weights of the queries are kept; Python loses
-them.
+and @racket[stratified?] is an error. The weights of the queries are kept, and must be
+one for each query. Python loses them, and refuses folds that are given for ranking data.
 
 With @racket[early-stopping-rounds], training stops when the mean over the folds of the
 last metric for the held-out rows has not improved for that many rounds. The scores
-after the best round are then left out. If the rounds run out first, or a
-@racket[#:before-iteration] procedure stops, all are kept.
+after the best round are then left out, also when another @racket[#:after-iteration]
+procedure stops first. If the rounds run out, or a @racket[#:before-iteration] procedure
+stops, all are kept. Without early stopping a procedure can stop the training too, and
+all scores are kept; Python raises an error after such a stop.
+
+The metrics of @racket[eval-metric] are added to those of @racket[params], and come after
+them, so its last one decides early stopping if there is no @racket[metric-fn]. Python's
+@tt{metrics} replaces those of the parameters.
 
 A @racket[metric-fn] is called for the rows that each fold trains on and for those that
 it tests, and must give every fold the same names. As in @racket[train], its scores are
 not rounded, and come after XGBoost's own of the same set; Python has those of both sets
 at the end.
+
+Python's @tt{fpreproc} and @tt{show_stdv} have no counterpart.
 
 The folds are trained in turn, round by round. XGBoost has one source of random numbers,
 so with sampled rows or columns, a fold's model is not the one that @racket[train] gives
@@ -698,14 +693,8 @@ for its rows alone. See @secref["reference-callbacks"] for what the
             #:transparent #:omit-constructor]{
 What @racket[cv] returns. The @racket[scores] are an association list from Python's
 names to a number for each round: the mean over the folds, and the standard deviation as
-NumPy computes it.
-
-@racketblock[
-(cv-result-scores r)
-(code:comment "'((\"train-rmse-mean\" 1.88 1.41 ...)")
-(code:comment "  (\"train-rmse-std\" 0.02 0.01 ...)")
-(code:comment "  (\"test-rmse-mean\" 1.93 1.52 ...)")
-(code:comment "  (\"test-rmse-std\" 0.11 0.09 ...))")]
+NumPy computes it. Two such names are @racket["test-rmse-mean"] and
+@racket["test-rmse-std"].
 
 The best round is counted from 0; it and its mean score are @racket[#f] without early
 stopping. The @racket[folds] are the rows tested in each, or the folds that were given,

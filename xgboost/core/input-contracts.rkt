@@ -41,6 +41,7 @@
          feature-names/c
          feature-types/c
          feature-weights/c
+         given
          group/c
          hook/c
          indptr/c

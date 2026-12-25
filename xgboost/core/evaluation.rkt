@@ -18,10 +18,10 @@
 (provide add-scores
          booster-eval-history
          check-same-metrics
+         check-same-names
          eval-history->dataframe
          log->history
          metric-fn-scores
-         metric-names
          parse-scores
          scores->string)
 
@@ -79,6 +79,17 @@
                                "metrics of round 0" before
                                "metrics" after
                                "round" round)))))
+
+(define (check-same-names who round fold first-scores scores)
+  (define first-names (metric-names first-scores))
+  (define names (metric-names scores))
+  (unless (equal? names first-names)
+    (raise-arguments-error who
+                           "#:metric-fn, or a callback, gave the folds different metrics"
+                           "metrics of fold 0" first-names
+                           "fold" fold
+                           "its metrics" names
+                           "round" round)))
 
 (define (log->history log)
   (define (prepend scores history)

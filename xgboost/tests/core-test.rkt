@@ -155,6 +155,20 @@
         (check-equal? (dmatrix-cols loaded) 2))
       (lambda () (when (file-exists? tmp) (delete-file tmp)))))
 
+  (test-case "dmatrix-slice needs a weight for each row or for each query"
+    (define rows (for/list ([i (in-range 6)]) (list (exact->inexact i))))
+    (define (slice-weights dm)
+      (dmatrix-weight (dmatrix-slice dm '(5 0) #:allow-groups? #t)))
+    (define ranked (dmatrix rows #:group '(4 2) #:weights '(1.0 2.0)))
+    (check-equal? (slice-weights ranked) '())
+    (dmatrix-set-group! ranked '(2 2 2))
+    (check-exn #rx"^dmatrix-slice: the weights are neither.*weights: 2.*rows: 6.*queries: 3"
+               (lambda () (slice-weights ranked)))
+    (define weighted (dmatrix rows #:weights '(1.0 2.0 3.0 4.0 5.0 6.0)))
+    (check-equal? (slice-weights weighted) '(6.0 1.0))
+    (dmatrix-set-group! weighted '(4 2))
+    (check-equal? (slice-weights weighted) '(6.0 1.0)))
+
   (test-case "uri->dmatrix loads libsvm with #:format"
     (define tmp (make-temporary-file "xgboost-libsvm-~a.txt"))
     (dynamic-wind

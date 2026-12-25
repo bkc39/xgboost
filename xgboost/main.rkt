@@ -151,13 +151,13 @@
                 [|#:base-margin| (b arg ...)
                  (prediction-margin/c name b (buffer-source rows #f) #:in-place? #t)])))
 
-;; The contract of `train` and of `cv`, whose own options and preconditions may use the
-;; named arguments of those they share.
-(define-syntax-parse-rule (trainer/c name:id
-                                     (X:id labels:id weights:id columns:id ncol:id
-                                           metric-fn:id patience:id)
-                                     (option ...)
-                                     clause ...)
+;; The contract of `train` and of `cv`, whose own options and preconditions may use `X`
+;; and the arguments bound for them here.
+(define-syntax-parse-rule (trainer/c name:id (option ...) clause ...)
+  #:with (X labels weights columns ncol metric-fn early-stopping-rounds)
+  (datum->syntax #'name
+                 '(X |#:labels| |#:weights| |#:columns| |#:ncol|
+                     |#:metric-fn| |#:early-stopping-rounds|))
   (rename-contract
    (->i ([X data-or-dmatrix/c])
         (#:labels [labels (X ncol) (raw-only/c X (row-values/c (data-source X ncol)))]
@@ -174,7 +174,7 @@
          #:num-class [|#:num-class| any/c]
          #:eval-metric [|#:eval-metric|
                         (or/c #f metric-name/c (non-empty-listof metric-name/c))]
-         #:early-stopping-rounds [patience (or/c #f exact-positive-integer?)]
+         #:early-stopping-rounds [early-stopping-rounds (or/c #f exact-positive-integer?)]
          #:maximize? [|#:maximize?| (or/c 'auto boolean?)]
          #:verbose-eval [|#:verbose-eval| (or/c boolean? exact-positive-integer?)]
          #:metric-fn [metric-fn (or/c #f metric-fn/c)]
@@ -301,8 +301,6 @@
                        #:rows (f32vector-length (car columns)))]
   [train
    (trainer/c train
-              (X |#:labels| |#:weights| |#:columns| |#:ncol|
-                 |#:metric-fn| |#:early-stopping-rounds|)
               (#:evals [|#:evals| (X |#:labels| |#:weights| |#:columns|)
                                   (evals/c X |#:labels| |#:weights| |#:columns|)]
                #:from [|#:from| (or/c #f booster? path-string? bytes?)])
@@ -313,8 +311,6 @@
               [result booster?])]
   [cv
    (trainer/c cv
-              (X |#:labels| |#:weights| |#:columns| |#:ncol|
-                 |#:metric-fn| |#:early-stopping-rounds|)
               (#:folds [|#:folds| (X |#:ncol|) (folds/c X |#:ncol|)]
                #:stratified? [|#:stratified?| any/c]
                #:shuffle? [|#:shuffle?| any/c]

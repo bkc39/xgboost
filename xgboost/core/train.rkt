@@ -20,7 +20,8 @@
          "features.rkt"
          "input.rkt")
 
-(provide boost!
+(provide as-dmatrix
+         boost!
          log-scores!
          round-procedures
          run-rounds!
@@ -49,7 +50,13 @@
       (for/list ([metric (in-list metrics)]) (cons 'eval_metric metric))
       (maybe-param 'eval_metric metrics)))
 
-(define (training-params params objective eta max-depth num-class eval-metric verbosity)
+(define (training-params params
+                         #:objective objective
+                         #:eta eta
+                         #:max-depth max-depth
+                         #:num-class num-class
+                         #:eval-metric eval-metric
+                         #:verbosity verbosity)
   (append (params->pairs params)
           (maybe-param 'objective objective)
           (maybe-param 'eta eta)
@@ -62,13 +69,19 @@
   (for ([(key value) (in-dict pairs)])
     (booster-set-param! b key value)))
 
-(define (evaluation-set s data labels weights columns missing)
+(define (as-dmatrix s data
+                    #:labels labels
+                    #:weights weights
+                    #:columns columns
+                    #:ncol [ncol #f]
+                    #:missing missing)
   (if (foreign:dmatrix? data)
       data
       (dmatrix data
                #:labels labels
                #:weights weights
                #:columns columns
+               #:ncol ncol
                #:missing missing
                #:subject s)))
 
@@ -113,9 +126,8 @@
                            "booster of the parameters" new-kind
                            "rounds of #:from" rounds)))
 
-;; Runs the rounds with their hooks, but not those after the training. `model` is what
-;; the hooks get. Without `scores`, a round has none. -> #t if it was stopped after a
-;; round.
+;; Does not call the hooks after the training. -> #t if a hook stopped it after a round,
+;; not before one.
 (define (run-rounds! model rounds callbacks #:update! update! #:scores scores)
   (define (stops? hook round newest)
     (for/fold ([stop? #f]) ([callback (in-list callbacks)])
@@ -151,7 +163,6 @@
        replacement]
       [_ model])))
 
-;; -> the procedures that add a round to `b` and that score it, given the round.
 (define (round-procedures who b dtrain named-sets
                           #:objective-fn objective-fn
                           #:metric-fn metric-fn
@@ -210,15 +221,12 @@
                #:verbosity [verbosity #f])
   (define s (subject 'train "X" '()))
   (define dtrain
-    (if (foreign:dmatrix? X)
-        X
-        (dmatrix X
-                 #:labels labels
-                 #:weights weights
-                 #:columns columns
-                 #:ncol ncol
-                 #:missing missing
-                 #:subject s)))
+    (as-dmatrix s X
+                #:labels labels
+                #:weights weights
+                #:columns columns
+                #:ncol ncol
+                #:missing missing))
   (match-define (list (cons eval-names eval-data) ...) evals) ;; noqa
   (define eval-subjects
     (for/list ([name (in-list eval-names)])
@@ -226,7 +234,11 @@
   (define eval-sets
     (for/list ([set-subject (in-list eval-subjects)]
                [data (in-list eval-data)])
-      (evaluation-set set-subject data labels weights columns missing)))
+      (as-dmatrix set-subject data
+                  #:labels labels
+                  #:weights weights
+                  #:columns columns
+                  #:missing missing)))
   (define b (foreign:booster-create (cons dtrain eval-sets)))
   (when from
     (load-start! b from))
@@ -245,7 +257,13 @@
     (check-width set-subject (foreign:dmatrix-cols dtrain) (foreign:dmatrix-cols dm)
                  #:narrower? #t))
   (define pairs
-    (training-params params objective eta max-depth num-class eval-metric verbosity))
+    (training-params params
+                     #:objective objective
+                     #:eta eta
+                     #:max-depth max-depth
+                     #:num-class num-class
+                     #:eval-metric eval-metric
+                     #:verbosity verbosity))
   (if from
       (call-keeping-rounds b (lambda () (set-params! b pairs)))
       (set-params! b pairs))
