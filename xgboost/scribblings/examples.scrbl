@@ -32,6 +32,8 @@ there.
 @lp-include["../examples/27-get-started.rkt"]
 @lp-include["../examples/30-iris-polars.rkt"]
 @lp-include["../examples/33-categorical.rkt"]
+@lp-include["../examples/34-classifier.rkt"]
+@lp-include["../examples/35-regressor.rkt"]
 
 @; built-in and custom objectives
 @lp-include["../examples/07-robust-regression.rkt"]
