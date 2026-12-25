@@ -3,9 +3,10 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
+           (only-in ffi/vector f32vector->list)
            (only-in racket/dict dict-keys dict-ref in-dict)
            (only-in racket/list first last make-list)
-           (only-in racket/match match match-define match-lambda)
+           (only-in racket/match match-define match-lambda)
            (only-in racket/port with-output-to-string)
            (only-in racket/string string-split)
            rackunit
@@ -18,22 +19,18 @@
            "../main.rkt"
            "python-fixture.rkt")
 
-  (define (fixture->evals fixture)
-    (for/list ([set (in-list '("train" "eval"))])
-      (define field (string->symbol set))
-      (cons set
-            (dmatrix (fixture-ref fixture field 'rows)
-                     #:labels (fixture-ref fixture field 'labels)
-                     #:weights (fixture-weights fixture field)))))
-
-  (define (fixture-params fixture)
-    (map (match-lambda [(list key value) (cons key value)]) (fixture-ref fixture 'params)))
-
-  (define (fit fixture evals rounds #:patience [patience #f])
+  (define (fit fixture evals rounds
+               #:patience [patience #f]
+               #:from [from #f]
+               #:metric-fn [metric-fn #f]
+               #:objective-fn [objective-fn #f]
+               #:callbacks [callbacks '()]
+               #:params [more-params '()])
     (~> evals
         (dict-ref "train")
-        (train #:params (fixture-params fixture) #:rounds rounds #:evals evals
-               #:early-stopping-rounds patience #:verbose-eval #f)))
+        (train #:params (append (fixture-params fixture) more-params) #:rounds rounds #:evals evals
+               #:early-stopping-rounds patience #:from from #:metric-fn metric-fn
+               #:objective-fn objective-fn #:callbacks callbacks #:verbose-eval #f)))
 
   ;; '(("train" "rmse" 1.9 1.5 ...) ...), as the fixtures have it.
   (define (history->rows history)
@@ -103,16 +100,42 @@
                         (for/list ([row (in-list history)] #:when (equal? (first row) set))
                           (match-define (list* _ metric scores) row)
                           (cons metric (list-ref scores round))))))
-              ((training-callback-after-iteration printing) #f round (list by-set)))
+              ((training-callback-after-iteration printing) #f round by-set))
             ((training-callback-after-training printing) #f)))
         (string-split "\n")))
 
-  ;; An untrained model with the attributes that Python wrote.
+  ;; The scores, and the predictions for "eval", of the training in `field`.
+  (define (check-trained name fixture field booster evals)
+    (check-history name (fixture-ref fixture field 'history) (booster-eval-history booster))
+    (check-false (python-difference (string-append name " eval")
+                                    (fixture-ref fixture field 'predictions 'eval)
+                                    (predict booster (dict-ref evals "eval")))))
+
+  (define (check-best name fixture field booster)
+    (check-equal? (booster-best-iteration booster) (fixture-value fixture field 'best-iteration))
+    (check-false (python-difference (string-append name " best score")
+                                    (fixture-ref fixture field 'best-score)
+                                    (list (booster-best-score booster)))))
+
   (define (python-booster iteration score)
     (define b (booster))
     (booster-set-attr! b "best_iteration" iteration)
     (booster-set-attr! b "best_score" score)
     b)
+
+  (define (check-continued name fixture field params)
+    (define what (format "~a ~a" name field))
+    (define evals (fixture->evals fixture))
+    (define earlier
+      (fit fixture evals (fixture-value fixture field 'earlier-rounds) #:params params))
+    (for ([from (in-list (list earlier (booster->model-bytes earlier)))])
+      (define booster
+        (fit fixture evals (fixture-value fixture field 'rounds)
+             #:from from
+             #:params params
+             #:patience (fixture-value fixture field 'patience)))
+      (check-trained what fixture field booster evals)
+      (check-best what fixture field booster)))
 
   (define (check-fixture name)
     (define fixture (read-fixture name))
@@ -171,6 +194,9 @@
       (check-equal? (list (booster-best-score read-back))
                     (fixture-ref fixture 'early-stopping 'best-score)))
 
+    (test-case (string-append name ": continuing with early stopping equals Python's")
+      (check-continued name fixture 'continued '()))
+
     (test-case (string-append name ": cross-validation scores equal Python's")
       (check-scores (string-append name " cv")
                     (fixture-ref fixture 'cv 'scores)
@@ -181,6 +207,58 @@
                     (cross-validate fixture (table-rounds stopped)))))
 
   (for-each check-fixture fixture-names)
+
+  (define (label-errors predictions dm)
+    (define errors
+      (for/list ([prediction (in-list (f32vector->list predictions))] [label (in-list (dmatrix-label dm))])
+        (abs (- prediction label))))
+    (list (cons "brier" (mean (map (λ (error) (* error error)) errors)))
+          (cons "worst" (apply max errors))))
+
+  (test-case "two custom metrics give Python's scores and stop where it does"
+    (for ([name (in-list '("regression" "binary"))])
+      (define fixture (read-fixture name))
+      (define what (string-append name " with custom metrics"))
+      (define booster
+        (fit fixture (fixture->evals fixture) (fixture-value fixture 'custom-metric 'rounds)
+             #:patience (fixture-value fixture 'custom-metric 'patience)
+             #:metric-fn label-errors))
+      (check-history what (fixture-ref fixture 'custom-metric 'history)
+                     (booster-eval-history booster))
+      (check-best what fixture 'custom-metric booster)))
+
+  (test-case "with a custom objective the metric gets the margins that Python's gets"
+    (define fixture (read-fixture "binary"))
+    (define evals (fixture->evals fixture))
+    (define (margin-range margins _dm)
+      (define all (f32vector->list margins))
+      (list (cons "lowest" (apply min all)) (cons "highest" (apply max all))))
+    (define booster
+      (fit fixture evals (fixture-value fixture 'custom-objective 'rounds)
+           #:objective-fn logistic-loss #:metric-fn margin-range))
+    (check-trained "binary with a custom objective" fixture 'custom-objective booster evals))
+
+  (test-case "a dart round of several classes drops trees once, as Python's does"
+    (define fixture (read-fixture "multiclass-softprob"))
+    (define evals (fixture->evals fixture))
+    (define booster
+      (fit fixture evals (fixture-value fixture 'dart-objective 'rounds)
+           #:objective-fn softmax-loss
+           #:params (fixture-params (fixture-ref fixture 'dart-objective))))
+    (check-trained "softprob with dart" fixture 'dart-objective booster evals))
+
+  (test-case "scheduled learning rates give Python's scores and predictions"
+    (define fixture (read-fixture "regression"))
+    (define evals (fixture->evals fixture))
+    (define rates (fixture-ref fixture 'learning-rates 'rates))
+    (define booster
+      (fit fixture evals (length rates) #:callbacks (list (learning-rate-scheduler rates))))
+    (check-trained "regression with learning rates" fixture 'learning-rates booster evals))
+
+  (test-case "continuing on sampled rows draws those that Python draws"
+    (define fixture (read-fixture "regression"))
+    (check-continued "regression" fixture 'continued-sampled
+                     (fixture-params (fixture-ref fixture 'continued-sampled))))
 
   (test-case "an input has missing values"
     (define (missing? fixture set)

@@ -1,18 +1,26 @@
 #lang racket/base
 
-(require (only-in racket/format ~a)
+;; test-runtime first: it pins OpenMP before the FFI loads.
+(require "../private/test-runtime.rkt" ;; noqa
+         (only-in ffi/vector f32vector->list f32vector-length f32vector-ref)
+         (only-in racket/format ~a)
          (only-in racket/list flatten)
-         (only-in racket/match match)
+         (only-in racket/match match match-lambda)
          (only-in racket/path path-has-extension?)
          racket/runtime-path
-         (only-in threading ~>))
+         (only-in threading ~>)
+         (only-in "../main.rkt" dmatrix dmatrix-label dmatrix-rows dmatrix-weight))
 
-(provide fixture-names
+(provide fixture->evals
+         fixture-names
+         fixture-params
          fixture-ref
          fixture-value
          fixture-weights
+         logistic-loss
          python-difference
-         read-fixture)
+         read-fixture
+         softmax-loss)
 
 (define-runtime-path fixtures "python")
 
@@ -37,6 +45,38 @@
 (define (fixture-value fixture . path)
   (match (apply fixture-ref fixture path)
     [(list value) value]))
+
+(define (fixture->evals fixture)
+  (for/list ([set (in-list '("train" "eval"))])
+    (define field (string->symbol set))
+    (cons set
+          (dmatrix (fixture-ref fixture field 'rows)
+                   #:labels (fixture-ref fixture field 'labels)
+                   #:weights (fixture-weights fixture field)))))
+
+(define (fixture-params fixture)
+  (map (match-lambda [(list key value) (cons key value)]) (fixture-ref fixture 'params)))
+
+(define (logistic-loss margins dm)
+  (for/lists (_gradient _hessian)
+             ([margin (in-list (f32vector->list margins))]
+              [label (in-list (dmatrix-label dm))]
+              [weight (in-list (dmatrix-weight dm))])
+    (define probability (/ 1.0 (+ 1.0 (exp (- margin)))))
+    (values (* weight (- probability label))
+            (* weight probability (- 1.0 probability)))))
+
+(define (softmax-loss margins dm)
+  (define classes (quotient (f32vector-length margins) (dmatrix-rows dm)))
+  (define (exponential row class)
+    (exp (f32vector-ref margins (+ (* row classes) class))))
+  (for*/lists (_gradient _hessian)
+              ([(label row) (in-indexed (dmatrix-label dm))]
+               [total (in-value (for/sum ([class (in-range classes)]) (exponential row class)))]
+               [class (in-range classes)])
+    (define probability (/ (exponential row class) total))
+    (values (- probability (if (= class label) 1.0 0.0))
+            (* 2.0 probability (- 1.0 probability)))))
 
 (define (matches? expected actual tolerance)
   (or (eqv? expected actual)

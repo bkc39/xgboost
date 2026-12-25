@@ -38,6 +38,7 @@ there.
 @lp-include["../examples/09-poisson-bikes.rkt"]
 @lp-include["../examples/10-aft-survival.rkt"]
 @lp-include["../examples/23-custom-objective.rkt"]
+@lp-include["../examples/31-callbacks.rkt"]
 
 @; model IO and persistence
 @lp-include["../examples/03-save-load.rkt"]

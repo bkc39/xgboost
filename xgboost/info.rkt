@@ -26,7 +26,9 @@
 (define pre-install-collection "private/install-xgboost-native.rkt")
 
 (define test-timeouts
-  '(("tests/core-test.rkt" 300)
+  '(("tests/callback-test.rkt" 300)
+    ("tests/continue-test.rkt" 300)
+    ("tests/core-test.rkt" 300)
     ("tests/cuda-driver-test.rkt" 300)
     ("tests/cuda-test.rkt" 300)
     ("tests/feature-names-test.rkt" 300)
@@ -38,7 +40,9 @@
     ("tests/input-error-test.rkt" 300)
     ("tests/input-test.rkt" 300)
     ("tests/keyword-test.rkt" 300)
+    ("tests/metric-fn-test.rkt" 300)
     ("tests/native-test.rkt" 300)
     ("tests/python-test.rkt" 300)
+    ("tests/training-error-test.rkt" 300)
     ("tests/training-test.rkt" 300)
     ("private/lifetime-test.rkt" 300)))

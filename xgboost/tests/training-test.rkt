@@ -19,9 +19,7 @@
            (only-in threading ~>)
            (only-in "../core/callback.rkt"
                     built-in-callbacks
-                    early-stopping
                     print-scores
-                    training-callback
                     training-callback-after-iteration
                     training-callback-after-training
                     training-callback-before-training)
@@ -189,7 +187,7 @@
     (for ([sequence (in-list (fixture-ref fixture 'sequences))])
       (match-define (list metric maximize? patience min-delta scores rounds best-round best-score)
         sequence)
-      (define model (booster))
+      (define model (train dtrain #:rounds 0))
       (define stopping
         (early-stopping #:rounds patience #:maximize? maximize? #:min-delta min-delta))
       ;; Twice: a callback begins anew with each training.
@@ -198,8 +196,8 @@
         (define stop
           (for/first ([score (in-list scores)]
                       [round (in-naturals)]
-                      #:when (let ([log `((("valid" (,metric . ,score))))])
-                               (eq? ((training-callback-after-iteration stopping) model round log)
+                      #:when (let ([scores `(("valid" (,metric . ,score)))])
+                               (eq? ((training-callback-after-iteration stopping) model round scores)
                                     #t)))
             (add1 round)))
         (with-check-info (['sequence sequence])
@@ -213,13 +211,13 @@
       (define (note! . event)
         (set! events (cons event events)))
       (define (recorder name stops-in)
-        (define ((hook kind) _model round _log)
+        (define ((hook kind) _model round _scores)
           (note! name kind round)
           (eq? kind stops-in))
-        (training-callback (lambda (_model) (note! name 'before-training))
-                           (hook 'before)
-                           (hook 'after)
-                           (lambda (_model) (note! name 'after-training))))
+        (training-callback #:before-training (lambda (_model) (note! name 'before-training))
+                           #:before-iteration (hook 'before)
+                           #:after-iteration (hook 'after)
+                           #:after-training (lambda (_model) (note! name 'after-training))))
       (boost! (booster)
               3
               (list (recorder 'first stopping-hook) (recorder 'second #f))
@@ -238,7 +236,7 @@
                     (first after-training) (second after-training))))
 
   (test-case "scores are printed before early stopping sees them"
-    (define model (booster))
+    (define model (train dtrain #:rounds 0))
     (define best-when-printed 'nothing-printed)
     (define port
       (make-output-port 'scores
@@ -311,7 +309,7 @@
     (define (print-with hook . arguments)
       (with-output-to-string (lambda () (apply (hook printing) model arguments))))
     (define (print-round round)
-      (print-with training-callback-after-iteration round (list (constant-scores round))))
+      (print-with training-callback-after-iteration round (constant-scores round)))
     (print-with training-callback-before-training)
     (check-equal? (print-round 1) "")
     (print-with training-callback-before-training)

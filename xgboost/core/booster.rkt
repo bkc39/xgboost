@@ -1,26 +1,28 @@
 #lang racket/base
 
 ;; High-level Booster inspection: shape queries, lifecycle (slice / reset),
-;; attributes, the training's scores, feature names/types, JSON config, model
-;; dumps, and feature importance scores.
+;; parameters, attributes, the best round, feature names/types, JSON config,
+;; model dumps, and feature importance scores.
 
-(require (only-in racket/math infinite? nan?)
+(require (only-in racket/match match-define)
+         (only-in racket/math infinite? nan?)
+         (only-in racket/string string-replace)
          (prefix-in foreign: "../foreign.rkt")
-         (only-in "../foreign/booster/inspect.rkt" string->score)
-         (only-in "../foreign/structs.rkt" booster-impl-history))
+         (only-in "../foreign/booster/inspect.rkt" string->score))
 
 (provide booster-num-feature
          booster-boosted-rounds
          booster-reset!
          booster-slice
+         booster-set-param!
          booster-set-attr!
          booster-attr
          booster-attr-names
          booster-delete-attr!
-         booster-eval-history
          booster-best-iteration
          booster-best-score
          booster-set-best!
+         booster-kind
          gblinear?
          score->string
          booster-set-feature-names!
@@ -44,6 +46,28 @@
 (define (booster-slice b begin-layer end-layer [step 1])
   (foreign:booster-slice b begin-layer end-layer step))
 
+(define (param-key->string k)
+  (cond
+    [(string? k) k]
+    [(symbol? k) (string-replace (symbol->string k) "-" "_")]
+    [(keyword? k) (string-replace (keyword->string k) "-" "_")]
+    [else (format "~a" k)]))
+
+(define (param-value->string v)
+  (cond
+    [(string? v) v]
+    [(symbol? v) (symbol->string v)]
+    [(keyword? v) (keyword->string v)]
+    [(boolean? v) (if v "true" "false")]
+    [(exact-integer? v) (number->string v)]
+    [(real? v) (number->string (real->double-flonum v))]
+    [else (format "~a" v)]))
+
+(define (booster-set-param! b key value)
+  (foreign:booster-set-param! b
+                              (param-key->string key)
+                              (param-value->string value)))
+
 (define (booster-set-attr! b key value)
   (foreign:booster-set-attr! b key value))
 
@@ -55,8 +79,6 @@
 
 (define (booster-delete-attr! b key)
   (foreign:booster-delete-attr! b key))
-
-(define booster-eval-history booster-impl-history)
 
 ;; The best round and its score are attributes, spelled as Python's, so that
 ;; either language reads them from a saved model.
@@ -106,10 +128,14 @@
 (define (booster-config b)
   (foreign:booster-save-json-config b))
 
-;; XGBoost escapes the quotes in a string of its config, so only the parameter
-;; itself matches.
+;; "gbtree", "dart" or "gblinear". XGBoost escapes the quotes in a string of its
+;; config, so only the parameter itself matches.
+(define (booster-kind b)
+  (match-define (list _ kind) (regexp-match #rx"\"booster\":\"([a-z]+)\"" (booster-config b)))
+  kind)
+
 (define (gblinear? b)
-  (regexp-match? #rx"\"booster\":\"gblinear\"" (booster-config b)))
+  (equal? (booster-kind b) "gblinear"))
 
 (define (booster-set-config! b cfg)
   (foreign:booster-load-json-config! b cfg))

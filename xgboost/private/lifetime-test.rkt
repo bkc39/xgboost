@@ -11,6 +11,7 @@
            (prefix-in ffi: "../foreign.rkt")
            (only-in "../foreign/array-interface.rkt" pinned-buffer-count)
            "../main.rkt"
+           (only-in "../tests/fixtures.rkt" call-with-temporary-directory)
            "../tests/input-kinds.rkt")
 
   (define (force-gc!)
@@ -112,6 +113,55 @@
     (force-gc!)
     (check-equal? (pinned-buffer-count) baseline)
     (check-equal? (count weak-box-value matrices) 0))
+
+  (test-case "training with callbacks gives back its models and DMatrices, also when it fails"
+    (define rows '((1.0 2.0) (2.0 1.0) (3.0 0.5) (0.5 3.0)))
+    (define ys '(3.0 5.0 6.0 2.0))
+    (define objects '())
+    (define (note! v)
+      (set! objects (cons (make-weak-box v) objects)))
+    (define (note-scores! model _round scores)
+      (note! scores)
+      (note! (booster-eval-history model)))
+    ;; The callbacks stay reachable after every training, as a caller may keep them.
+    (define (callbacks-with dir)
+      (list (training-callback #:before-training note! #:after-iteration note-scores!)
+            (early-stopping #:rounds 2 #:save-best? #t)
+            (learning-rate-scheduler (lambda (_round) 0.2))
+            (training-checkpoint dir #:interval 2)))
+    (define (failing _model round _scores)
+      (when (= round 2)
+        (raise 'failed)))
+    (define (cycle callbacks)
+      (define dtrain (dmatrix rows #:labels ys))
+      (define deval (dmatrix rows #:labels (reverse ys)))
+      (note! dtrain)
+      (note! deval)
+      (define (fit from)
+        (define (metric-fn predictions dm)
+          (note! dm)
+          (cons "first" (f32vector-ref predictions 0)))
+        (train dtrain #:rounds 4 #:evals (list (cons "eval" deval)) #:from from
+               #:metric-fn metric-fn #:callbacks callbacks
+               #:verbose-eval #f #:verbosity 0))
+      (define model (fit #f))
+      (note! model)
+      (note! (fit model)))
+    (force-gc!)
+    (define baseline (pinned-buffer-count))
+    (call-with-temporary-directory
+     (lambda (dir)
+       (define callbacks (callbacks-with dir))
+       (define failing-callbacks
+         (append callbacks (list (training-callback #:before-iteration failing))))
+       (for ([_ (in-range 20)])
+         (cycle callbacks)
+         (check-equal? (with-handlers ([symbol? values]) (cycle failing-callbacks)) 'failed))
+       (force-gc!)
+       (check-equal? (pinned-buffer-count) baseline)
+       (check-true (> (length objects) 400))
+       (check-equal? (count weak-box-value objects) 0)
+       (check-equal? (length callbacks) 4))))
 
   ;; In KiB.
   (define (memory key)
