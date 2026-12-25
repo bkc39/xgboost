@@ -20,18 +20,14 @@ jobs:
           version: '9.0'
           variant: 'CS'
           distribution: 'full'
-      - name: Install polars and datasets-core (xgboost requires them for label phase)
-        # xgboost reads their DataFrames and tables, so resolving the `xgboost`
-        # collection for the label phase needs both installed.
-        run: raco pkg install --auto --batch --no-docs polars datasets-core
-      - name: Render Scribble docs
-        # The literate Examples chapter cross-references the `xgboost` collection
-        # by name (`(for-label xgboost)`, and `(require xgboost)` inside the woven
-        # example code). Put the repo root on PLTCOLLECTS so that name resolves to
-        # ./xgboost without installing the package — rendering only needs the
-        # bindings for label phase, not the native library.
+      - name: Install the checkout
+        # The user guide runs its examples, so it needs the native library.
+        run: scripts/install-checkout.sh
+      - name: Build the manual as the package server does, and run the README
+        run: scripts/docs-gate.sh
+      - name: Render the uploaded copy
         run: |
-          PLTCOLLECTS="$GITHUB_WORKSPACE:" raco scribble --html \
+          raco scribble --html \
             --dest _site \
             ++xref-in setup/xref load-collections-xref \
             --redirect-main https://docs.racket-lang.org/ \
