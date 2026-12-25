@@ -341,13 +341,13 @@
 
   (test-case "a dart model predicts in place, as Python's classes"
     (define dart '((booster . dart) (rate_drop . 1) (nthread . 1)))
-    (define regressor (xgb-regressor-fit X numbers #:n-estimators 12 #:params dart))
-    (define b (booster-of regressor))
-    (check-equal? (xgb-regressor-predict regressor X-test) (inplace-predict b X-test))
-    (check-not-equal? (xgb-regressor-predict regressor X-test) (predict b X-test))
-    (define classifier (xgb-classifier-fit X labels #:n-estimators 12 #:params dart))
-    (check-equal? (xgb-classifier-predict-proba classifier X-test)
-                  (inplace-predict (booster-of classifier) X-test)))
+    (define numeric (xgb-regressor-fit X numbers #:n-estimators 12 #:params dart))
+    (define b (booster-of numeric))
+    (check-equal? (xgb-regressor-predict numeric X-test) (inplace-predict b X-test))
+    (check-not-equal? (xgb-regressor-predict numeric X-test) (predict b X-test))
+    (define labelled (xgb-classifier-fit X labels #:n-estimators 12 #:params dart))
+    (check-equal? (xgb-classifier-predict-proba labelled X-test)
+                  (inplace-predict (booster-of labelled) X-test)))
 
   (test-case "a slice before the best round predicts with all its rounds"
     (define b (booster-of (fit-stopping)))

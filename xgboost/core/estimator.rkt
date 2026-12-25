@@ -46,24 +46,24 @@
          (only-in "predict.rkt" inplace-predict predict)
          (only-in "train.rkt" evals-subject train))
 
-(provide booster->xgb-classifier-result
+(provide (rename-out [estimator-result-booster xgb-classifier-result-booster]
+                     [estimator-result-booster xgb-regressor-result-booster]
+                     [estimator-result-feature-importances xgb-classifier-result-feature-importances]
+                     [estimator-result-feature-importances xgb-regressor-result-feature-importances]
+                     [estimator-result-n-features-in xgb-classifier-result-n-features-in]
+                     [estimator-result-n-features-in xgb-regressor-result-n-features-in])
+         booster->xgb-classifier-result
          booster->xgb-regressor-result
          sent-params
          xgb-classifier-fit
          xgb-classifier-params ;; noqa
          xgb-classifier-predict
          xgb-classifier-predict-proba
-         xgb-classifier-result-booster
          xgb-classifier-result-classes
-         xgb-classifier-result-feature-importances
-         xgb-classifier-result-n-features-in
          xgb-classifier-result?
          xgb-regressor-fit
          xgb-regressor-params ;; noqa
          xgb-regressor-predict
-         xgb-regressor-result-booster
-         xgb-regressor-result-feature-importances
-         xgb-regressor-result-n-features-in
          xgb-regressor-result?)
 
 ;; missing: the marker that the model was fitted with, a flonum. To print one asks nothing of
@@ -85,21 +85,6 @@
     (fprintf port "#<xgb-classifier-result: ~a, ~a>"
              (features-text result)
              (counted (length classes) "class" "classes"))))
-
-(define-syntax-parse-rule (define-accessors booster:id n-features-in:id importances:id)
-  (begin
-    (define booster estimator-result-booster)
-    (define n-features-in estimator-result-n-features-in)
-    (define (importances result)
-      (feature-importances 'importances result))))
-
-(define-accessors xgb-regressor-result-booster
-  xgb-regressor-result-n-features-in
-  xgb-regressor-result-feature-importances)
-
-(define-accessors xgb-classifier-result-booster
-  xgb-classifier-result-n-features-in
-  xgb-classifier-result-feature-importances)
 
 (define-with-parameters regressor-parameters (xgb-regressor-params) hyperparameters
   hyperparameters)
@@ -279,7 +264,8 @@
 ;; As Python's `feature_importances_`: a share of the total for each feature, or for a
 ;; gblinear model of several classes a list of them. The scores leave out features without
 ;; one, and are asked for by place, as a feature may have any name.
-(define (feature-importances who result)
+(define (estimator-result-feature-importances result)
+  (define who 'feature-importances)
   (match-define (estimator-result b features _) result)
   (define names
     (for/list ([i (in-range features)])

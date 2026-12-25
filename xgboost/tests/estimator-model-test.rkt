@@ -110,6 +110,7 @@
              (go-on b (mark X -999) -999))
     (refused read train (sentence "#:missing: +nan.0" "of the fit: -999.0") (go-on marked X))
     (refused read train (sentence "#:missing: 0") (go-on (booster->model-bytes marked) X 0))
+    (check-equal? (booster-boosted-rounds (go-on b X)) 8)
     ;; XGBoost has the marker as a float32.
     (define tenth (booster-of (xgb-regressor-fit X numbers #:missing 0.1 #:params quiet)))
     (check-equal? (booster-boosted-rounds (go-on tenth X (flsingle 0.1))) 8)
