@@ -16,6 +16,7 @@
            (only-in racket/set list->seteq)
            rackunit
            (only-in syntax/parse/define define-syntax-parse-rule)
+           (only-in threading ~>)
            "../main.rkt"
            "categorical-table.rkt"
            "estimator-data.rkt"
@@ -192,7 +193,14 @@
       "this is for a fit, as xgb-regressor-fit; leave out n-estimators and each #f")
     (define set-but-one
       (xgb-regressor-params #:n-jobs 1 #:learning-rate 1 #:reg-alpha 0 #:reg-lambda 1))
-    (for ([params (in-list (list (xgb-regressor-params) (xgb-classifier-params) set-but-one))])
+    (define all-set
+      (xgb-regressor-params #:params set-but-one
+                            #:max-depth 1 #:min-child-weight 1 #:gamma 0 #:subsample 1
+                            #:colsample-bytree 1 #:colsample-bynode 1
+                            #:tree-method "hist" #:device "cpu"))
+    (check-false (memv #f (hash-values all-set)))
+    (for ([params (in-list (list (xgb-regressor-params) (xgb-classifier-params) set-but-one all-set
+                                 (hash-remove set-but-one 'n-jobs)))])
       (refused contract train ("the #:params argument of" sentence)
                (train rows #:labels ys #:params params))
       (refused contract cv ("the #:params argument of" sentence)
@@ -200,9 +208,13 @@
     ;; What XGBoost reads, or does not ask for.
     (define (trained-rounds params)
       (booster-boosted-rounds (train rows #:labels ys #:rounds 2 #:params params)))
-    (define linear (hash-set* set-but-one 'device "cpu" 'booster "gblinear" 'verbosity 0))
+    (define linear
+      (~> set-but-one
+          (hash-remove 'n-estimators)
+          (hash-set* 'device "cpu" 'booster "gblinear" 'verbosity 0)))
     (check-equal? (trained-rounds linear) 2)
     (check-equal? (trained-rounds (hasheq 'n-estimators 5 'max_depth 1 'verbosity 0)) 2)
+    (check-equal? (trained-rounds (hasheq 'n-jobs 1 'max-depth 1 'verbosity 0)) 2)
     (check-equal? (trained-rounds (hasheq 'validate_parameters #f 'verbosity 0)) 2))
 
   (test-case "a regressor has no ranking objective"

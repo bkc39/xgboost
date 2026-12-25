@@ -142,12 +142,15 @@
       (ormap param-problem (params->pairs params))
       "expected a hash or an association list"))
 
-;; XGBoost refuses #f for each of these keys, whatever the booster.
+;; A hash with both of the first keys is one of `xgb-regressor-params` and the like, for which
+;; the number of trees of a forest, or of rounds, would be lost. XGBoost refuses #f for each of
+;; the others, whatever the booster.
 (define (fit-params-problem params)
   (and (hash? params)
        (hash-has-key? params 'n-estimators)
-       (ormap (lambda (key) (not (hash-ref params key #t)))
-              '(device learning-rate n-jobs reg-alpha reg-lambda))
+       (or (hash-has-key? params 'n-jobs)
+           (ormap (lambda (key) (not (hash-ref params key #t)))
+                  '(device learning-rate reg-alpha reg-lambda)))
        "this is for a fit, as xgb-regressor-fit; leave out n-estimators and each #f"))
 
 (define params/c

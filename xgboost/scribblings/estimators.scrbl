@@ -326,7 +326,8 @@ the forest. There is one round, so early stopping is an error.}
          (and/c hash-eq? immutable?)])]{
 The hyperparameters of a fit with these arguments, by name. The keywords are those of the
 fit from @racket[#:n-estimators] on. The hash is for the @racket[#:params] of the fits, not
-for that of @racket[train] and @racket[cv]: XGBoost has no @racket[#f] for a default. It has
+for that of @racket[train] and @racket[cv], which refuse it: XGBoost has no @racket[#f] for a
+default, and takes the number of rounds or trees elsewhere. It has
 every hyperparameter, so a fit of another kind would not use its own defaults.
 
 @racketblock[
