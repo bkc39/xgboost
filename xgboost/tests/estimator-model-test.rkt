@@ -21,16 +21,6 @@
 
   (define key "xgboost-rkt:estimator")
 
-  (define (copies b)
-    (call-with-temporary-directory
-     (lambda (dir)
-       (append (for/list ([name (in-list '("model.ubj" "model.json"))])
-                 (define file (build-path dir name))
-                 (save-model b file)
-                 (load-model file))
-               (list (bytes->booster (booster->bytes b))
-                     (model-bytes->booster (booster->model-bytes b)))))))
-
   (define (mark rows marker)
     (for/list ([row (in-list rows)])
       (for/list ([x (in-list row)]) (if (eqv? x +nan.0) marker x))))
@@ -193,6 +183,7 @@
           (cons "an unknown type" (with-classes #:type "float" classes))
           (cons "an unknown kind" (hash-set fields 'kind "classifiers"))
           (cons "a regressor with classes" (hash-set fields 'kind "regressor"))
+          (cons "a ranker with classes" (hash-set fields 'kind "ranker"))
           (cons "a regressor with classes that are no classes"
                 (~> fields (hash-set 'kind "regressor") (hash-set 'classes 5)))
           (list "a list" 1)))

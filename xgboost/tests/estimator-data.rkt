@@ -1,16 +1,23 @@
 #lang racket/base
 
 ;; A small problem of three classes for the tests of the estimators, with a missing value
-;; in some of its rows, and what they ask of a result of either estimator.
+;; in some of its rows, and what they ask of a result of any estimator.
 
-(require (only-in racket/dict dict-ref)
-         (only-in racket/match match-define match-lambda)
-         "../main.rkt")
+(require (only-in json string->jsexpr)
+         (only-in racket/dict dict-ref)
+         (only-in racket/list append*)
+         (only-in racket/match match match-define match-lambda)
+         rackunit
+         (only-in threading ~>)
+         "../main.rkt"
+         (only-in "fixtures.rkt" call-with-temporary-directory))
 
 (provide X
          X-test
          booster-of
+         check-configured
          classes
+         copies
          labels
          numbers
          numbers-test
@@ -54,7 +61,40 @@
 (define booster-of
   (match-lambda
     [(? xgb-regressor-result? result) (xgb-regressor-result-booster result)]
+    [(? xgb-ranker-result? result) (xgb-ranker-result-booster result)]
     [result (xgb-classifier-result-booster result)]))
+
+;; The model `b` in each form that it is kept in, loaded again.
+(define (copies b)
+  (call-with-temporary-directory
+   (lambda (dir)
+     (append (for/list ([name (in-list '("model.ubj" "model.json"))])
+               (define file (build-path dir name))
+               (save-model b file)
+               (load-model file))
+             (list (bytes->booster (booster->bytes b))
+                   (model-bytes->booster (booster->model-bytes b)))))))
+
+;; Every value in the JSON of a configuration that has the name `key`.
+(define (config-values config key)
+  (match config
+    [(? hash?)
+     (for*/list ([(own-key value) (in-hash config)]
+                 [found (in-list (if (eq? own-key key) (list value) (config-values value key)))])
+       found)]
+    [(? list?) (append* (map (lambda (part) (config-values part key)) config))]
+    [_ '()]))
+
+(define (configured result key)
+  (match (~> result booster-of booster-config string->jsexpr (config-values key))
+    [(cons (? string? value) _) (or (string->number value) value)]
+    [_ #f]))
+
+(define-check (check-configured result key expected)
+  (define value (configured result key))
+  (unless (if (number? expected) (< (abs (- value expected)) 1e-6) (equal? value expected))
+    (with-check-info (['parameter key] ['value value] ['expected expected])
+      (fail-check))))
 
 ;; The numbers that a result predicts: the probabilities of a classifier.
 (define (predict-with result data)
