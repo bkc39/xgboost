@@ -11,18 +11,28 @@
          fixture-ref
          fixture-value
          fixture-weights
+         prediction-fixture-names
          python-difference
-         read-fixture)
+         read-fixture
+         read-prediction-fixture)
 
 (define-runtime-path fixtures "python")
 
-(define fixture-names
-  (for/list ([file (in-list (directory-list fixtures))]
+(define prediction-fixtures (build-path fixtures "predictions"))
+
+(define (names-in directory)
+  (for/list ([file (in-list (directory-list directory))]
              #:when (path-has-extension? file #".rktd"))
     (~> file (path-replace-extension #"") path->string)))
 
-(define (read-fixture name)
-  (call-with-input-file* (build-path fixtures (string-append name ".rktd")) read))
+(define ((reader directory) name)
+  (call-with-input-file* (build-path directory (string-append name ".rktd")) read))
+
+(define fixture-names (names-in fixtures))
+(define prediction-fixture-names (names-in prediction-fixtures))
+
+(define read-fixture (reader fixtures))
+(define read-prediction-fixture (reader prediction-fixtures))
 
 (define (fixture-ref fixture . path)
   (for/fold ([fields fixture]) ([key (in-list path)])

@@ -4,7 +4,8 @@
 ;; attributes, the training's scores, feature names/types, JSON config, model
 ;; dumps, and feature importance scores.
 
-(require (only-in racket/math infinite? nan?)
+(require (only-in json string->jsexpr)
+         (only-in racket/math infinite? nan?)
          (prefix-in foreign: "../foreign.rkt")
          (only-in "../foreign/booster/inspect.rkt" string->score)
          (only-in "../foreign/structs.rkt" booster-impl-history))
@@ -21,6 +22,8 @@
          booster-best-iteration
          booster-best-score
          booster-set-best!
+         booster-outputs
+         dart?
          gblinear?
          score->string
          booster-set-feature-names!
@@ -110,6 +113,16 @@
 ;; itself matches.
 (define (gblinear? b)
   (regexp-match? #rx"\"booster\":\"gblinear\"" (booster-config b)))
+
+(define (dart? b)
+  (regexp-match? #rx"\"booster\":\"dart\"" (booster-config b)))
+
+;; The numbers that the margin of a row has.
+(define (booster-outputs b)
+  (define learner (hash-ref (string->jsexpr (booster-config b)) 'learner))
+  (define parameters (hash-ref learner 'learner_model_param))
+  (for/fold ([outputs 1]) ([key (in-list '(num_class num_target))])
+    (max outputs (string->number (hash-ref parameters key)))))
 
 (define (booster-set-config! b cfg)
   (foreign:booster-load-json-config! b cfg))

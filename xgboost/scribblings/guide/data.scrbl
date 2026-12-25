@@ -68,7 +68,7 @@ columns:
  @item{@racket[#:labels] and @racket[#:weights] are the target and importance of
   each row.}
  @item{@racket[#:base-margin] is the raw score to start from, such as the
-  @racket['margin] prediction of another model.}
+  @racket['margin] prediction of another model, @racket[#:as 'f32vector].}
  @item{@racket[#:group] or @racket[#:qid] says which rows belong to a query: see
   @secref["ranking"].}
  @item{@racket[#:label-lower-bound] and @racket[#:label-upper-bound] are the

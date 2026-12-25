@@ -49,9 +49,8 @@ straight off the @tech{DataFrame}: @racket[dmatrix], @racket[train], and
 The upstream Python snippet passes @racket["binary:logistic"] to an
 @tt{XGBClassifier} on this three-class problem --- a quirk that works only
 because scikit-learn relabels internally. We use @racket["multi:softprob"] with
-@racket[#:num-class] @racket[3] instead, which returns a per-row probability
-vector (a flat list of @racket[length] @tt{3·N}) you reduce with @racket[argmax]
-to a class.
+@racket[#:num-class] @racket[3] instead, which returns a list of three
+probabilities for each row; the class is the @racket[argmax] of them.
 
 A complete, runnable, assertion-backed version --- including a reproducible
 train/test split and a Parquet round-trip --- is the @secref["ex-iris-polars"]

@@ -113,6 +113,21 @@
     (check-equal? (pinned-buffer-count) baseline)
     (check-equal? (count weak-box-value matrices) 0))
 
+  (test-case "in-place predictions with a base margin give back their buffers"
+    (define rows '((1.0 2.0 0.5) (2.0 1.0 0.5) (3.0 1.0 2.0)))
+    (define model (train rows #:labels '(1.0 2.0 3.0) #:rounds 1 #:verbosity 0))
+    (define-values (indptr indices entries) (rows->csr rows))
+    (define columns (rows->columns rows))
+    (define margin '(0.5 1.5 2.5))
+    (force-gc!)
+    (define baseline (pinned-buffer-count))
+    (for ([_ (in-range 100)])
+      (inplace-predict model rows #:base-margin margin)
+      (inplace-predict-csr model indptr indices entries 3 #:base-margin margin)
+      (inplace-predict-columns model columns #:base-margin margin))
+    (force-gc!)
+    (check-equal? (pinned-buffer-count) baseline))
+
   ;; In KiB.
   (define (memory key)
     (for/first ([line (in-list (file->lines "/proc/self/status"))]

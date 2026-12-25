@@ -8,7 +8,7 @@
            ffi/vector
            racket/file
            (only-in racket/flonum flvector)
-           (only-in racket/list first second last)
+           (only-in racket/list first last make-list second)
            rackunit
            (prefix-in ffi: "../foreign.rkt")
            "../foreign/raw.rkt"
@@ -78,7 +78,7 @@
     (for ([p (in-list (predict b dm))])
       (check-true (<= 0.0 p 1.0))))
 
-  (test-case "multiclass softprob returns rows * classes predictions"
+  (test-case "multi:softprob gives each row its probabilities"
     (define dm
       (dmatrix '((0 0) (0 1) (1 0) (3 3) (3 4) (4 3))
                #:labels '(0 0 0 1 1 1)))
@@ -89,7 +89,10 @@
                      #:eta 0.2
                      #:verbosity 0
                      #:rounds 5))
-    (check-equal? (length (predict b dm)) 12))
+    (define probabilities (predict b dm))
+    (check-equal? (map length probabilities) (make-list 6 2))
+    (for ([row (in-list probabilities)])
+      (check-= (apply + row) 1.0 1e-6)))
 
   (test-case "save and load model"
     (define dm (dmatrix '((1) (2) (3) (4)) #:labels '(1 2 3 4)))

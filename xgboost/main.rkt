@@ -98,28 +98,51 @@
 (define output/c
   (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
 
-;; The contract of a function that predicts from the arguments `arg ...`.
-(define-syntax-parse-rule (predictor/c name:expr output/c:expr ([arg:id arg/c:expr ...+] ...)
+(define (prediction-result/c as)
+  (case as
+    [(f32vector) f32vector?]
+    [(predictions) predictions?]
+    [else list?]))
+
+;; The contract of a function that predicts with the booster `b` from the
+;; arguments `arg ...`.
+(define-syntax-parse-rule (predictor/c name:expr output/c:expr
+                                       ([b:id b/c:expr] [arg:id arg/c:expr ...+] ...)
                                        (option ...)
                                        precondition ...)
   (rename-contract
-   (->i ([b booster?] [arg arg/c ...] ...)
+   (->i ([b b/c] [arg arg/c ...] ...)
         (option ...
+         #:validate-features? [|#:validate-features?| any/c]
          #:output [|#:output| output/c]
-         #:iteration-end [|#:iteration-end| (b) (iteration-end/c b)]
-         #:as [|#:as| (or/c 'list 'f32vector)])
+         #:iteration-range [|#:iteration-range| (b |#:output|) (iteration-range/c b |#:output|)]
+         #:as [|#:as| (or/c 'list 'f32vector 'predictions)])
         precondition ...
-        [result (or/c (listof real?) f32vector?)])
+        [result (|#:as|) (prediction-result/c |#:as|)])
    name))
 
-(define (data-predictor/c name X/c output/c)
-  (predictor/c name output/c ([X X/c])
+(define (data-predictor/c name X/c output/c #:in-place? in-place?)
+  (predictor/c name output/c ([b booster?] [X X/c])
                (#:ncol [|#:ncol| (X) (raw-only/c X (ncol/c X))]
                 #:columns [|#:columns| (X) (raw-only/c X (columns/c X))]
                 #:missing [|#:missing| (X) (raw-only/c X missing/c)]
-                #:validate-features? [|#:validate-features?| any/c])
-               #:pre/desc (X |#:ncol| |#:columns|)
-               (input-agrees (data-source X |#:ncol| |#:columns|))))
+                #:base-margin
+                [|#:base-margin| (b X |#:ncol|)
+                 (raw-only/c X (prediction-margin/c b (data-source X |#:ncol|)
+                                                    #:in-place? in-place?))])
+               #:pre/desc (X |#:ncol| |#:columns| |#:base-margin|)
+               (input-agrees (data-source X |#:ncol| |#:columns|)
+                             #:named `(("#:base-margin" . ,|#:base-margin|)))))
+
+;; The contract of a function that predicts in place from buffers; `rows` may use
+;; every `arg`.
+(define-syntax-parse-rule (buffer-predictor/c name:expr ([arg:id arg/c:expr ...+] ...)
+                                              #:rows rows:expr)
+  (predictor/c name inplace-output/c ([b booster?] [arg arg/c ...] ...)
+               (#:missing [|#:missing| missing/c]
+                #:base-margin
+                [|#:base-margin| (b arg ...)
+                 (prediction-margin/c b (buffer-source rows #f) #:in-place? #t)])))
 
 (provide
  (contract-out
@@ -222,17 +245,18 @@
          #:feature-names (or/c #f (listof string?))
          #:config (or/c #f string?))
         (hash/c symbol? any/c))]
-  [inplace-predict (data-predictor/c 'inplace-predict data/c inplace-output/c)]
+  [inplace-predict
+   (data-predictor/c 'inplace-predict data/c inplace-output/c #:in-place? #t)]
   [inplace-predict-csr
-   (predictor/c 'inplace-predict-csr inplace-output/c
-                ([indptr indptr/c] [indices u32vector?]
-                 [values (indices) (entries/c indices)]
-                 [ncol exact-positive-integer?])
-                (#:missing [|#:missing| missing/c]))]
+   (buffer-predictor/c 'inplace-predict-csr
+                       ([indptr indptr/c] [indices u32vector?]
+                        [values (indices) (entries/c indices)]
+                        [ncol exact-positive-integer?])
+                       #:rows (sub1 (u64vector-length indptr)))]
   [inplace-predict-columns
-   (predictor/c 'inplace-predict-columns inplace-output/c
-                ([columns f32-columns/c])
-                (#:missing [|#:missing| missing/c]))]
+   (buffer-predictor/c 'inplace-predict-columns
+                       ([columns f32-columns/c])
+                       #:rows (f32vector-length (car columns)))]
   [train
    (rename-contract
     (->i ([X data-or-dmatrix/c])
@@ -270,7 +294,8 @@
    (-> booster? exact-integer? dmatrix? numbers/c numbers/c void?)]
   [booster->bytes (-> booster? bytes?)]
   [bytes->booster (-> bytes? booster?)]
-  [predict (data-predictor/c 'predict data-or-dmatrix/c output/c)]
+  [predict (data-predictor/c 'predict data-or-dmatrix/c output/c #:in-place? #f)]
+  [struct predictions ([vector f32vector?] [shape (listof exact-nonnegative-integer?)])]
   [save-model (-> booster? path-string? void?)]
   [load-model (-> path-string? booster?)]
   [booster (-> booster?)]

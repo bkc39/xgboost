@@ -119,8 +119,10 @@ racket scripts/release/build.rkt dist && scripts/release/test-install.sh dist
 `xgboost/tests/python/*.rktd` holds inputs, weights (`binary`), parameters,
 predictions, scores by round, lines as Python prints them, the best iteration with
 its attributes, and `xgb.cv` output with its folds, as Python XGBoost gives them.
-`python-test.rkt` compares every file there. `python/other/` holds results of
-another shape: `stopping.rktd` has scripted scores, and where Python's early stopping
+`python-test.rkt` compares every file there. `python/predictions/` holds a small
+model's training data, and the shape and values of each of its outputs, of ranges of
+its rounds and from a base margin, for `prediction-shape-test.rkt`. `python/other/`
+holds results of another shape: `stopping.rktd` has scripted scores, and where Python's early stopping
 ends them, for `training-test.rkt`. No test or CI job needs Python. The files ship in
 the package, as every test does. To write them again, from the repository root on
 x86_64-linux:

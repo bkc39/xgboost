@@ -17,7 +17,12 @@
          (only-in racket/list check-duplicates)
          (only-in racket/match match match-define match-lambda)
          (only-in "../foreign.rkt" dmatrix-cols dmatrix-rows dmatrix?)
-         (only-in "booster.rkt" booster-best-iteration booster-boosted-rounds gblinear?)
+         (only-in "booster.rkt"
+                  booster-best-iteration
+                  booster-boosted-rounds
+                  booster-outputs
+                  dart?
+                  gblinear?)
          "input.rkt")
 
 (provide base-margin/c
@@ -38,12 +43,13 @@
          group/c
          indptr/c
          input-agrees
-         iteration-end/c
+         iteration-range/c
          metric-name/c
          missing/c
          ncol/c
          numbers/c
          params/c
+         prediction-margin/c
          raw-only/c
          row-values/c
          training-input-agrees
@@ -387,21 +393,56 @@
   (flat-named-contract 'eval-history/c
                        (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
 
-(define (best-round-problem b best)
-  (define last-round (sub1 (booster-boosted-rounds b)))
-  (and (< best last-round)
-       (gblinear? b)
-       (~a "a gblinear model has only its last round, " last-round ", and its best is " best
-           "; without #:iteration-end it predicts with the last")))
+;; The number of outputs is asked for last: it takes the model's whole configuration.
+(define (prediction-margin/c b src #:in-place? in-place?)
+  (define (margin-problem v)
+    (cond
+      [(and in-place? (dart? b))
+       (string-append "a dart model takes no base margin in place; "
+                      "give it to dmatrix, and that DMatrix to predict")]
+      [(and (column-name? v) (column-problem (source-names src) v))]
+      [(not (or (column-name? v) (numbers? v))) (row-values-problem src v)]
+      [(not (source-rows src)) #f]
+      [else
+       (define rows (source-rows src))
+       (define n (if (column-name? v) rows (numbers-length v)))
+       (define outputs (booster-outputs b))
+       (define needed (* rows outputs))
+       (and (not (= n needed))
+            (~a n " values for " rows " rows of " outputs (if (= outputs 1) " output" " outputs")
+                ", which need " needed))]))
+  (explained 'base-margin/c (lambda (v) (and v (margin-problem v)))))
 
-(define (iteration-end/c b)
-  (explained '(or/c exact-nonnegative-integer? 'best)
-             (lambda (end)
-               (cond
-                 [(exact-nonnegative-integer? end) #f]
-                 [(not (eq? end 'best)) "expected a number of rounds, or 'best"]
-                 [(booster-best-iteration b) => (lambda (best) (best-round-problem b best))]
-                 [else "the model was not trained with early stopping, so it has no best round"]))))
+(define (range-problem b output begin end)
+  (define rounds (booster-boosted-rounds b))
+  (define last (if (zero? end) rounds end))
+  (cond
+    [(or (>= begin rounds) (> last rounds))
+     (~a "the model has " rounds (if (= rounds 1) " round" " rounds"))]
+    [(>= begin last) (~a "the range has no rounds; the model has " rounds)]
+    [(and (positive? begin) (memq output rounds-from-0))
+     (~a "#:output '" output " needs a range that begins at 0; "
+         "for later rounds, use booster-slice")]
+    [(and (< (- last begin) rounds) (gblinear? b))
+     (~a "a gblinear model has only its last round, " (sub1 rounds)
+         "; without #:iteration-range it predicts with that")]
+    [else #f]))
+
+(define rounds-from-0
+  '(contribs approx-contribs interactions approx-interactions leaf))
+
+(define (iteration-range/c b output)
+  (explained '(or/c (cons/c exact-nonnegative-integer? exact-nonnegative-integer?) 'best)
+             (match-lambda
+               ['(0 . 0) #f]
+               [(cons (? exact-nonnegative-integer? begin) (? exact-nonnegative-integer? end))
+                (range-problem b output begin end)]
+               ['best
+                (define best (booster-best-iteration b))
+                (if best
+                    (range-problem b output 0 (add1 best))
+                    "the model was not trained with early stopping, so it has no best round")]
+               [_ "expected a pair of the first round and the one after the last, or 'best"])))
 
 (define (param-problem entry)
   (match entry

@@ -4,7 +4,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in racket/dict dict-keys dict-ref in-dict)
-           (only-in racket/list first last make-list)
+           (only-in racket/list first flatten last make-list)
            (only-in racket/match match match-define match-lambda)
            (only-in racket/port with-output-to-string)
            (only-in racket/string string-split)
@@ -128,7 +128,7 @@
         (check-false (python-difference
                       (string-append name " " set)
                       (fixture-ref fixture 'training 'predictions (string->symbol set))
-                      (predict booster matrix))))
+                      (flatten (predict booster matrix)))))
       (check-history name (fixture-ref fixture 'training 'history) (booster-eval-history booster)))
 
     (test-case (string-append name ": printed scores are Python's")
@@ -151,10 +151,10 @@
                                       (list (booster-best-score booster))))
       (check-false (python-difference (string-append name " eval at the best iteration")
                                       (stopping 'predictions 'eval-best-iteration)
-                                      (predict booster deval #:iteration-end 'best)))
+                                      (flatten (predict booster deval #:iteration-range 'best))))
       (check-false (python-difference (string-append name " eval after all rounds")
                                       (stopping 'predictions 'eval-all-rounds)
-                                      (predict booster deval))))
+                                      (flatten (predict booster deval)))))
 
     (test-case (string-append name ": the best round's attributes are Python's")
       (define attributes (fixture-ref fixture 'early-stopping 'attributes))

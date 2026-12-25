@@ -10,7 +10,12 @@
          ffi/vector
          (only-in racket/match match-define)
          syntax/parse/define
-         (prefix-in foreign: "../foreign.rkt")
+         (prefix-in foreign:
+                    (except-in "../foreign.rkt" dmatrix-create-from-csc dmatrix-create-from-csr))
+         (prefix-in foreign:
+                    (only-in "../foreign/dmatrix/create.rkt"
+                             dmatrix-create-from-csc
+                             dmatrix-create-from-csr))
          "input.rkt")
 
 (provide dense->dmatrix
@@ -125,12 +130,14 @@
 (define-constructor (csr->dmatrix indptr indices values ncol #:missing [missing +nan.0])
   #:subject (s "values")
   (check-values s values missing)
-  (foreign:dmatrix-create-from-csr indptr indices values ncol (missing->flonum missing)))
+  (foreign:dmatrix-create-from-csr indptr indices values ncol (missing->flonum missing)
+                                   #:who (subject-who s)))
 
 (define-constructor (csc->dmatrix indptr indices values nrow #:missing [missing +nan.0])
   #:subject (s "values")
   (check-values s values missing)
-  (foreign:dmatrix-create-from-csc indptr indices values nrow (missing->flonum missing)))
+  (foreign:dmatrix-create-from-csc indptr indices values nrow (missing->flonum missing)
+                                   #:who (subject-who s)))
 
 (define-constructor (columns->dmatrix columns #:missing [missing +nan.0])
   #:subject (s "columns")

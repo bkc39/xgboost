@@ -45,17 +45,17 @@
            #:rounds 1))
 
   (test-case "csr->dmatrix refuses malformed input"
-    (check-refused 'dmatrix-create-from-csr
+    (check-refused 'csr->dmatrix
                    (lambda (indptr indices data)
                      (csr->dmatrix indptr indices data 2))))
 
   (test-case "csc->dmatrix refuses malformed input"
-    (check-refused 'dmatrix-create-from-csc
+    (check-refused 'csc->dmatrix
                    (lambda (indptr indices data)
                      (csc->dmatrix indptr indices data 2))))
 
   (test-case "inplace-predict-csr refuses malformed input"
-    (check-refused 'booster-predict-from-csr
+    (check-refused 'inplace-predict-csr
                    (lambda (indptr indices data)
                      (inplace-predict-csr booster indptr indices data 2))))
 
@@ -97,6 +97,8 @@
     (define csc
       (csc->dmatrix (u64vector 0 0 2 2) (u32vector 0 1) (f32vector 1.0 2.0) 2))
     (check-equal? (list (dmatrix-rows csc) (dmatrix-cols csc)) '(2 3))
+    (define no-rows (csc->dmatrix (u64vector 0 0 0) (u32vector) (f32vector) 0))
+    (check-equal? (list (dmatrix-rows no-rows) (dmatrix-cols no-rows)) '(0 2))
     (check-equal? (dmatrix-rows (csr->dmatrix (u64vector 0) (u32vector) (f32vector) 2))
                   0)
     (check-equal? (dmatrix-rows (csr->dmatrix (u64vector 0 0) (u32vector) (f32vector) 2))
