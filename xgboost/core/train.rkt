@@ -215,7 +215,7 @@
                           #:early-stopping-rounds early-stopping-rounds)
   (define (update! round)
     (when (zero? round)
-      (check-queries who b dtrain #:own-objective? (and objective-fn #t)))
+      (check-queries who b dtrain #:own-objective? objective-fn))
     (cond
       [objective-fn
        (define-values (preds _shape)

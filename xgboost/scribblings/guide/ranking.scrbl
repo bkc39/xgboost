@@ -98,8 +98,7 @@ each row as columns:
                   #:early-stopping-rounds 10))
 ]
 
-With the queries, the scores are divided by them. The place of the best document in each
-is then:
+The scores come by query, so the place of the best document in each is:
 
 @racketblock[
 (map (lambda (scores) (index-of scores (apply max scores)))

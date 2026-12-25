@@ -194,8 +194,8 @@ second.}
          xgb-ranker-result?]{
 Trains a ranker, as Python's @tt{XGBRanker}. The rows of a query are together.
 @racket[group] has the number of rows of each query, or @racket[qid] the query of each row,
-as ids that ascend, integers from 0 to 4294967295; one of them is needed. @racket[qid] may be the name of a column of
-@racket[X], which is then not a feature.
+as ids that ascend, integers from 0 to 4294967295; one of them is needed. @racket[qid] may
+be the name of a column of @racket[X], which is then not a feature.
 
 @racketblock[
 (define fit (xgb-ranker-fit table "grade" #:qid "month"))
@@ -328,8 +328,8 @@ the forest. There is one round, so early stopping is an error.}
 The hyperparameters of a fit with these arguments, by name. The keywords are those of the
 fit from @racket[#:n-estimators] on. The hash is for the @racket[#:params] of the fits, not
 for that of @racket[train] and @racket[cv], which refuse it: XGBoost has no @racket[#f] for a
-default, and takes the number of rounds or trees elsewhere. It has
-every hyperparameter, so a fit of another kind would not use its own defaults.
+default, and takes the number of rounds or trees elsewhere. It has every hyperparameter, so
+a fit of another kind would not use its own defaults.
 
 @racketblock[
 (define params (xgb-regressor-params #:learning-rate 0.1 #:max-depth 3))
@@ -439,9 +439,8 @@ needs a DMatrix with the queries; raw data has none, and is an error:
 (train (dmatrix X #:labels y #:group sizes)
        #:from (xgb-ranker-result-booster ranker))]
 
-What was missing
-for a DMatrix is not known: there the attribute stays, and is wrong if the DMatrix had
-another marker. Nor does Python change the attribute: after
+What was missing for a DMatrix is not known: there the attribute stays, and is wrong if the
+DMatrix had another marker. Nor does Python change the attribute: after
 @racketidfont{set_attr(**other.attributes())} the model has the classes and the marker of
 the other, and after more training there it keeps its own. Remove an attribute that is
 wrong; the classes are then the integers from 0, and NaN is missing:
