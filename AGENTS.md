@@ -126,9 +126,12 @@ training data, and the shape and values of each of its outputs, of ranges of its
 and from a base margin, for `prediction-shape-test.rkt`. `python/categorical/` holds
 tables with text and integer categories, as columns, and what Python predicts for them
 from pandas categoricals, for `categorical-test.rkt`, with its `xgb.cv` output, for
-`categorical-cv-test.rkt`. `python/other/` holds results of another shape:
+`categorical-cv-test.rkt`. `python/estimators/` holds what `XGBRegressor` and
+`XGBClassifier` are given, what they give to `train`, and their predictions, scores and
+importances, for `estimator-python-test.rkt`. `python/other/` holds results of another shape:
 `stopping.rktd` has scripted scores, and where Python's early stopping ends them, for
-`training-test.rkt`, and `ranking.rktd` has `xgb.cv` output for folds of whole queries.
+`training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries, and
+`estimator-defaults.rktd` has what the estimators give to `train` without arguments.
 No test or CI job needs Python. The files ship in the package, as every test does. To
 write them again, from the repository root on x86_64-linux:
 
@@ -174,12 +177,19 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
   `input-contracts`, `categories`, `category-contracts`, `prediction-contracts`,
   `features`, `global`, `dmatrix`, `booster`, `evaluation`, `callback`, `train`, `folds`,
-  `cv`, `predict`, `persist`. `cv` trains with the loop of `train.rkt`. Every input to
+  `cv`, `predict`, `persist`, `parameter-table`, `hyperparameters`, `classes`,
+  `estimator-attribute`, `estimator-contracts`, `estimator`. `cv` trains with the loop of `train.rkt`. Every input to
   `dmatrix`, `train`, `cv`, `predict` and the setters goes through `core/input.rkt`;
   `core/categories.rkt` codes the categorical columns, and keeps the categories in the
   DMatrix struct and in the model's attribute `xgboost-rkt:categories`. The input never
   makes array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
   for columns and for the `xgb_*` functions that take JSON.
+- `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
+  re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
+  default, contract and names in XGBoost. The keywords, the contracts and the check of
+  `#:params` come from it. `core/estimator.rkt` trains with `core/train.rkt`, whose
+  internal `#:who` puts the caller's name in the errors.
+  The attribute `xgboost-rkt:estimator` keeps the classes and the missing marker.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,

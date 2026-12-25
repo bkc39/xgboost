@@ -435,6 +435,8 @@ Quantile cuts only exist after at least one round of @racket["tree_method"]
 results.
 }
 
+@include-section["estimators.scrbl"]
+
 @section{Training}
 
 @defproc[(booster? [v any/c]) boolean?]{
