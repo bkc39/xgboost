@@ -30,6 +30,7 @@
                   flvector?
                   in-flvector)
          (only-in racket/math infinite? nan?)
+         (only-in racket/performance-hint define-inline)
          (only-in "../foreign/scan.rkt" f32vector-infinity-index))
 
 (provide (struct-out dense)
@@ -331,7 +332,7 @@
       (cells->f32vector s cells accept)))
 
 ;; Why the number of a cell, or #f where it has none, is not accepted, or #f.
-(define (number-problem x accept)
+(define-inline (number-problem x accept)
   (cond
     [(not x) not-real]
     [(and (nan? x) (not (eq? accept 'any))) "has a missing value"]
