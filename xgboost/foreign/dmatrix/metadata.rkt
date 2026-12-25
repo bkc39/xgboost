@@ -17,26 +17,37 @@
          dmatrix-get-uint-info
          dmatrix-get-feature-info)
 
-;; Counted before the call: a log callback may use `h` before the call returns.
-(define (count-margin-change! h field)
-  (when (equal? field "base_margin")
-    (set-dmatrix-impl-margin-changes! h (add1 (dmatrix-impl-margin-changes h)))))
+;; Other threads may use `h` at any time.  After the first count one may still find
+;; the old margin, and before the second one may already find the new.
+(define (set-info! who h field raw data)
+  (define (count!)
+    (when (equal? field "base_margin")
+      (set-dmatrix-impl-margin-changes! h (add1 (dmatrix-impl-margin-changes h))))
+    ((current-pointer-window-hook)))
+  (xgb-check who
+             (begin
+               (count!)
+               (begin0 (raw h field data)
+                       ((current-pointer-window-hook))
+                       (count!)))))
 
 (define (dmatrix-set-float-info! h field vals)
-  (count-margin-change! h field)
-  (xgb-check 'dmatrix-set-float-info!
-             (xgb-dmatrix-set-float-info/raw h field vals)))
+  (set-info! 'dmatrix-set-float-info! h field xgb-dmatrix-set-float-info/raw vals))
 
 (define (dmatrix-set-uint-info! h field vals)
-  (count-margin-change! h field)
   (with-array-interfaces ([vals-json (u32-array-interface vals)])
-    (xgb-check 'dmatrix-set-uint-info!
-               (xgb-dmatrix-set-info-from-interface/raw h field vals-json))))
+    (set-info! 'dmatrix-set-uint-info!
+               h
+               field
+               xgb-dmatrix-set-info-from-interface/raw
+               vals-json)))
 
 (define (dmatrix-set-info-from-interface! h field data-json)
-  (count-margin-change! h field)
-  (xgb-check 'dmatrix-set-info-from-interface!
-             (xgb-dmatrix-set-info-from-interface/raw h field data-json)))
+  (set-info! 'dmatrix-set-info-from-interface!
+             h
+             field
+             xgb-dmatrix-set-info-from-interface/raw
+             data-json))
 
 (define (dmatrix-set-feature-info! h field vals)
   (xgb-check 'dmatrix-set-feature-info!

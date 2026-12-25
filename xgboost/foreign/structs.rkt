@@ -16,12 +16,11 @@
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
 ;;             in a struct field pins their lifetime to ours, no global
-;;             retention table required.  `kept` has a `kept` for each
-;;             DMatrix that the booster has used, which it holds weakly: the
-;;             count above as it was then, and the `round` of the booster when
-;;             it last predicted from all its rounds, or 'part.  Its own `round`
-;;             goes up when such predictions are out of date.  `widths` has the
-;;             number of values for a row by output.
+;;             retention table required.  `margins` has the count above as it
+;;             was when the booster last used a DMatrix, which it keeps weakly.
+;;             `widths` has the number of values for a row by output.
+;;             `for-training` has weak boxes of the DMatrix and the thread if the
+;;             last use of the booster was a prediction for training, or is #f.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -49,7 +48,6 @@
          wrap-dmatrix
          dmatrix-free!
          (struct-out booster-impl)
-         (struct-out kept)
          booster?
          booster-handle
          booster-cache
@@ -85,10 +83,7 @@
                (begin0 (xgb-dmatrix-free/raw h)
                        (set-cpointer-tag! h 'DMatrix-freed)))))
 
-(struct kept (margin-changes round) #:mutable)
-
-(struct booster-impl (handle cache kept widths [round #:auto #:mutable])
-  #:auto-value 0
+(struct booster-impl (handle cache margins widths [for-training #:auto #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write

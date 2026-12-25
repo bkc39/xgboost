@@ -13,6 +13,7 @@
            "../foreign.rkt"
            (submod "../foreign.rkt" unsafe)
            (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces)
+           (only-in "../foreign/pointer.rkt" current-pointer-window-hook)
            (only-in "../foreign/raw.rkt" xgb-dmatrix-set-float-info/raw)
            (only-in "fixtures.rkt" prediction-as)
            (only-in "trained-boosters.rkt" regression-features regression-labels train-booster))
@@ -159,6 +160,83 @@
       (dmatrix-set-info-from-interface! dm "base_margin" json))
     (check-as-fresh b dm (matrix '() (margin 1))))
 
+  ;; The windows in a setter are where another thread may run.
+  (test-case "a use while the margin is set, before it is there or after, does not hide it"
+    (define integers (u32vector 3 1 4 1 5 9 2 6))
+    (define as-floats (list->f32vector (map exact->inexact (u32vector->list integers))))
+    (define setters
+      (list (lambda (dm)
+              (dmatrix-set-float-info! dm "base_margin" as-floats))
+            (lambda (dm)
+              (dmatrix-set-uint-info! dm "base_margin" integers))
+            (lambda (dm)
+              (with-array-interfaces ([json (f32-array-interface as-floats '(8))])
+                (dmatrix-set-info-from-interface! dm "base_margin" json)))))
+    (for* ([set-margin! (in-list setters)]
+           [after? (in-list '(#f #t))])
+      (define-values (b dm) (train-kind '()))
+      (dmatrix-set-float-info! dm "base_margin" (margin 1))
+      (define old (prediction b dm))
+      (define new (prediction b (matrix '() as-floats)))
+      (define uses 0)
+      (define (use)
+        (parameterize ([current-pointer-window-hook void])
+          (define there?
+            (equal? (f32vector->list (dmatrix-get-float-info dm "base_margin"))
+                    (f32vector->list as-floats)))
+          (when (eq? there? after?)
+            (set! uses (add1 uses))
+            (check-equal? (prediction b dm) (if there? new old)))))
+      (parameterize ([current-pointer-window-hook use])
+        (set-margin! dm))
+      (check > uses 0)
+      (check-equal? (prediction b dm) new)))
+
+  (test-case "every evaluation set follows a change of its margin"
+    (define-values (b one) (train-kind '()))
+    (define two (matrix '()))
+    (define (evaluate . dms)
+      (booster-eval-one-iter b 0 (map cons '("one" "two") dms)))
+    (evaluate one two)
+    (dmatrix-set-float-info! two "base_margin" (margin 1))
+    (check-equal? (evaluate one two) (evaluate (matrix '()) (matrix '() (margin 1)))))
+
+  (define (native-calls thunk)
+    (define calls 0)
+    (parameterize ([current-pointer-window-hook (lambda () (set! calls (add1 calls)))])
+      (thunk))
+    calls)
+
+  (test-case "only a change of the margin costs a native call"
+    (define-values (b _dtrain) (train-kind '()))
+    (define dm (matrix '() (margin 1)))
+    (define (update)
+      (booster-update-one-iter! b 4 dm))
+    (define uses
+      (list (lambda () (prediction b dm)) (lambda () (evaluation b dm)) update))
+    (check-equal? (native-calls (car uses)) 1)
+    (for ([use (in-list uses)])
+      (check-equal? (native-calls use) 1)
+      (dmatrix-set-float-info! dm "weight" (make-f32vector 8 2.0))
+      (check-equal? (native-calls use) 1)
+      (dmatrix-set-float-info! dm "base_margin" (margin 1))
+      (check-equal? (native-calls use) 2)
+      (check-equal? (native-calls use) 1)))
+
+  (test-case "given gradients with a margin of the wrong shape are an error"
+    (for* ([(kind params) (in-hash kinds)]
+           [rounds (in-list '(0 4))]
+           [used? (in-list '(#f #t))])
+      (define-values (b _dtrain) (train-kind params #:rounds rounds))
+      (define dm (matrix params))
+      (when used?
+        (prediction b dm))
+      (dmatrix-set-float-info! dm "base_margin" (make-f32vector 16 1.0))
+      (with-check-info (['kind kind] ['rounds rounds] ['used? used?])
+        (check-exn #rx"^booster-train-one-iter!: .*base_margin"
+                   (lambda () (step-with-gradients! b rounds dm params)))
+        (check-equal? (booster-boosted-rounds b) rounds))))
+
   (test-case "a margin that XGBoost refuses is an error until another is set"
     (define-values (b dm) (train-kind '()))
     (define plain (prediction b dm))
@@ -222,9 +300,6 @@
         (for ([iter (in-range 4 7)])
           (prediction b dtrain)
           (prediction b dtrain #:output output #:range part)
-          ;; Contributions are not kept, so these change nothing.
-          (unless (assoc "multi_strategy" params)
-            (booster-predict b dtrain #:output 'contribs))
           (prediction twin twin-train)
           (step! b iter dtrain params)
           (step! twin iter twin-train params))
@@ -233,7 +308,24 @@
 
   ;; Its leaves are quantiles of the labels less the kept predictions, so these
   ;; also show in the trees of a dart booster, which never predicts from them.
-  (define absolute-error '(("objective" . "reg:absoluteerror")))
+  (define absolute-error '(("objective" . "reg:absoluteerror") ("base_score" . "0.5")))
+
+  (define quantile-error
+    '(("objective" . "reg:quantileerror") ("quantile_alpha" . "0.3") ("base_score" . "0.5")))
+
+  (test-case "leaves that an objective fits follow the margin"
+    (for* ([params (in-list (list absolute-error quantile-error))]
+           [step! (in-list (list update! step-with-gradients!))])
+      (define-values (b dtrain) (train-kind params))
+      (prediction b dtrain)
+      (define twin (copy-of b))
+      (define fresh (matrix params (margin 1)))
+      (prediction twin fresh)
+      (dmatrix-set-float-info! dtrain "base_margin" (margin 1))
+      (step! b 4 dtrain params)
+      (step! twin 4 fresh params)
+      (check-as-fresh b dtrain (matrix params (margin 1)))
+      (check-equal? (prediction b (matrix params)) (prediction twin (matrix params)))))
 
   (test-case "the leaves of a round with given gradients come from all the rounds"
     (for* ([kind (in-list '("gbtree" "approx" "dart"))]
@@ -252,7 +344,7 @@
   (test-case "given gradients train on a DMatrix that has no predictions"
     (for* ([kind (in-list '("gbtree" "approx" "dart"))]
            [rounds (in-list '(0 4))])
-      (define params (append absolute-error (hash-ref kinds kind)))
+      (define params (append quantile-error (hash-ref kinds kind)))
       (define-values (b _dtrain) (train-kind params #:rounds rounds))
       (define twin (copy-of b))
       (define unused (matrix params))
@@ -309,20 +401,52 @@
     (step-with-gradients! b 5 dtrain '())
     (check-as-fresh b dtrain (matrix '())))
 
-  ;; A dart booster starts each prediction from the margin.  The raw setter is not
-  ;; counted, so a prediction before the round would show in the leaves.
-  (test-case "a round after a prediction from all the rounds predicts nothing more"
+  ;; Without a seed for each round, two trainings draw the same trees only if the
+  ;; draws of each are as many.
+  (define dropping
+    (hash "gbtree" '()
+          "dart" '(("booster" . "dart") ("rate_drop" . "0.5") ("one_drop" . "1") ("seed" . "5"))))
+
+  ;; The gradients of reg:absoluteerror.  Its leaves come from the predictions
+  ;; without the trees that a dart booster has dropped.
+  (define (signs predictions)
+    (list->f32vector (for/list ([p (in-list (f32vector->list predictions))]
+                                [label (in-list (f32vector->list (regression-labels)))])
+                       (if (> p label) 1.0 -1.0))))
+
+  (test-case "given gradients of the objective after a prediction for training"
+    (for ([kind (in-list '("gbtree" "dart"))])
+      (define params (append absolute-error (hash-ref dropping kind)))
+      (define-values (built-in _dtrain) (train-kind params #:rounds 8))
+      (define-values (b dtrain) (train-kind params #:rounds 0))
+      (for ([iter (in-range 8)])
+        (define-values (predictions _shape)
+          (booster-predict b dtrain #:output 'margin #:training? #t))
+        (check-equal? (native-calls
+                       (lambda ()
+                         (booster-train-one-iter! b iter dtrain
+                                                  (signs predictions)
+                                                  (make-f32vector 8 1.0))))
+                      1))
+      (check-equal? (prediction b (matrix params)) (prediction built-in (matrix params)) kind)))
+
+  (test-case "a prediction for training counts only as the last use, of all rounds, in one thread"
     (define params (append absolute-error (hash-ref kinds "dart")))
-    (for ([use (in-list (list prediction evaluation))])
+    (define (calls-of-round b dtrain)
+      (native-calls (lambda () (step-with-gradients! b 5 dtrain params))))
+    (let-values ([(b dtrain) (train-kind params)])
+      (booster-predict b dtrain #:training? #t #:iteration-range '(0 . 2))
+      (check-equal? (calls-of-round b dtrain) 2)
+      (thread-wait (thread (lambda () (booster-predict b dtrain #:training? #t))))
+      (check-equal? (calls-of-round b dtrain) 2))
+    (define other (matrix params))
+    (for ([then! (in-list (list booster-reset!
+                                (lambda (b) (prediction b other))
+                                (lambda (b) (booster-update-one-iter! b 4 other))))])
       (define-values (b dtrain) (train-kind params))
-      (define twin (copy-of b))
-      (define twin-train (matrix params))
-      (use b dtrain)
-      (use twin twin-train)
-      (check-equal? (xgb-dmatrix-set-float-info/raw dtrain "base_margin" (margin 1)) 0)
-      (step-with-gradients! b 4 dtrain params)
-      (step-with-gradients! twin 4 twin-train params)
-      (check-true (equal? (booster-save-model-to-bytes b) (booster-save-model-to-bytes twin)))))
+      (booster-predict b dtrain #:training? #t)
+      (then! b)
+      (check-equal? (calls-of-round b dtrain) 2)))
 
   (test-case "a booster does not keep a DMatrix that it used"
     (define-values (trained _dtrain) (train-kind '()))

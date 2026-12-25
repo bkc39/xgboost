@@ -13,7 +13,7 @@
          (only-in "../dmatrix/ops.rkt" dmatrix-nrow)
          "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" follow-margin! keep-part! keep-whole!)
+         (only-in "kept-predictions.rkt" follow-margin! keep-for-training!)
          (only-in "output-widths.rkt" keep-output-width! learn-output-width! output-width))
 
 (provide booster-predict
@@ -58,9 +58,8 @@
                          #:iteration-range [iteration-range all-rounds]
                          #:training? [training? #f])
   (match-define (cons begin end) iteration-range)
-  ;; XGBoost keeps these outputs only, and drops trees for these only: each
-  ;; training prediction of a dart booster draws the trees to drop again.
-  (define kept? (memq output '(value margin)))
+  ;; Of these only, a dart booster drops trees, and draws them again in each call.
+  (define for-training? (and training? (memq output '(value margin))))
   (follow-margin! 'booster-predict h dmat)
   (begin0 (copy-prediction-result
            'booster-predict
@@ -68,11 +67,9 @@
            output
            (dmatrix-nrow dmat)
            (lambda (buf) (xgb-booster-predict/raw h output begin end dmat training? buf))
-           #:once? (and training? kept?))
-          (when kept?
-            (if (equal? iteration-range all-rounds)
-                (keep-whole! h dmat)
-                (keep-part! h dmat)))))
+           #:once? for-training?)
+          (when (and for-training? (equal? iteration-range all-rounds))
+            (keep-for-training! h dmat))))
 
 (define (booster-predict-from-dense h data nrow ncol
                                     #:missing [missing +nan.0]

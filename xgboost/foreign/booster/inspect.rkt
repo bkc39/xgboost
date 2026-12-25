@@ -7,7 +7,7 @@
          racket/string
          "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" follow-margin! keep-whole!))
+         (only-in "kept-predictions.rkt" follow-margin!))
 
 (provide booster-set-attr!
          booster-delete-attr!
@@ -150,8 +150,6 @@
   (define-values (rc len)
     (xgb-probe 'booster-eval-one-iter
                (xgb-booster-eval-one-iter/raw h iter dmats names guess buf)))
-  (for ([dm (in-list dmats)])
-    (keep-whole! h dm))
   (cond
     [(= rc xgb-ok) (bytes->string/utf-8 buf #f 0 len)]
     [else

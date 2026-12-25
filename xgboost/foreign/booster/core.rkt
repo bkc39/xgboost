@@ -10,7 +10,7 @@
          (only-in "kept-predictions.rkt"
                   complete-predictions!
                   follow-margin!
-                  outdate-predictions!)
+                  forget-model!)
          (only-in "output-widths.rkt" forget-output-widths!))
 
 (provide booster-create
@@ -34,8 +34,7 @@
                 cache))
 
 (define (booster-reset! b)
-  (outdate-predictions! b)
-  (forget-output-widths! b)
+  (forget-model! b)
   (xgb-check 'booster-reset! (xgb-booster-reset/raw b)))
 
 (define (booster-slice b begin-layer end-layer [step 1])
@@ -57,7 +56,6 @@
 
 (define (booster-update-one-iter! h iter dtrain)
   (follow-margin! 'booster-update-one-iter! h dtrain)
-  (outdate-predictions! h)
   (xgb-check 'booster-update-one-iter!
              (xgb-booster-update-one-iter/raw h iter dtrain)))
 
@@ -67,9 +65,7 @@
            "gradient length ~a does not match Hessian length ~a"
            (f32vector-length grad)
            (f32vector-length hess)))
-  (follow-margin! 'booster-train-one-iter! h dtrain)
   (complete-predictions! 'booster-train-one-iter! h dtrain)
-  (outdate-predictions! h)
   (define-values (nrow n-outputs) (gradient-shape (f32vector-length grad) (dmatrix-rows dtrain)))
   (xgb-check 'booster-train-one-iter!
              (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs)))
