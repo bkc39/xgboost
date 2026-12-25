@@ -118,13 +118,15 @@ racket scripts/release/build.rkt dist && scripts/release/test-install.sh dist
 
 `xgboost/tests/python/*.rktd` holds inputs, weights (`binary`), parameters, predictions,
 scores by round, lines as Python prints them, the best iteration with its attributes,
-`xgb.cv` output with its folds, and continued training, also on sampled rows, custom
-metrics, custom objectives and scheduled learning rates, as Python XGBoost gives them.
+`xgb.cv` output with its folds, also on sampled rows or with custom metrics, and
+continued training, also on sampled rows, custom metrics, custom objectives and
+scheduled learning rates, as Python XGBoost gives them.
 `python-test.rkt` compares every file there. `python/predictions/` holds a small model's
 training data, and the shape and values of each of its outputs, of ranges of its rounds
 and from a base margin, for `prediction-shape-test.rkt`. `python/other/` holds results of
 another shape: `stopping.rktd` has scripted scores, and where Python's early stopping
-ends them, for `training-test.rkt`. No test or CI job needs Python. The files ship in the
+ends them, for `training-test.rkt`, and `ranking.rktd` has `xgb.cv` output for folds of
+whole queries. No test or CI job needs Python. The files ship in the
 package, as every test does. To write them again, from the repository root on
 x86_64-linux:
 
@@ -169,9 +171,9 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
   `input-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`, `booster`, `evaluation`,
-  `callback`, `train`, `predict`, `persist`. Every input to `dmatrix`, `train`,
-  `predict` and the setters goes through `core/input.rkt`. It never makes
-  array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
+  `callback`, `train`, `folds`, `cv`, `predict`, `persist`. `cv` trains with the
+  loop of `train.rkt`. Every input to `dmatrix`, `train`, `predict` and the setters
+  goes through `core/input.rkt`. It never makes array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
   for columns and for the `xgb_*` functions that take JSON.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.

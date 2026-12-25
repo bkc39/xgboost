@@ -2,7 +2,8 @@
 
 ;; The scores of evaluation sets. A round's are '(("train" ("rmse" . 1.9)) ...).
 ;; A booster has a log of every round's, the newest first, to which adding a round
-;; costs the same however many there are. A history is a log by set and metric.
+;; costs the same however many there are. A history is a log by set and metric. In `cv`
+;; a score is that of all folds, a pair of their mean and standard deviation.
 
 (require (only-in polars dataframe series)
          (only-in racket/dict dict-keys dict-ref in-dict in-dict-values)
@@ -17,7 +18,9 @@
 (provide add-scores
          booster-eval-history
          check-same-metrics
+         check-same-names
          eval-history->dataframe
+         log->history
          metric-fn-scores
          parse-scores
          scores->string)
@@ -46,12 +49,12 @@
 
 ;; Puts the scores of a metric function, '(("train" ("mape" . 0.1)) ...), after
 ;; those of XGBoost, which may have none.
-(define (add-scores scores own)
+(define (add-scores who scores own)
   (for/list ([(set own-metrics) (in-dict own)])
     (define metrics (append (dict-ref scores set '()) own-metrics))
     (define repeated (check-duplicates (dict-keys metrics)))
     (when repeated
-      (raise-arguments-error 'train
+      (raise-arguments-error who
                              "#:metric-fn returned a metric twice, or one that XGBoost computes"
                              "metric" repeated
                              "evaluation set" set))
@@ -62,7 +65,7 @@
     (match-define (cons set metrics) entry)
     (cons set (map car metrics))))
 
-(define (check-same-metrics round first-scores scores)
+(define (check-same-metrics who round first-scores scores)
   (define first-names (metric-names first-scores))
   (define names (metric-names scores))
   (unless (equal? names first-names)
@@ -70,12 +73,23 @@
       (define before (dict-ref first-names set '()))
       (define after (dict-ref names set '()))
       (unless (equal? after before)
-        (raise-arguments-error 'train
+        (raise-arguments-error who
                                "#:metric-fn, or a callback, changed the metrics after round 0"
                                "evaluation set" set
                                "metrics of round 0" before
                                "metrics" after
                                "round" round)))))
+
+(define (check-same-names who round fold first-scores scores)
+  (define first-names (metric-names first-scores))
+  (define names (metric-names scores))
+  (unless (equal? names first-names)
+    (raise-arguments-error who
+                           "#:metric-fn, or a callback, gave the folds different metrics"
+                           "metrics of fold 0" first-names
+                           "fold" fold
+                           "its metrics" names
+                           "round" round)))
 
 (define (log->history log)
   (define (prepend scores history)
@@ -100,11 +114,16 @@
 (define (five-decimals score)
   (score->string score (lambda (finite) (real->decimal-string finite 5))))
 
+(define (printed-score score)
+  (match score
+    [(cons mean deviation) (string-append (five-decimals mean) "+" (five-decimals deviation))]
+    [_ (five-decimals score)]))
+
 (define (scores->string round scores)
   (string-append* (format "[~a]" round)
                   (for*/list ([(set metrics) (in-dict scores)]
                               [(metric score) (in-dict metrics)])
-                    (format "\t~a-~a:~a" set metric (five-decimals score)))))
+                    (format "\t~a-~a:~a" set metric (printed-score score)))))
 
 (define (eval-history->dataframe history)
   (dataframe (for*/list ([(set metrics) (in-dict history)]

@@ -44,8 +44,22 @@
     [(? vector?) (list->s32vector (check-rows who (vector->list xs) dm))]
     [_ (list->s32vector (check-rows who xs dm))]))
 
+;; XGBoost takes the weights of the rows by their numbers, unless there is one for each
+;; query, and reads past the end of a vector with fewer.
+(define (check-weights who dm)
+  (define weights (f32vector-length (dmatrix-get-float-info dm "weight")))
+  (define rows (dmatrix-rows dm))
+  (define queries (max 0 (sub1 (u32vector-length (dmatrix-get-uint-info dm "group_ptr")))))
+  (unless (memv weights (list 0 rows queries))
+    (raise-arguments-error who
+                           "the weights are neither one for each row nor one for each query"
+                           "weights" weights
+                           "rows" rows
+                           "queries" queries)))
+
 (define (dmatrix-slice h rows #:allow-groups? [allow-groups? #f])
   (define idx (row-indices->s32vector 'dmatrix-slice rows h))
+  (check-weights 'dmatrix-slice h)
   (wrap-dmatrix
    (xgb-handle 'dmatrix-slice
                (xgb-dmatrix-slice/raw h idx (if allow-groups? 1 0)))))

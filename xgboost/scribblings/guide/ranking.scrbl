@@ -62,6 +62,9 @@ quality during training:
 requires @emph{binary} (0/1) relevance labels; graded labels raise an error.
 @racket["rank:ndcg"] and @racket["rank:pairwise"] accept graded relevance.}
 
+@racket[cv] keeps every query whole: a number of @racket[#:folds] divides the queries, not
+the rows.
+
 @section{Predicting and scoring}
 
 @racket[predict] returns one score per row. The scores are only meaningful
