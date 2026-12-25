@@ -12,8 +12,8 @@
          (prefix-in foreign:
                     (except-in "../foreign.rkt" booster-boosted-rounds booster-save-json-config))
          (prefix-in foreign: (only-in "../foreign/booster/core.rkt" booster-boosted-rounds))
-         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-save-json-config))
          (only-in "../foreign/booster/inspect.rkt" string->score)
+         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-save-json-config))
          (only-in "../foreign/structs.rkt" booster-impl-history))
 
 (provide booster-num-feature
@@ -124,30 +124,30 @@
 (define (booster-config b #:who [who 'booster-config])
   (foreign:booster-save-json-config b #:who who))
 
-(define (learner b who)
+(define (learner-config b who)
   (~> b (booster-config #:who who) string->jsexpr (hash-ref 'learner)))
 
 (define (booster-kind b #:who who)
-  (~> b (learner who) (hash-ref 'gradient_booster) (hash-ref 'name)))
+  (~> b (learner-config who) (hash-ref 'gradient_booster) (hash-ref 'name)))
 
-(define (outputs learner)
-  (define parameters (hash-ref learner 'learner_model_param))
+(define (config-outputs config)
+  (define parameters (hash-ref config 'learner_model_param))
   (for/fold ([outputs 1]) ([key (in-list '(num_class num_target))])
     (max outputs (string->number (hash-ref parameters key)))))
 
 (define (booster-outputs b #:who who)
-  (outputs (learner b who)))
+  (config-outputs (learner-config b who)))
 
 ;; XGBoost saves a model without its multi_strategy, so the trees are counted: a
 ;; round has one for each output, times those of its forest, unless a tree gives
 ;; every output.
 (define (multi-output-trees? b #:who who)
-  (define config (learner b who))
+  (define config (learner-config b who))
   (define booster (hash-ref config 'gradient_booster))
   (match (hash-ref booster 'gbtree booster)
     [(hash* ['gbtree_model_param (hash* ['num_trees trees] ['num_parallel_tree forest])])
      (define rounds (booster-boosted-rounds b #:who who))
-     (< (string->number trees) (* rounds (outputs config) (string->number forest)))]
+     (< (string->number trees) (* rounds (config-outputs config) (string->number forest)))]
     [_ #f]))
 
 (define (booster-set-config! b cfg)

@@ -159,7 +159,7 @@
     (define params '((multi_strategy . multi_output_tree)
                      (objective . "multi:softprob")
                      (num_class . 3)
-                     (num_parallel_tree . 2)))
+                     (num_parallel_tree . 3)))
     (define trained (fit #:labels '(0 1 2 0) #:rounds 4 #:params params))
     (define (reload b [format "ubj"])
       (model-bytes->booster (booster->model-bytes b #:format format)))
