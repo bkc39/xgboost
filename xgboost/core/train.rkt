@@ -2,16 +2,18 @@
 
 ;; High-level training.
 ;;
-;; `train` builds a booster, applies parameters (from a hash/alist plus
-;; convenience keywords), and runs `#:rounds` boosting iterations — either
-;; the built-in objective or a Racket `#:objective-fn` supplying gradient and
-;; Hessian — with callbacks around them.  The remaining procedures are thin
-;; per-step training calls.
+;; `train` builds a booster, from another model if there is one, applies
+;; parameters (from a hash/alist plus convenience keywords), and runs `#:rounds`
+;; boosting iterations — either the built-in objective or a Racket
+;; `#:objective-fn` supplying gradient and Hessian — with callbacks around them.
+;; The remaining procedures are thin per-step training calls.
 
-(require (only-in racket/match match-define)
-         (only-in racket/string string-replace)
+(require (only-in racket/dict in-dict)
+         (only-in racket/match match match-define)
+         (only-in threading ~>)
          (prefix-in foreign: "../foreign.rkt")
-         (only-in "../foreign/structs.rkt" set-booster-impl-history!)
+         (only-in "../foreign/structs.rkt" booster-impl-log set-booster-impl-log!)
+         (only-in "booster.rkt" booster-boosted-rounds booster-kind booster-set-param!)
          "callback.rkt"
          "dmatrix.rkt"
          "evaluation.rkt"
@@ -20,27 +22,9 @@
 
 (provide boost!
          train
-         booster-set-param!
          booster-update-one-iter!
          booster-train-one-iter!
          booster-eval-one-iter)
-
-(define (param-key->string k)
-  (cond
-    [(string? k) k]
-    [(symbol? k) (string-replace (symbol->string k) "-" "_")]
-    [(keyword? k) (string-replace (keyword->string k) "-" "_")]
-    [else (format "~a" k)]))
-
-(define (param-value->string v)
-  (cond
-    [(string? v) v]
-    [(symbol? v) (symbol->string v)]
-    [(keyword? v) (keyword->string v)]
-    [(boolean? v) (if v "true" "false")]
-    [(exact-integer? v) (number->string v)]
-    [(real? v) (number->string (real->double-flonum v))]
-    [else (format "~a" v)]))
 
 (define (params->pairs params)
   (cond
@@ -73,28 +57,71 @@
 (define (evals-subject who name)
   (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
 
-(define (stops? hook callbacks model round log)
-  (for/fold ([stop? #f]) ([callback (in-list callbacks)])
-    (or (eq? ((hook callback) model round log) #t) stop?)))
+(define (load-start! b from)
+  (define (load!)
+    (cond
+      [(foreign:booster? from)
+       (foreign:booster-unserialize-from-bytes! b (foreign:booster-serialize-to-bytes from))]
+      [(bytes? from) (foreign:booster-load-model-from-bytes! b from)]
+      [else (foreign:booster-load-model! b (path->complete-path from))]))
+  ;; XGBoost puts the place in its source before a problem, and a stack trace after
+  ;; it. A message without them is C++'s, as "std::bad_alloc", about a length read
+  ;; from what is no model.
+  (define (reason message)
+    (match message
+      [(pregexp #px"(?s:\\[[0-9:]+\\] \\S+:[0-9]+: (.*?)\\s*(?:\nStack trace:.*)?$)" (list _ problem))
+       problem]
+      [_ #:when (bytes? from) "the bytes are not a model"]
+      [_ #:when (path-string? from) "the file is not a model"]
+      [_ message]))
+  (define (refuse-start e)
+    (raise-arguments-error 'train
+                           "#:from is not a model that training can continue"
+                           "from" from
+                           "reason" (~> e exn-message reason unquoted-printing-string)))
+  (with-handlers ([exn:fail? refuse-start])
+    (load!)))
 
-(define (boost! model rounds callbacks #:update! update! #:scores scores)
+;; XGBoost makes a booster of another kind anew, without the rounds that it has.
+(define (call-keeping-rounds b set-params!)
+  (define rounds (booster-boosted-rounds b))
+  (define kind (booster-kind b))
+  (set-params!)
+  (define new-kind (booster-kind b))
+  (unless (or (zero? rounds) (equal? new-kind kind))
+    (raise-arguments-error 'train
+                           "#:from has rounds of another kind of booster, which would be dropped"
+                           "booster of #:from" kind
+                           "booster of the parameters" new-kind
+                           "rounds of #:from" rounds)))
+
+;; Without `scores`, a round has none. The model that training continues, `from`, is
+;; the caller's, and is not given the log even if a hook returns it.
+(define (boost! model rounds callbacks #:update! update! #:scores scores #:from [from #f])
+  (define (stops? hook round newest)
+    (for/fold ([stop? #f]) ([callback (in-list callbacks)])
+      (or (eq? ((hook callback) model round newest) #t) stop?)))
+  (define (score! round)
+    (define newest (scores round))
+    (set-booster-impl-log! model (cons newest (booster-impl-log model)))
+    newest)
   (for ([callback (in-list callbacks)])
     ((training-callback-before-training callback) model))
-  (define log
-    (let loop ([round 0] [log '()])
-      (cond
-        [(or (= round rounds)
-             (stops? training-callback-before-iteration callbacks model round log))
-         log]
-        [else
-         (update! round)
-         (define scored (if scores (cons (scores round) log) log))
-         (if (stops? training-callback-after-iteration callbacks model round scored)
-             scored
-             (loop (add1 round) scored))])))
-  (set-booster-impl-history! model (log->history log))
-  (for ([callback (in-list callbacks)])
-    ((training-callback-after-training callback) model)))
+  (let loop ([round 0] [newest '()])
+    (unless (or (= round rounds)
+                (stops? training-callback-before-iteration round newest))
+      (update! round)
+      (define scored (if scores (score! round) '()))
+      (unless (stops? training-callback-after-iteration round scored)
+        (loop (add1 round) scored))))
+  (define log (booster-impl-log model))
+  (for/fold ([model model]) ([callback (in-list callbacks)])
+    (match ((training-callback-after-training callback) model)
+      [(? foreign:booster? replacement)
+       (unless (or (eq? replacement from) (pair? (booster-impl-log replacement)))
+         (set-booster-impl-log! replacement log))
+       replacement]
+      [_ model])))
 
 (define (train X
                #:labels [labels #f]
@@ -110,6 +137,9 @@
                #:verbose-eval [verbose-eval #t]
                #:objective [objective #f]
                #:objective-fn [objective-fn #f]
+               #:metric-fn [metric-fn #f]
+               #:callbacks [own-callbacks '()]
+               #:from [from #f]
                #:eta [eta #f]
                #:max-depth [max-depth #f]
                #:num-class [num-class #f]
@@ -135,6 +165,8 @@
                [data (in-list eval-data)])
       (evaluation-set set-subject data labels weights columns missing)))
   (define b (foreign:booster-create (cons dtrain eval-sets)))
+  (when from
+    (load-start! b from))
   (define (adopt-all!)
     (for ([matrix-subject (in-list (cons s eval-subjects))]
           [dm (in-list (cons dtrain eval-sets))])
@@ -143,6 +175,8 @@
   ;; An evaluation set may have named the model after unnamed data was let through.
   (when (positive? rounds)
     (adopt-all!))
+  (when from
+    (check-width s (foreign:booster-num-feature b) (foreign:dmatrix-cols dtrain)))
   (for ([set-subject (in-list eval-subjects)]
         [dm (in-list eval-sets)])
     (check-width set-subject (foreign:dmatrix-cols dtrain) (foreign:dmatrix-cols dm)
@@ -155,34 +189,51 @@
             (maybe-param 'num_class num-class)
             (metric-params eval-metric)
             (maybe-param 'verbosity verbosity)))
-  (for ([param (in-list all-params)])
-    (match-define (cons key value) param)
-    (booster-set-param! b key value))
+  (define (set-params!)
+    (for ([param (in-list all-params)])
+      (match-define (cons key value) param)
+      (booster-set-param! b key value)))
+  (if from
+      (call-keeping-rounds b set-params!)
+      (set-params!))
   (define (update! round)
     (cond
       [objective-fn
        (define-values (preds _shape)
-         (foreign:booster-predict b dtrain #:output 'margin))
+         (foreign:booster-predict b dtrain #:output 'margin #:training? #t))
        (define-values (gradient hessian) (objective-fn preds dtrain))
        (foreign:booster-train-one-iter! b round dtrain
                                         (derivatives 'train "the gradient" gradient)
                                         (derivatives 'train "the Hessian" hessian))]
       [else (foreign:booster-update-one-iter! b round dtrain)]))
   (define named-sets (map cons eval-names eval-sets))
+  (define output (if objective-fn 'margin 'value))
+  (define (own-scores)
+    (for/list ([(name dm) (in-dict named-sets)])
+      (define-values (preds _shape) (foreign:booster-predict b dm #:output output))
+      (cons name (metric-fn-scores metric-fn preds dm))))
+  (define first-scores #f)
   (define (scores round)
-    (parse-scores (foreign:booster-eval-one-iter b round named-sets) eval-names))
+    (define built-in (parse-scores (foreign:booster-eval-one-iter b round named-sets) eval-names))
+    (define all (if metric-fn (add-scores built-in (own-scores)) built-in))
+    (when (and early-stopping-rounds (null? all))
+      (raise-arguments-error 'train
+                             "#:early-stopping-rounds has no metric to go by"
+                             "rounds" early-stopping-rounds))
+    (if first-scores
+        (check-same-metrics round first-scores all)
+        (set! first-scores all))
+    all)
   (define evaluates? (pair? evals))
   (define callbacks
-    (built-in-callbacks #:verbose-eval (and evaluates? verbose-eval)
-                        #:early-stopping-rounds early-stopping-rounds
-                        #:maximize? maximize?))
-  (boost! b rounds callbacks #:update! update! #:scores (and evaluates? scores))
-  b)
-
-(define (booster-set-param! b key value)
-  (foreign:booster-set-param! b
-                              (param-key->string key)
-                              (param-value->string value)))
+    (append own-callbacks
+            (built-in-callbacks #:verbose-eval (and evaluates? verbose-eval)
+                                #:early-stopping-rounds early-stopping-rounds
+                                #:maximize? maximize?)))
+  (boost! b rounds callbacks
+          #:update! update!
+          #:scores (and evaluates? scores)
+          #:from from))
 
 (define (booster-update-one-iter! b iter dtrain)
   (adopt-features! (subject 'booster-update-one-iter! "dtrain" '()) b dtrain)

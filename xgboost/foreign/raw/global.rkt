@@ -19,8 +19,9 @@
   (_fun -> _string/utf-8)
   #:c-id xgb_version)
 
+;; XGBoost may quote bytes of its input that are not UTF-8.
 (define-xgb xgb-last-error/raw
-  (_fun -> _string/utf-8)
+  (_fun -> (message : _bytes) -> (bytes->string/utf-8 message #\uFFFD))
   #:c-id xgb_last_error)
 
 (define-xgb xgb-build-info/raw

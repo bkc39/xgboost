@@ -18,11 +18,11 @@
   (foreign:booster-create))
 
 (define (save-model b path)
-  (foreign:booster-save-model! b path))
+  (foreign:booster-save-model! b (path->complete-path path)))
 
 (define (load-model path)
   (define b (foreign:booster-create))
-  (foreign:booster-load-model! b path)
+  (foreign:booster-load-model! b (path->complete-path path))
   b)
 
 (define (booster->model-bytes b #:format [fmt "ubj"])

@@ -16,10 +16,11 @@
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
 ;;             in a struct field pins their lifetime to ours, no global
-;;             retention table required.  `history` has the scores of the training
-;;             that made it, and `line-capacity` the buffer size its evaluation
-;;             lines need.  `widths` has the number of values for a row by output.
-;;             The rest is for booster/kept-predictions.rkt:
+;;             retention table required.  `log` is that of the training that made
+;;             it, its scores by round with the newest first, and `line-capacity`
+;;             the buffer size its evaluation lines need.  `widths` has the number
+;;             of values for a row by output.  The rest is for
+;;             booster/kept-predictions.rkt:
 ;;             `uses` has the last use of each DMatrix, which it keeps weakly;
 ;;             `entries` is how many DMatrices XGBoost may keep predictions for;
 ;;             `model` and `params` count their changes; `rounds?` is #t if there
@@ -87,7 +88,7 @@
                        (set-cpointer-tag! h 'DMatrix-freed)))))
 
 (struct booster-impl (handle cache
-                             [history #:mutable]
+                             [log #:mutable]
                              [line-capacity #:mutable]
                              uses
                              widths
