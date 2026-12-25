@@ -175,6 +175,15 @@
       (check-exn #rx"Invalid shape of base_margin"
                  (lambda () (predict b #:base-margin (make-f32vector 16 1.0))))))
 
+  (test-case "the missing value may be an exact number"
+    (define-values (b _dtrain) (train-booster))
+    (for ([(layout predict) (in-hash in-place)])
+      (define (prediction missing)
+        (prediction-as f32vector->list (predict b #:missing missing)))
+      (with-check-info (['layout layout])
+        (check-equal? (prediction 2) (prediction 2.0))
+        (check-not-equal? (prediction 2) (prediction +nan.0)))))
+
   (define every-kind
     (hash-set tree-kinds "gblinear" '(("booster" . "gblinear"))))
 
