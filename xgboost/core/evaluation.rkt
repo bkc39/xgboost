@@ -58,14 +58,17 @@
     (cons set metrics)))
 
 (define (check-same-metrics round first-scores scores)
-  (for ([(set metrics) (in-dict scores)]
-        [first-metrics (in-dict-values first-scores)])
-    (unless (equal? (dict-keys metrics) (dict-keys first-metrics))
+  (for ([entry (in-list scores)]
+        [first-entry (in-list first-scores)])
+    (match-define (cons set metrics) entry)
+    (define names (map car metrics))
+    (define first-names (map car (cdr first-entry)))
+    (unless (equal? names first-names)
       (raise-arguments-error 'train
                              "#:metric-fn, or a callback, changed the metrics after round 0"
                              "evaluation set" set
-                             "metrics of round 0" (dict-keys first-metrics)
-                             "metrics" (dict-keys metrics)
+                             "metrics of round 0" first-names
+                             "metrics" names
                              "round" round))))
 
 (define (log->history log)
