@@ -5,7 +5,7 @@
          (only-in racket/dict dict-ref dict-set in-dict)
          rackunit
          (only-in threading ~>)
-         (only-in "../main.rkt" booster->model-bytes booster-eval-history predict train)
+         (only-in "../main.rkt" booster->model-bytes booster-eval-history train)
          "python-fixture.rkt")
 
 (provide check-same-model
@@ -15,7 +15,6 @@
          fit
          map-scores
          params
-         predictions
          scores-of)
 
 (define regression (read-fixture "regression"))
@@ -43,9 +42,6 @@
     (cons set
           (for/list ([(metric scores) (in-dict metrics)])
             (cons metric (proc scores))))))
-
-(define (predictions model dm)
-  (predict model dm #:as 'f32vector))
 
 (define (check-same-model a b)
   (check-equal? (booster->model-bytes a) (booster->model-bytes b)))

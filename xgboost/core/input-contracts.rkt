@@ -22,12 +22,12 @@
          (only-in racket/list check-duplicates)
          (only-in racket/match match match-define match-lambda)
          (only-in "../foreign.rkt" booster? dmatrix-cols dmatrix-rows dmatrix?)
-         (only-in "booster.rkt" booster-best-iteration booster-boosted-rounds gblinear?)
          "input.rkt")
 
 (provide base-margin/c
          buffer-source
          checkpoint-name/c
+         column-problem
          columns/c
          data-or-dmatrix/c
          data-source
@@ -36,6 +36,7 @@
          entries/c
          eval-history/c
          evals/c
+         explained
          f32-columns/c
          feature-names/c
          feature-types/c
@@ -44,7 +45,7 @@
          hook/c
          indptr/c
          input-agrees
-         iteration-end/c
+         margin-rows-problem
          metric-fn/c
          metric-name/c
          missing/c
@@ -54,7 +55,10 @@
          params/c
          rates/c
          raw-only/c
+         row-values-problem
          row-values/c
+         source-names
+         source-rows
          training-input-agrees
          weights/c)
 
@@ -73,17 +77,21 @@
 
 (define not-data "expected rows, a table, a DataFrame, or a flat f32vector or flvector")
 
-(define (rows-problem rows)
-  (define width (row-length (first-row rows)))
+(define (widths-problem rows width cells whose)
   (define (problem row i)
     (cond
       [(not (row? row)) (~a "row " i " is not a list, vector, f32vector or flvector")]
       [(= (row-length row) width) #f]
-      [else (~a "row " i " has " (row-length row) " cells, row 0 has " width)]))
-  (cond
-    [(zero? width) "expected at least one column"]
-    [(list? rows) (for/or ([row (in-list rows)] [i (in-naturals)]) (problem row i))]
-    [else (for/or ([row (in-vector rows)] [i (in-naturals)]) (problem row i))]))
+      [else (~a "row " i " has " (row-length row) " " cells ", " whose)]))
+  (if (list? rows)
+      (for/or ([row (in-list rows)] [i (in-naturals)]) (problem row i))
+      (for/or ([row (in-vector rows)] [i (in-naturals)]) (problem row i))))
+
+(define (rows-problem rows)
+  (define width (row-length (first-row rows)))
+  (if (zero? width)
+      "expected at least one column"
+      (widths-problem rows width "cells" (~a "row 0 has " width))))
 
 (define (data-problem X)
   (cond
@@ -259,14 +267,23 @@
   (explained 'row-values/c
              (lambda (v) (row-values-problem src v #:valid? (if accept-ids? ids? numbers?)))))
 
+(define (margin-rows-problem v n width whose)
+  (cond
+    [(not (= (row-length v) n)) (~a (row-length v) " rows of values for " n " rows")]
+    [(zero? width) "row 0 has no values"]
+    [else (widths-problem v width "values" whose)]))
+
 (define (base-margin/c src)
   (explained 'base-margin/c
              (lambda (v)
                (define rows (source-rows src))
                (define n (and (numbers? v) (numbers-length v)))
-               (if (and rows n (positive? rows) (positive? n) (zero? (remainder n rows)))
-                   #f
-                   (row-values-problem src v)))))
+               (cond
+                 [(and rows (rows? v))
+                  (define width (row-length (first-row v)))
+                  (margin-rows-problem v rows width (~a "row 0 has " width))]
+                 [(and rows n (positive? rows) (positive? n) (zero? (remainder n rows))) #f]
+                 [else (row-values-problem src v)]))))
 
 (define (group/c src)
   (explained
@@ -437,22 +454,6 @@
 (define eval-history/c
   (flat-named-contract 'eval-history/c
                        (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
-
-(define (best-round-problem b best)
-  (define last-round (sub1 (booster-boosted-rounds b)))
-  (and (< best last-round)
-       (gblinear? b)
-       (~a "a gblinear model has only its last round, " last-round ", and its best is " best
-           "; without #:iteration-end it predicts with the last")))
-
-(define (iteration-end/c b)
-  (explained '(or/c exact-nonnegative-integer? 'best)
-             (lambda (end)
-               (cond
-                 [(exact-nonnegative-integer? end) #f]
-                 [(not (eq? end 'best)) "expected a number of rounds, or 'best"]
-                 [(booster-best-iteration b) => (lambda (best) (best-round-problem b best))]
-                 [else "the model was not trained with early stopping, so it has no best round"]))))
 
 (define (param-problem entry)
   (match entry

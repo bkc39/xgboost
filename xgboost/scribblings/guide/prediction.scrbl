@@ -8,22 +8,30 @@
 @title[#:tag "prediction"]{Prediction}
 
 @racket[predict] runs a trained booster over a DMatrix, or any data that
-@racket[dmatrix] accepts. By default it returns a
-list of predictions; pass @racket[#:as 'f32vector] to get the raw
-@racket[f32vector?] copied from XGBoost instead:
+@racket[dmatrix] accepts. The result is a list with one entry per row:
 
 @racketblock[
 (require xgboost)
 
-(define preds (predict model dtrain))                 (code:comment "list of reals")
-(define vec   (predict model dtrain #:as 'f32vector)) (code:comment "f32vector")
+(predict model dtrain)
 (predict model '((1.0 2.0 0.5)))
 ]
 
-For a @racket["binary:logistic"] model the values are class-1 probabilities; for
-@racket["multi:softprob"] the output has @racket[nrow]×@racket[num-class] entries
-(row-major), while @racket["multi:softmax"] yields one predicted class index per
-row.
+An entry is a number, or a list of numbers where a row has several. For a
+@racket["binary:logistic"] model it is the probability of class 1, for
+@racket["multi:softmax"] the class, and for @racket["multi:softprob"] the list of
+the probabilities of each class.
+
+For large results, @racket[#:as 'f32vector] gives the same numbers in one
+@racket[f32vector?], row by row, and @racket[#:as 'predictions] adds their shape,
+as NumPy has it. For 150 flowers and three classes that is @racket['(150 3)], and the
+vector has 450 numbers:
+
+@racketblock[
+(define flowers (predict iris-model X #:as 'predictions))
+(predictions-shape flowers)
+(predictions-vector flowers)
+]
 
 @section{Feature names}
 
@@ -52,12 +60,22 @@ attributions:
 (predict model dtrain #:output 'contribs)
 ]
 
-@racket[#:iteration-end] limits prediction to the first @racket[N] boosting
-rounds. The default, @racket[0], means all of them, also after early stopping;
+@racket[#:iteration-range] selects the boosting rounds that predict, as a pair of the
+first and the one after the last. An end of @racket[0] is the last round, so the
+default, @racket['(0 . 0)], means all of them, also after early stopping;
 @racket['best] means those up to the best round:
 
 @racketblock[
-(predict model dtest #:iteration-end 'best)
+(predict model dtest #:iteration-range '(0 . 50))
+(predict model dtest #:iteration-range 'best)
+]
+
+@racket[#:base-margin] starts from the raw score of another model, instead of the
+model's base score:
+
+@racketblock[
+(define start (predict first-model X #:output 'margin))
+(predict second-model X #:base-margin start)
 ]
 
 @section{In-place prediction}
@@ -65,9 +83,9 @@ rounds. The default, @racket[0], means all of them, also after early stopping;
 For serving, you often have a single batch of raw features and no reason to
 build a DMatrix first. The @racket[inplace-predict],
 @racket[inplace-predict-csr], and @racket[inplace-predict-columns] variants
-predict directly from Racket data, with the @racket[#:iteration-end] and
-@racket[#:as] of @racket[predict] and an @racket[#:output] of @racket['value] or
-@racket['margin]:
+predict directly from Racket data, with the @racket[#:iteration-range],
+@racket[#:base-margin] and @racket[#:as] of @racket[predict] and an
+@racket[#:output] of @racket['value] or @racket['margin]:
 
 @racketblock[
 (code:comment "anything that dmatrix accepts")

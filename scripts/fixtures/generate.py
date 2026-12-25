@@ -122,6 +122,68 @@ CASES = [
 ]
 
 
+PREDICTION_TRAIN_ROWS = 60
+PREDICTION_ROWS = 5
+PREDICTION_COLUMNS = 4
+PREDICTION_ROUNDS = 5
+RANGES = [(0, 2), (2, 4), (2, 0)]
+OUTPUTS = {
+    "value": {},
+    "margin": {"output_margin": True},
+    "contribs": {"pred_contribs": True},
+    "approx-contribs": {"pred_contribs": True, "approx_contribs": True},
+    "interactions": {"pred_interactions": True},
+    "approx-interactions": {"pred_interactions": True, "approx_contribs": True},
+    "leaf": {"pred_leaf": True},
+}
+
+
+@dataclass(frozen=True)
+class PredictionCase:
+    name: str
+    params: dict
+    label: object = regression_label
+    rounds: int = PREDICTION_ROUNDS
+    outputs: tuple = tuple(OUTPUTS)
+    weighted: bool = False
+    seed: int = 0
+
+
+def two_labels(x, rng):
+    return np.stack([binary_label(x, rng), binary_label(-x, rng)], axis=1)
+
+
+def two_targets(x, rng):
+    return np.stack([regression_label(x, rng), regression_label(x[:, ::-1], rng)], axis=1)
+
+
+SQUARED_ERROR = {"objective": "reg:squarederror"}
+
+PREDICTION_CASES = [
+    PredictionCase("regression", SQUARED_ERROR),
+    PredictionCase("binary", {"objective": "binary:logistic"}, binary_label),
+    PredictionCase("softmax", {"objective": "multi:softmax", "num_class": 3}, class_label),
+    PredictionCase("softprob", {"objective": "multi:softprob", "num_class": 3}, class_label),
+    PredictionCase("two-labels", {"objective": "binary:logistic"}, two_labels),
+    # With weights, as rounding would choose between splits of equal gain.
+    PredictionCase(
+        "two-quantiles",
+        {"objective": "reg:quantileerror", "quantile_alpha": "[0.25, 0.75]"},
+        weighted=True,
+    ),
+    # At this rate every tree is dropped, whatever the platform's random numbers are.
+    PredictionCase("dart", {**SQUARED_ERROR, "booster": "dart", "rate_drop": 1}),
+    PredictionCase("forest", {**SQUARED_ERROR, "num_parallel_tree": 4}),
+    PredictionCase("one-tree", SQUARED_ERROR, rounds=1),
+    PredictionCase(
+        "multi-output-tree",
+        {**SQUARED_ERROR, "multi_strategy": "multi_output_tree"},
+        two_targets,
+        outputs=("value", "margin", "leaf"),
+    ),
+]
+
+
 NAN, INFINITY = math.nan, math.inf
 
 # metric, maximize (None: by the name), patience, min_delta, scores
@@ -179,18 +241,15 @@ def draw_folds(rng):
 
 
 def splits(booster):
-    def shape(node):
-        if "leaf" in node:
-            return "leaf"
-        return (
-            node["split"],
-            node["split_condition"],
-            node["yes"],
-            node["missing"],
-            [shape(child) for child in node["children"]],
-        )
-
-    return [shape(json.loads(tree)) for tree in booster.get_dump(dump_format="json")]
+    """The feature, condition, default and children of each inner node."""
+    learner = json.loads(booster.save_raw("json"))["learner"]
+    model = learner["gradient_booster"]
+    model = model.get("gbtree", model)["model"]
+    fields = ["split_indices", "split_conditions", "default_left", "left_children", "right_children"]
+    return [
+        [node for node in zip(*(tree[field] for field in fields)) if node[3] != -1]
+        for tree in model["trees"]
+    ]
 
 
 def refuse_fragile(params, x, y, weight, stopped_rounds, rng, earlier_rounds=0, **options):
@@ -536,6 +595,61 @@ def generate(case, version):
     ]
 
 
+def shaped(name, values):
+    return (name, list(values.shape), values.ravel().tolist())
+
+
+def generate_prediction(case, version):
+    rng = np.random.default_rng(case.seed)
+    x = rng.choice(LEVELS, (PREDICTION_TRAIN_ROWS, PREDICTION_COLUMNS))
+    y = case.label(x, rng)
+    weight = np.round(rng.uniform(0.5, 3, len(x)), 3) if case.weighted else None
+    rows = rng.choice(LEVELS, (PREDICTION_ROWS, PREDICTION_COLUMNS))
+    params = {
+        "max_depth": 2,
+        "min_child_weight": 3.5,
+        **case.params,
+        "nthread": 1,
+        "seed": 0,
+    }
+    dtrain, drows = matrix(x, y, weight), matrix(rows, np.zeros(len(rows)), None)
+    booster = xgb.train(params, dtrain, case.rounds)
+    refuse_fragile(params, x, y, weight, case.rounds, rng)
+
+    def predict(data, output, rounds=(0, 0)):
+        return booster.predict(data, iteration_range=rounds, **OUTPUTS[output])
+
+    def values_and_margins(data, rounds=(0, 0)):
+        return [shaped(output, predict(data, output, rounds)) for output in ("value", "margin")]
+
+    margin = np.round(rng.normal(0, 1, predict(drows, "margin").shape), 3).astype(np.float32)
+    with_margin = matrix(rows, np.zeros(len(rows)), None)
+    with_margin.set_base_margin(margin)
+    # In place, dart adds the margin once per tree.
+    if case.params.get("booster") != "dart":
+        in_place = booster.inplace_predict(rows, base_margin=margin, predict_type="margin")
+        np.testing.assert_array_equal(in_place, predict(with_margin, "margin"))
+
+    return [
+        ("case", case.name),
+        ("xgboost", version),
+        ("params", *([key, value] for key, value in params.items())),
+        ("rounds", case.rounds),
+        data("train", x, y, weight),
+        ("rows", *rows.tolist()),
+        ("outputs", *(shaped(output, predict(drows, output)) for output in case.outputs)),
+        (
+            "ranges",
+            *(
+                [begin, end, *values_and_margins(drows, (begin, end))]
+                for begin, end in RANGES
+                if max(begin, end) < case.rounds
+            ),
+        ),
+        ("margins", margin.ravel().tolist(), *values_and_margins(with_margin)),
+    ]
+
+
 def atom(value):
     if value is None:
         return "auto"
@@ -576,24 +690,28 @@ def main():
     version = pinned_version()
     if xgb.__version__ != version:
         sys.exit(f"Python XGBoost is {xgb.__version__}; {PINS} has {version}")
-    directory = Path(sys.argv[1]) if len(sys.argv) > 1 else FIXTURES
-    directory.mkdir(parents=True, exist_ok=True)
-    stale = {file.stem for file in directory.glob("*.rktd")} - {case.name for case in CASES}
-    if stale:
-        sys.exit(f"{directory}: no case is named {', '.join(sorted(stale))}; delete the files")
-    other = directory / "other"
-    other.mkdir(exist_ok=True)
+    fixtures = Path(sys.argv[1]) if len(sys.argv) > 1 else FIXTURES
 
     def save(file, fixture):
         file.write_text(write(fixture) + "\n")
         print(f"{file}: {file.stat().st_size} bytes")
 
-    for case in CASES:
-        try:
-            fixture = generate(case, version)
-        except Unsuitable as problem:
-            sys.exit(f"{case.name}: {problem}; use another seed")
-        save(directory / f"{case.name}.rktd", fixture)
+    for directory, cases, make in [
+        (fixtures, CASES, generate),
+        (fixtures / "predictions", PREDICTION_CASES, generate_prediction),
+    ]:
+        directory.mkdir(parents=True, exist_ok=True)
+        stale = {file.stem for file in directory.glob("*.rktd")} - {case.name for case in cases}
+        if stale:
+            sys.exit(f"{directory}: no case is named {', '.join(sorted(stale))}; delete the files")
+        for case in cases:
+            try:
+                fixture = make(case, version)
+            except Unsuitable as problem:
+                sys.exit(f"{directory / case.name}: {problem}; use another seed")
+            save(directory / f"{case.name}.rktd", fixture)
+    other = fixtures / "other"
+    other.mkdir(exist_ok=True)
     save(other / "stopping.rktd", generate_stopping(version))
 
 

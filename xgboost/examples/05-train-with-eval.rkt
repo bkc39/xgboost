@@ -61,7 +61,7 @@ tenth round and the last:
 @racket['best] leaves them out:
 
 @chunk[<r05-predict>
-  (define predictions (predict model deval #:iteration-end 'best))]
+  (define predictions (predict model deval #:iteration-range 'best))]
 
 The harness @filepath{test/05-train-with-eval.rkt} prints the best round, its
 score and the predictions.

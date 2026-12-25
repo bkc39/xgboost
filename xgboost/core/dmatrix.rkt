@@ -10,7 +10,12 @@
          ffi/vector
          (only-in racket/match match-define)
          syntax/parse/define
-         (prefix-in foreign: "../foreign.rkt")
+         (prefix-in foreign:
+                    (except-in "../foreign.rkt" dmatrix-create-from-csc dmatrix-create-from-csr))
+         (prefix-in foreign:
+                    (only-in "../foreign/dmatrix/create.rkt"
+                             dmatrix-create-from-csc
+                             dmatrix-create-from-csr))
          "input.rkt")
 
 (provide dense->dmatrix
@@ -39,10 +44,15 @@
          dmatrix-feature-types
          dmatrix-quantile-cut)
 
-(define (set-floats! s dm field v X accept)
-  (define values (row-values->f32vector s v X accept))
+(define (set-floats! dm field values)
   (unless (zero? (f32vector-length values))
     (foreign:dmatrix-set-float-info! dm field values)))
+
+(define (set-row-values! s dm field v X accept)
+  (set-floats! dm field (row-values->f32vector s v X accept)))
+
+(define (set-margins! s dm v X)
+  (set-floats! dm "base_margin" (margins->f32vector s v X)))
 
 (define (set-integers! s dm field v X #:nondecreasing? [nondecreasing? #f])
   (define values (row-values->u32vector s v X #:nondecreasing? nondecreasing?))
@@ -86,7 +96,7 @@
       (struct-copy subject s [what keyword]))
     (define (set-when! keyword field v accept)
       (when v
-        (set-floats! (argument keyword) dm field v data accept)))
+        (set-row-values! (argument keyword) dm field v data accept)))
     (when (and column-names (not names))
       (check-column-names s column-names))
     (set-when! "#:labels" "label" labels 'finite)
@@ -95,7 +105,8 @@
     (when qid
       (set-integers! (argument "#:qid") dm "qid" qid data #:nondecreasing? #t))
     (set-when! "#:weights" "weight" weights 'nonnegative)
-    (set-when! "#:base-margin" "base_margin" base-margin 'finite)
+    (when base-margin
+      (set-margins! (argument "#:base-margin") dm base-margin data))
     (set-when! "#:label-lower-bound" "label_lower_bound" lower 'bound)
     (set-when! "#:label-upper-bound" "label_upper_bound" upper 'bound)
     (set-when! "#:feature-weights" "feature_weights" feature-weights 'nonnegative)
@@ -125,12 +136,14 @@
 (define-constructor (csr->dmatrix indptr indices values ncol #:missing [missing +nan.0])
   #:subject (s "values")
   (check-values s values missing)
-  (foreign:dmatrix-create-from-csr indptr indices values ncol (missing->flonum missing)))
+  (foreign:dmatrix-create-from-csr indptr indices values ncol (missing->flonum missing)
+                                   #:who (subject-who s)))
 
 (define-constructor (csc->dmatrix indptr indices values nrow #:missing [missing +nan.0])
   #:subject (s "values")
   (check-values s values missing)
-  (foreign:dmatrix-create-from-csc indptr indices values nrow (missing->flonum missing)))
+  (foreign:dmatrix-create-from-csc indptr indices values nrow (missing->flonum missing)
+                                   #:who (subject-who s)))
 
 (define-constructor (columns->dmatrix columns #:missing [missing +nan.0])
   #:subject (s "columns")
@@ -162,13 +175,15 @@
 
 (define-syntax-parse-rule (define-float-setter name:id field:str accept:expr) ;; noqa
   (define (name dm xs) ;; noqa
-    (set-floats! (subject 'name "xs" '()) dm field xs #f accept)))
+    (set-row-values! (subject 'name "xs" '()) dm field xs #f accept)))
 
 (define-float-setter dmatrix-set-label! "label" 'finite)
 (define-float-setter dmatrix-set-weight! "weight" 'nonnegative)
-(define-float-setter dmatrix-set-base-margin! "base_margin" 'finite)
 (define-float-setter dmatrix-set-label-lower-bound! "label_lower_bound" 'bound)
 (define-float-setter dmatrix-set-label-upper-bound! "label_upper_bound" 'bound)
+
+(define (dmatrix-set-base-margin! dm xs)
+  (set-margins! (subject 'dmatrix-set-base-margin! "xs" '()) dm xs #f))
 
 (define (dmatrix-set-group! dm sizes)
   (set-integers! (subject 'dmatrix-set-group! "sizes" '()) dm "group" sizes #f))

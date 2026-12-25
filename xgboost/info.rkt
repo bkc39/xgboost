@@ -42,6 +42,8 @@
     ("tests/keyword-test.rkt" 300)
     ("tests/metric-fn-test.rkt" 300)
     ("tests/native-test.rkt" 300)
+    ("tests/prediction-error-test.rkt" 300)
+    ("tests/prediction-shape-test.rkt" 300)
     ("tests/python-test.rkt" 300)
     ("tests/training-error-test.rkt" 300)
     ("tests/training-test.rkt" 300)

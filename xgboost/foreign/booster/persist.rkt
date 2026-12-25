@@ -50,8 +50,8 @@
   (xgb-check 'booster-unserialize-from-bytes!
              (replace-model! h (lambda () (xgb-booster-unserialize-from-buffer/raw h buf)))))
 
-(define (booster-save-json-config h)
-  (copy-string-result 'booster-save-json-config
+(define (booster-save-json-config h #:who [who 'booster-save-json-config])
+  (copy-string-result who
                       (lambda (capacity buf)
                         (xgb-booster-save-json-config/raw h capacity buf))))
 

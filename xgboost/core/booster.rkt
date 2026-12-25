@@ -4,11 +4,17 @@
 ;; parameters, attributes, the best round, feature names/types, JSON config,
 ;; model dumps, and feature importance scores.
 
-(require (only-in racket/match match-define)
+(require (only-in json string->jsexpr)
+         (only-in racket/match match)
          (only-in racket/math infinite? nan?)
          (only-in racket/string string-replace)
-         (prefix-in foreign: "../foreign.rkt")
-         (only-in "../foreign/booster/inspect.rkt" string->score))
+         (only-in threading ~>)
+         (prefix-in foreign:
+                    (except-in "../foreign.rkt" booster-boosted-rounds booster-save-json-config))
+         (prefix-in foreign: (only-in "../foreign/booster/core.rkt" booster-boosted-rounds))
+         (only-in "../foreign/booster/inspect.rkt" string->score)
+         (only-in "../foreign/booster/output-widths.rkt" config-outputs)
+         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-save-json-config)))
 
 (provide booster-num-feature
          booster-boosted-rounds
@@ -23,7 +29,9 @@
          booster-best-score
          booster-set-best!
          booster-kind
+         booster-outputs
          gblinear?
+         multi-output-trees?
          score->string
          booster-set-feature-names!
          booster-set-feature-types!
@@ -37,8 +45,8 @@
 (define (booster-num-feature b)
   (foreign:booster-num-feature b))
 
-(define (booster-boosted-rounds b)
-  (foreign:booster-boosted-rounds b))
+(define (booster-boosted-rounds b #:who [who 'booster-boosted-rounds])
+  (foreign:booster-boosted-rounds b #:who who))
 
 (define (booster-reset! b)
   (foreign:booster-reset! b))
@@ -96,8 +104,8 @@
 (define (string->round text)
   (and (regexp-match? #rx"^[0-9]+$" text) (string->number text)))
 
-(define (booster-best-iteration b)
-  (attribute-value 'booster-best-iteration b best-iteration-key string->round "a round's number"))
+(define (booster-best-iteration b #:who [who 'booster-best-iteration])
+  (attribute-value who b best-iteration-key string->round "a round's number"))
 
 (define (booster-best-score b)
   (attribute-value 'booster-best-score b best-score-key string->score "a number"))
@@ -125,17 +133,33 @@
 (define (booster-feature-types b)
   (foreign:booster-get-feature-info b "feature_type"))
 
-(define (booster-config b)
-  (foreign:booster-save-json-config b))
+(define (booster-config b #:who [who 'booster-config])
+  (foreign:booster-save-json-config b #:who who))
 
-;; "gbtree", "dart" or "gblinear". XGBoost escapes the quotes in a string of its
-;; config, so only the parameter itself matches.
-(define (booster-kind b)
-  (match-define (list _ kind) (regexp-match #rx"\"booster\":\"([a-z]+)\"" (booster-config b)))
-  kind)
+(define (gradient-booster config)
+  (~> config string->jsexpr (hash-ref 'learner) (hash-ref 'gradient_booster)))
 
-(define (gblinear? b)
-  (equal? (booster-kind b) "gblinear"))
+;; "gbtree", "dart" or "gblinear".
+(define (booster-kind b #:who who)
+  (~> b (booster-config #:who who) gradient-booster (hash-ref 'name)))
+
+(define (gblinear? b #:who who)
+  (equal? (booster-kind b #:who who) "gblinear"))
+
+(define (booster-outputs b #:who who)
+  (config-outputs (booster-config b #:who who)))
+
+;; XGBoost saves a model without its multi_strategy, so the trees are counted: a
+;; round has one for each output, times those of its forest, unless a tree gives
+;; every output.
+(define (multi-output-trees? b #:who who)
+  (define config (booster-config b #:who who))
+  (define booster (gradient-booster config))
+  (match (hash-ref booster 'gbtree booster)
+    [(hash* ['gbtree_model_param (hash* ['num_trees trees] ['num_parallel_tree forest])])
+     (define rounds (booster-boosted-rounds b #:who who))
+     (< (string->number trees) (* rounds (config-outputs config) (string->number forest)))]
+    [_ #f]))
 
 (define (booster-set-config! b cfg)
   (foreign:booster-load-json-config! b cfg))

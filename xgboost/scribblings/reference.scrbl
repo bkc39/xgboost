@@ -36,7 +36,8 @@ dimensions, and takes the rounds to use as a pair, @racket[#:iteration-range]:
 the first round and the one after the last, @racket[0] for the end of the model.
 A range without rounds is an error, except @racket['(0 . 0)], all of them; only
 values and margins may begin at a later round. A dart booster takes a base
-margin on a DMatrix only.
+margin on a DMatrix only. As in Python, the contributions and interactions of a loaded
+model with @tt{multi_output_tree} trees are wrong there; @racket[predict] refuses them.
 Custom objective training is available by supplying gradient and Hessian
 vectors, with one number for each row and output, for one boosting iteration at
 a time.
@@ -86,7 +87,10 @@ read the same data. The contracts of this chapter use these names, which
   @racket[flvector] or Polars series.}
  @item{@racketidfont{row-values/c}: @racket[#f]; a @racketidfont{numbers/c} with one
   entry per row; or, for a table or DataFrame, the name of a column, as a string or
-  symbol.}]
+  symbol.}
+ @item{@racketidfont{base-margin/c}: a @racketidfont{row-values/c}; or, with a number
+  for each output of a model, a list or vector of rows of numbers, or a
+  @racketidfont{numbers/c} of all of them, row by row.}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
@@ -112,7 +116,7 @@ trained or evaluated on, and keeps them when it is saved. From then on, as in Py
  @item{other data given to @racket[predict] or @racket[inplace-predict] must have
   the same names in the same order, or no names;}
  @item{such data must have the model's number of features; a DMatrix may have
-  fewer.}]
+  fewer, except for contributions and interactions.}]
 
 Nothing is reordered: @racket[(predict model df #:columns (booster-feature-names model))]
 selects and orders the columns. @racket[#:validate-features? #f] skips the check of
@@ -126,7 +130,7 @@ the names, not that of their number.
                   [#:missing missing real? +nan.0]
                   [#:labels labels row-values/c #f]
                   [#:weights weights row-values/c #f]
-                  [#:base-margin base-margin row-values/c #f]
+                  [#:base-margin base-margin base-margin/c #f]
                   [#:group group (or/c #f numbers/c) #f]
                   [#:qid qid row-values/c #f]
                   [#:label-lower-bound lower row-values/c #f]
@@ -142,7 +146,8 @@ named column is not a feature; @racket[columns] selects and orders the features.
 
 Ranking data has @racket[group], the number of rows of each query, or
 @racket[qid], a non-decreasing query id per row, and then one weight per query.
-@racket[base-margin] may have several values per row, one per class.
+@racket[base-margin] is the raw score to start from, such as the @racket['margin]
+prediction of another model.
 @racket[upper] is @racket[+inf.0] for a right-censored row.
 
 @racketblock[
@@ -166,7 +171,7 @@ being copied.
                        [#:missing missing real? +nan.0]
                        [#:labels labels row-values/c #f]
                        [#:weights weights row-values/c #f]
-                       [#:base-margin base-margin row-values/c #f]
+                       [#:base-margin base-margin base-margin/c #f]
                        [#:group group (or/c #f numbers/c) #f]
                        [#:qid qid row-values/c #f]
                        [#:label-lower-bound lower row-values/c #f]
@@ -197,7 +202,7 @@ empty, and @racket[(u64vector 0)] describes a matrix without rows.
                        [#:missing missing real? +nan.0]
                        [#:labels labels row-values/c #f]
                        [#:weights weights row-values/c #f]
-                       [#:base-margin base-margin row-values/c #f]
+                       [#:base-margin base-margin base-margin/c #f]
                        [#:group group (or/c #f numbers/c) #f]
                        [#:qid qid row-values/c #f]
                        [#:label-lower-bound lower row-values/c #f]
@@ -214,7 +219,7 @@ the row of each entry in @racket[indices], below @racket[nrow].
                            [#:missing missing real? +nan.0]
                            [#:labels labels row-values/c #f]
                            [#:weights weights row-values/c #f]
-                           [#:base-margin base-margin row-values/c #f]
+                           [#:base-margin base-margin base-margin/c #f]
                            [#:group group (or/c #f numbers/c) #f]
                            [#:qid qid row-values/c #f]
                            [#:label-lower-bound lower row-values/c #f]
@@ -298,8 +303,8 @@ exists. They take a sequence, not a column name.
               @defproc[(dmatrix-set-label-lower-bound! [dm dmatrix?] [xs numbers/c]) void?]
               @defproc[(dmatrix-set-label-upper-bound! [dm dmatrix?] [xs numbers/c]) void?])]{
 Set one value per row, except that the weights of ranking data are one per
-query, and that a margin may have several values per row. Labels, weights and
-margins must be finite, weights not negative, and bounds not NaN.
+query, and that a margin may have several values per row, in rows or row by row.
+Labels, weights and margins must be finite, weights not negative, and bounds not NaN.
 
 A booster that has used @racket[dm] follows a change of the margin, in every
 thread but one that moves to another OS thread meanwhile, as XGBoost keeps what it
@@ -432,7 +437,7 @@ and @racket["error@0.5"], is recorded once; Python appends both to one list.
 
 With @racket[early-stopping-rounds], training stops when the last metric of the
 last set has not improved for that many rounds. The model keeps all its trees;
-@racket[#:iteration-end 'best] predicts with the best rounds. @racket['auto]
+@racket[#:iteration-range 'best] predicts with the best rounds. @racket['auto]
 maximizes AUC, precision, MAP and NDCG, by name, and minimizes any other metric;
 @racket[maximize?] says so itself.
 
@@ -444,7 +449,7 @@ maximizes AUC, precision, MAP and NDCG, by name, and minimizes any other metric;
          #:eval-metric '("mae" "rmse")
          #:early-stopping-rounds 20
          #:verbose-eval 100))
-(predict model dtest #:iteration-end 'best)]
+(predict model dtest #:iteration-range 'best)]
 
 When @racket[#:objective-fn] is supplied, each round runs a Racket-side
 custom objective: @racket[train] computes margin predictions, calls
@@ -466,8 +471,8 @@ predictions and the DMatrix, and returns a name and a number, or a list of them:
        #:evals `(("valid" . ,dvalid))
        #:metric-fn mean-bias)]
 
-The predictions are those of @racket[predict], one row after another for several
-classes; with an @racket[objective-fn] they are margins. The scores come after
+The predictions are those of @racket[predict] as an @racket[f32vector], one row after
+another for several classes; with an @racket[objective-fn] they are margins. The scores come after
 XGBoost's own, so the last of them decides early stopping. Give @racket[maximize?]
 then: @racket['auto] minimizes a metric named @racket["accuracy"]. The names must be
 the same after every round, and differ from those of XGBoost's metrics. Scores are
@@ -789,14 +794,18 @@ similar XGBoost importance modes.
                   [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
                   [#:missing missing real? +nan.0]
                   [#:validate-features? validate-features? any/c #t]
+                  [#:base-margin base-margin base-margin/c #f]
                   [#:output output (or/c 'value 'margin 'contribs
                                           'approx-contribs 'interactions
                                           'approx-interactions 'leaf)
                             'value]
-                  [#:iteration-end iteration-end
-                                   (or/c exact-nonnegative-integer? 'best) 0]
-                  [#:as as (or/c 'list 'f32vector) 'list])
-         (or/c (listof real?) f32vector?)]{
+                  [#:iteration-range iteration-range
+                                     (or/c (cons/c exact-nonnegative-integer?
+                                                   exact-nonnegative-integer?)
+                                           'best)
+                                     '(0 . 0)]
+                  [#:as as (or/c 'list 'f32vector 'predictions) 'list])
+         (or/c list? f32vector? predictions?)]{
 Predicts for each row of @racket[X], a DMatrix or anything @racket[dmatrix]
 accepts. @racket[ncol], @racket[columns] and @racket[missing] are as in
 @racket[dmatrix], and an error for a DMatrix.
@@ -808,17 +817,58 @@ check. See @secref["reference-feature-names"].
 @racketblock[
 (predict model df #:columns (booster-feature-names model))]
 
-By default, predictions are returned as a list. Pass @racket[#:as 'f32vector]
-to receive the Racket @racket[f32vector?] copied from XGBoost output.
+The result has one entry per row: a flonum, or a list where a row has several, such
+as the probabilities of a @racket["multi:softprob"] model. @racket[#:as 'f32vector]
+gives the numbers in one flat vector, row by row, and @racket[#:as 'predictions] adds
+their shape.
 
-@racket[#:iteration-end] limits prediction to the first N boosting rounds;
-@racket[0] means all available rounds, and @racket['best] those up to
-@racket[booster-best-iteration], for a model trained with early stopping.
-A number past the last round is an error. A @racket["gblinear"] model has only
-its last round: any number other than all its rounds is an error, and so is
-@racket['best], unless the best round is the last. Python uses the last round
-instead.
+@racketblock[
+(predict model X)
+(predictions-shape (predict model X #:as 'predictions #:output 'contribs))]
+
+The shape is that of the array Python returns, for @math{n} rows, @math{F}
+features, @math{T} trees and @math{K} outputs, which are the classes, labels or
+quantiles of the model:
+
+@tabular[#:style 'boxed #:column-properties '(left left left) #:row-properties '(bottom-border ())
+(list
+ (list @elem{@racket[output]} "One output" @elem{@math{K} outputs})
+ (list @elem{@racket['value]} @math{(n)} @elem{@math{(n K)}; @racket["multi:softmax"]: @math{(n)}, the class})
+ (list @elem{@racket['margin]} @math{(n)} @math{(n K)})
+ (list @elem{@racket['contribs], @racket['approx-contribs]} @math{(n F+1)} @math{(n K F+1)})
+ (list @elem{@racket['interactions], @racket['approx-interactions]} @math{(n F+1 F+1)} @math{(n K F+1 F+1)})
+ (list @elem{@racket['leaf]} @elem{@math{(n T)}, or @math{(n)} for one tree} @math{(n T)}))]
+
+Contributions and interactions are an error for a model with trees of several outputs,
+those of @racket["multi_output_tree"]. A @racket["gblinear"] model has contributions,
+but no interactions or leaves.
+
+Data without rows gives @racket['()], of shape @racket['(0)]. A model without rounds
+gives leaves of shape @math{(n 0)}, where Python's have @math{(0)}. Contributions and
+interactions need a DMatrix with all of the model's features.
+
+@racket[iteration-range] is a pair of the first round and the one after the last;
+an end of @racket[0] is the last round, and @racket['best] stands for the rounds up
+to @racket[booster-best-iteration], for a model trained with early stopping. A range
+past the last round is an error, and so is one without rounds, for which Python returns
+the base score. Contributions, interactions and leaves begin at round 0: for later
+rounds, use @racket[booster-slice]. A @racket["gblinear"] model has only its last round,
+so any range but all of its rounds is an error; Python uses the last round instead.
+
+@racketblock[
+(predict model X #:iteration-range '(10 . 20))
+(predict model X #:iteration-range 'best)]
+
+@racket[base-margin] is the raw score to start from, instead of the model's base
+score. It has a number for each row and output, as the @racket['margin] prediction of a
+model with as many outputs has. A column that it names is not a feature. A DMatrix has
+its own.
 }
+
+@defstruct*[predictions ([vector f32vector?] [shape (listof exact-nonnegative-integer?)])
+            #:transparent]{
+The result of a prediction with @racket[#:as 'predictions]: the numbers in
+row-major order, and their shape, which is that of the array Python returns.}
 
 @defproc[(inplace-predict [booster booster?]
                           [X data/c]
@@ -826,13 +876,18 @@ instead.
                           [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
                           [#:missing missing real? +nan.0]
                           [#:validate-features? validate-features? any/c #t]
+                          [#:base-margin base-margin base-margin/c #f]
                           [#:output output (or/c 'value 'margin) 'value]
-                          [#:iteration-end iteration-end
-                                           (or/c exact-nonnegative-integer? 'best) 0]
-                          [#:as as (or/c 'list 'f32vector) 'list])
-         (or/c (listof real?) f32vector?)]{
+                          [#:iteration-range iteration-range
+                                             (or/c (cons/c exact-nonnegative-integer?
+                                                           exact-nonnegative-integer?)
+                                                   'best)
+                                             '(0 . 0)]
+                          [#:as as (or/c 'list 'f32vector 'predictions) 'list])
+         (or/c list? f32vector? predictions?)]{
 As @racket[predict], without building a DMatrix; only values and margins. A
-@racket["dart"] booster without rounds is an error here.
+@racket["dart"] model takes no @racket[base-margin] here, and is an error without
+rounds; a @racket["gblinear"] model does not predict in place.
 }
 
 @deftogether[(@defproc[(inplace-predict-csr [booster booster?]
@@ -841,21 +896,32 @@ As @racket[predict], without building a DMatrix; only values and margins. A
                                             [values f32vector?]
                                             [ncol exact-positive-integer?]
                                             [#:missing missing real? +nan.0]
+                                            [#:validate-features? validate-features? any/c #t]
+                                            [#:base-margin base-margin base-margin/c #f]
                                             [#:output output (or/c 'value 'margin) 'value]
-                                            [#:iteration-end iteration-end
-                                                             (or/c exact-nonnegative-integer? 'best) 0]
-                                            [#:as as (or/c 'list 'f32vector) 'list])
-                       (or/c (listof real?) f32vector?)]
+                                            [#:iteration-range iteration-range
+                                                               (or/c (cons/c exact-nonnegative-integer?
+                                                                             exact-nonnegative-integer?)
+                                                                     'best)
+                                                               '(0 . 0)]
+                                            [#:as as (or/c 'list 'f32vector 'predictions) 'list])
+                       (or/c list? f32vector? predictions?)]
               @defproc[(inplace-predict-columns [booster booster?]
                                                 [columns (non-empty-listof f32vector?)]
                                                 [#:missing missing real? +nan.0]
+                                                [#:validate-features? validate-features? any/c #t]
+                                                [#:base-margin base-margin base-margin/c #f]
                                                 [#:output output (or/c 'value 'margin) 'value]
-                                                [#:iteration-end iteration-end
-                                                                 (or/c exact-nonnegative-integer? 'best) 0]
-                                                [#:as as (or/c 'list 'f32vector) 'list])
-                       (or/c (listof real?) f32vector?)])]{
+                                                [#:iteration-range iteration-range
+                                                                   (or/c (cons/c exact-nonnegative-integer?
+                                                                                 exact-nonnegative-integer?)
+                                                                         'best)
+                                                                   '(0 . 0)]
+                                                [#:as as (or/c 'list 'f32vector 'predictions) 'list])
+                       (or/c list? f32vector? predictions?)])]{
 As @racket[inplace-predict], for the data of @racket[csr->dmatrix] or
-@racket[columns->dmatrix].
+@racket[columns->dmatrix]. Such data has no names, so @racket[validate-features?]
+has nothing to check.
 }
 
 @section{Evaluation}

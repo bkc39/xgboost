@@ -10,6 +10,7 @@
          "../structs.rkt")
 
 (provide output-width
+         config-outputs
          learn-output-width!
          keep-output-width!
          forget-output-widths!)
@@ -18,19 +19,20 @@
   (hash-ref (booster-impl-widths b) output 1))
 
 ;; XGBoost tells the number of outputs only in its config.  A string in there has
-;; its quotes escaped, so only the parameters match.  Values may be fewer, as with
-;; multi:softmax, but not more.
+;; its quotes escaped, so only the parameters match.
+(define (config-outputs config)
+  (apply max
+         1
+         (map string->number
+              (regexp-match* #px"\"num_(?:class|target)\":\"(\\d+)\"" config
+                             #:match-select cadr))))
+
+;; Values may be fewer than the outputs, as with multi:softmax, but not more.
 (define (learn-output-width! who b output)
   (define (outputs)
-    (define config
-      (copy-string-result who
-                          (lambda (capacity buf)
-                            (xgb-booster-save-json-config/raw b capacity buf))))
-    (apply max
-           1
-           (map string->number
-                (regexp-match* #px"\"num_(?:class|target)\":\"(\\d+)\"" config
-                               #:match-select cadr))))
+    (config-outputs (copy-string-result who
+                                        (lambda (capacity buf)
+                                          (xgb-booster-save-json-config/raw b capacity buf)))))
   (hash-ref! (booster-impl-widths b) output outputs))
 
 ;; A row has as many leaves as the rounds of the prediction have trees.
