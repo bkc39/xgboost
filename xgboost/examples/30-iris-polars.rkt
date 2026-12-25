@@ -27,8 +27,7 @@ per-row probability vector we @racket[argmax] into a class.
          (only-in racket/dict dict-ref)
          racket/file
          (only-in racket/list last make-list shuffle)
-         racket/runtime-path
-         racket/sequence)]
+         racket/runtime-path)]
 
 @chunk[<r30-provide>
 (provide run-example)]
@@ -40,8 +39,8 @@ the features and @tt{species} is the (string) target.
   (define-runtime-path iris-csv "data/iris.csv")]
 
 @bold{Helpers.} A reproducible random choice of the test rows, as a boolean mask,
-and @racket["multi:softprob"] post-processing (flat probabilities to per-row
-@racket[argmax] to accuracy).
+and @racket["multi:softprob"] post-processing: @racket[predict] gives each row a
+list of its probabilities, whose largest is the class.
 
 @chunk[<r30-helpers>
   (define (random-mask n n-true seed)
@@ -54,11 +53,8 @@ and @racket["multi:softprob"] post-processing (flat probabilities to per-row
               ([p (in-list probs)] [i (in-naturals)])
       (if (> p bv) (values i p) (values best bv))))
 
-  ;; `predict` on a softprob booster returns one flat list of length 3*N; slice
-  ;; it back into per-row probability triples and take the argmax class.
   (define (predict-classes bst df)
-    (define probs (predict bst df #:columns (booster-feature-names bst)))
-    (for/list ([row (in-slice 3 probs)]) (argmax-class row)))
+    (map argmax-class (predict bst df #:columns (booster-feature-names bst))))
 
   (define (accuracy preds labels)
     (/ (for/sum ([p (in-list preds)] [y (in-list labels)]) (if (= p y) 1 0))

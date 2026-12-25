@@ -88,7 +88,7 @@
       [(if (eq? maximize? 'auto) (maximized? metric) maximize?) (> (- score min-delta) best-score)]
       [else (> (- best-score min-delta) score)]))
   (define (before-training model)
-    (when (and save-best? (gblinear? model))
+    (when (and save-best? (gblinear? model #:who 'early-stopping))
       (raise-arguments-error
        'early-stopping
        "#:save-best? needs a model of trees; the rounds of a gblinear model are not separate"))

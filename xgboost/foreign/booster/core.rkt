@@ -42,11 +42,11 @@
                             (xgb-booster-slice/raw b begin-layer end-layer step))
                 '()))
 
-(define (booster-boosted-rounds h)
-  (xgb-check 'booster-boosted-rounds (xgb-booster-boosted-rounds/raw h)))
+(define (booster-boosted-rounds h #:who [who 'booster-boosted-rounds])
+  (xgb-check who (xgb-booster-boosted-rounds/raw h)))
 
-(define (booster-num-feature h)
-  (xgb-check 'booster-num-feature (xgb-booster-num-feature/raw h)))
+(define (booster-num-feature h #:who [who 'booster-num-feature])
+  (xgb-check who (xgb-booster-num-feature/raw h)))
 
 ;; A learning rate may change in every round, and to learn the widths again is slow.
 (define (booster-set-param! h key value)

@@ -158,16 +158,16 @@
     (define columns (list (list->f32vector (map car rows)) (list->f32vector (map cadr rows))))
     (define expected (predict (booster-slice stopped 0 (add1 best)) dvalid))
     (check-not-equal? (predict stopped dvalid) expected)
-    (check-equal? (predict stopped dvalid #:iteration-end 'best) expected)
+    (check-equal? (predict stopped dvalid #:iteration-range 'best) expected)
     (define in-order (reverse expected))
-    (check-equal? (inplace-predict stopped rows #:iteration-end 'best) in-order)
-    (check-equal? (inplace-predict-columns stopped columns #:iteration-end 'best) in-order)
+    (check-equal? (inplace-predict stopped rows #:iteration-range 'best) in-order)
+    (check-equal? (inplace-predict-columns stopped columns #:iteration-range 'best) in-order)
     (check-equal? (inplace-predict-csr stopped
                                        (list->u64vector (range 0 122 2))
                                        (list->u32vector (append* (make-list 60 '(0 1))))
                                        (list->f32vector (append* rows))
                                        2
-                                       #:iteration-end 'best)
+                                       #:iteration-range 'best)
                   in-order))
 
   (test-case "the best score is its entry in the history"
@@ -392,7 +392,7 @@
              #:verbose-eval #f))
     (check-equal? (~> model booster-eval-history (dict-ref "valid") (dict-ref "rmse") length)
                   (booster-boosted-rounds model))
-    (check-equal? (length (predict model dvalid #:iteration-end 'best)) (length rows))
+    (check-equal? (length (predict model dvalid #:iteration-range 'best)) (length rows))
     (check-equal? (~> model booster-eval-history eval-history->dataframe (ref "valid-rmse")
                       series->list)
                   (scores-of model "valid" "rmse"))))

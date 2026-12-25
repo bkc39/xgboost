@@ -123,7 +123,7 @@
     (check-true (>= again-best rounds))
     (check-equal? (booster-boosted-rounds again) (+ rounds (length scores)))
     (check-eqv? (booster-best-score again) (list-ref scores (- again-best rounds)))
-    (check-equal? (predict again deval #:iteration-end 'best)
+    (check-equal? (predict again deval #:iteration-range 'best)
                   (predict (booster-slice again 0 (add1 again-best)) deval)))
 
   (test-case "rounds are counted from 0, and printed so"
@@ -162,9 +162,9 @@
     (check-equal? (booster-boosted-rounds continued) 6)
     (check-equal? (predict continued deval) (predict (fit #:rounds 6 #:params linear) deval))
     (check-equal? (booster-best-iteration continued) 5)
-    (check-equal? (predict continued deval #:iteration-end 'best) (predict continued deval))
+    (check-equal? (predict continued deval #:iteration-range 'best) (predict continued deval))
     (define worsening
       (fit #:rounds 3 #:from half #:params linear #:early-stopping-rounds 2 #:maximize? #t))
     (check-equal? (booster-best-iteration worsening) 3)
-    (check-exn #rx"a gblinear model has only its last round, 5, and its best is 3"
-               (lambda () (predict worsening deval #:iteration-end 'best)))))
+    (check-exn #rx"a gblinear model has only its last round, 5; without #:iteration-range"
+               (lambda () (predict worsening deval #:iteration-range 'best)))))

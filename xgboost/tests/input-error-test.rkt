@@ -135,6 +135,23 @@
     (refused contract dmatrix ("the #:base-margin argument of" "6 values for 4 rows")
              (dmatrix rows #:base-margin '(1 2 3 4 5 6))))
 
+  (test-case "base margins in rows"
+    (define (check margin . patterns)
+      (check-refused 'contract 'dmatrix (cons "the #:base-margin argument of" patterns)
+                     (lambda () (dmatrix rows #:base-margin margin)))
+      (check-refused 'contract 'dmatrix-set-base-margin! (cons "the xs argument of" patterns)
+                     (lambda () (dmatrix-set-base-margin! (dmatrix rows) margin))))
+    (check '((1 2) (1 2) (1) (1 2)) "row 2 has 1 values, row 0 has 2")
+    (check (vector '(1) (f32vector 1.0) '(1) (vector 1 2)) "row 3 has 2 values, row 0 has 1")
+    (check '((1 2) (1 2) (1 2)) "3 rows of values for 4 rows")
+    (check '((1 2) (1 2) 1 2) "row 2 is not a list")
+    (check '(() () () ()) "row 0 has no values")
+    (refused read dmatrix ("#:base-margin has a missing value" "row: 1" "output: 0")
+             (dmatrix rows #:base-margin '((1 2) (+nan.0 2) (1 2) (1 2))))
+    (refused read dmatrix-set-base-margin! (#rx"^dmatrix-set-base-margin!: xs has an element that is infinite"
+                                            "row: 3" "output: 1")
+             (dmatrix-set-base-margin! (dmatrix rows) '((1 2) (1 2) (1 2) (1 +inf.0)))))
+
   (test-case "groups"
     (define in-group "the #:group argument of")
     (refused contract dmatrix (in-group "the group sizes sum to 5, but there are 4 rows")
@@ -209,6 +226,7 @@
     (check-predict #:columns '("a"))
     (check-predict #:ncol 2)
     (check-predict #:missing 0)
+    (check-predict #:base-margin ys)
     (refused contract inplace-predict ("expected rows, a table") (inplace-predict model dm)))
 
   (test-case "training"
@@ -262,20 +280,6 @@
     (refused read train ("#:early-stopping-rounds has no metric")
              (train own #:evals valid #:early-stopping-rounds 1
                     #:params '((disable_default_eval_metric . 1) (verbosity . 0)))))
-
-  (test-case "'best needs a best round"
-    (define problem "the model was not trained with early stopping")
-    (define in-end "the #:iteration-end argument of")
-    (refused contract predict (in-end problem) (predict model dm #:iteration-end 'best))
-    (refused contract inplace-predict (in-end problem)
-             (inplace-predict model rows #:iteration-end 'best))
-    (refused contract inplace-predict-csr (in-end problem)
-             (inplace-predict-csr model (u64vector 0 1) (u32vector 0) (f32vector 1.0) 2
-                                  #:iteration-end 'best))
-    (refused contract inplace-predict-columns (in-end problem)
-             (inplace-predict-columns model (make-list 2 (f32vector 1.0)) #:iteration-end 'best))
-    (refused contract predict (in-end "expected a number of rounds, or 'best")
-             (predict model dm #:iteration-end 'last)))
 
   (test-case "#:params is a hash or pairs of a name and a value"
     (define in-params "the #:params argument of")

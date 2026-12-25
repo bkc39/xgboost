@@ -5,7 +5,8 @@
 ;; `dmatrix-create-from-mat` and the csr / csc constructors pass their vectors
 ;; directly.  The array-interface variants accept XGBoost JSON
 ;; __array_interface__ strings, and the dense / columnar constructors encode
-;; copies of Racket vectors into those strings.
+;; copies of Racket vectors into those strings.  `#:who` names the function that
+;; errors are about; only the high-level API gives it.
 
 (require ffi/vector
          "../array-interface.rkt"
@@ -62,13 +63,15 @@
   (wrap-dmatrix
    (xgb-handle who (create indptr indices data size (missing-config missing)))))
 
-(define (dmatrix-create-from-csr indptr indices data ncol [missing +nan.0])
-  (create-from-sparse 'dmatrix-create-from-csr
+(define (dmatrix-create-from-csr indptr indices data ncol [missing +nan.0]
+                                 #:who [who 'dmatrix-create-from-csr])
+  (create-from-sparse who
                       xgb-dmatrix-create-from-csr/raw
                       indptr indices data ncol missing))
 
-(define (dmatrix-create-from-csc indptr indices data nrow [missing +nan.0])
-  (create-from-sparse 'dmatrix-create-from-csc
+(define (dmatrix-create-from-csc indptr indices data nrow [missing +nan.0]
+                                 #:who [who 'dmatrix-create-from-csc])
+  (create-from-sparse who
                       xgb-dmatrix-create-from-csc/raw
                       indptr indices data nrow missing))
 

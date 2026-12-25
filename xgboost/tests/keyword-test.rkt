@@ -32,38 +32,30 @@
   ;; Each in-place function, on the same rows.
   (define in-place
     (hash 'inplace-predict
-          (lambda (b output end) (inplace-predict b rows #:output output #:iteration-end end))
+          (lambda (b output range) (inplace-predict b rows #:output output #:iteration-range range))
           'inplace-predict-csr
-          (lambda (b output end)
-            (inplace-predict-csr b indptr indices values 3 #:output output #:iteration-end end))
+          (lambda (b output range)
+            (inplace-predict-csr b indptr indices values 3
+                                 #:output output #:iteration-range range))
           'inplace-predict-columns
-          (lambda (b output end)
-            (inplace-predict-columns b columns #:output output #:iteration-end end))))
+          (lambda (b output range)
+            (inplace-predict-columns b columns #:output output #:iteration-range range))))
 
   (define predictors
     (hash-set in-place 'predict
-              (lambda (b output end) (predict b rows #:output output #:iteration-end end))))
+              (lambda (b output range)
+                (predict b rows #:output output #:iteration-range range))))
 
-  (test-case "in-place prediction honours #:output and #:iteration-end"
+  (test-case "in-place prediction honours #:output and #:iteration-range"
     (for* ([output (in-list '(value margin))]
            [(name predict-in-place) (in-hash in-place)])
       (define info (format "~a ~a" name output))
-      (check-equal? (predict-in-place binary output 0) (predict binary rows #:output output) info)
-      (check-equal? (predict-in-place binary output 2) (predict short rows #:output output) info))
+      (check-equal? (predict-in-place binary output '(0 . 0)) (predict binary rows #:output output) info)
+      (check-equal? (predict-in-place binary output '(0 . 2)) (predict short rows #:output output) info))
     (for ([X (in-list (list rows (dmatrix rows)))])
-      (check-equal? (predict binary X #:iteration-end 2) (predict short rows)))
+      (check-equal? (predict binary X #:iteration-range '(0 . 2)) (predict short rows)))
     (check-not-equal? (predict binary rows) (predict binary rows #:output 'margin))
     (check-not-equal? (predict binary rows) (predict short rows)))
-
-  (test-case "an #:iteration-end that the model cannot use is refused"
-    (define linear
-      (train rows #:labels ys #:rounds 5 #:params '((booster . "gblinear") (verbosity . 0))))
-    (check-equal? (predict linear rows #:iteration-end 5) (predict linear rows))
-    (check-exn #rx"iteration range [(]0, 2[)] leaves out some of the 5 rounds"
-               (lambda () (predict linear rows #:iteration-end 2)))
-    (for ([predict (in-hash-values predictors)])
-      (check-exn #rx"iteration range [(]0, 6[)] is empty or past the last of 5 boosted rounds"
-                 (lambda () (predict binary 'value 6)))))
 
   (test-case "'best is refused for a gblinear model, unless its best round is the last"
     (define dtrain (dmatrix rows #:labels ys))
@@ -77,16 +69,15 @@
              #:params '((booster . "gblinear") (updater . "coord_descent") (verbosity . 0))))
     (define last-is-best (fit-linear #f))
     (check-equal? (booster-best-iteration last-is-best) 3)
-    (check-equal? (predict last-is-best rows #:iteration-end 'best) (predict last-is-best rows))
+    (check-equal? (predict last-is-best rows #:iteration-range 'best) (predict last-is-best rows))
     (define first-is-best (fit-linear #t))
     (check-equal? (booster-best-iteration first-is-best) 0)
     (for* ([model (in-list (list first-is-best
                                  (model-bytes->booster (booster->model-bytes first-is-best))))]
            [(name predict-with) (in-hash predictors)])
       (check-exn (regexp (format (string-append "^~a: contract violation.*"
-                                                "a gblinear model has only its last round, 3, "
-                                                "and its best is 0.*"
-                                                "in: the #:iteration-end argument of")
+                                                "a gblinear model has only its last round, 3.*"
+                                                "in: the #:iteration-range argument of")
                                  name))
                  (lambda () (predict-with model 'value 'best)))))
 

@@ -7,7 +7,7 @@
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in ffi/vector f32vector->list f32vector-length)
            (only-in racket/dict dict-keys dict-ref)
-           (only-in racket/list last make-list take)
+           (only-in racket/list flatten last make-list take)
            (only-in racket/match match-define)
            rackunit
            (only-in threading ~>)
@@ -37,7 +37,8 @@
                                   '((booster . "dart") (rate_drop . 0.4) (one_drop . 1)))
                  #:rounds 8
                  #:objective-fn objective-fn)
-          (predict (dict-ref classes-evals "eval"))))
+          (predict (dict-ref classes-evals "eval"))
+          flatten))
     (check-false (python-difference "dart" (dart-predictions #f) (dart-predictions softmax-loss)
                                     #:tolerance 1e-5)))
 
@@ -50,7 +51,8 @@
       (cons "none" 0))
     (define (check-seen model _round _scores)
       (for ([dm (in-list (map cdr evals))])
-        (check-equal? (f32vector->list (hash-ref seen dm)) (predict model dm #:output output))))
+        (check-equal? (f32vector->list (hash-ref seen dm))
+                      (flatten (predict model dm #:output output)))))
     (train (dict-ref evals "train")
            #:params (append (fixture-params fixture) more-params)
            #:rounds 4

@@ -32,6 +32,27 @@
     (check-equal? (ffi:dmatrix->list slice)
                   '((5.0 6.0) (1.0 2.0))))
 
+  (test-case "a slice of trees of several outputs outlives those of its parent"
+    (define rows '((1.0 2.0) (3.0 4.0) (5.0 6.0) (7.0 8.0)))
+    (define (fit . params)
+      (train rows
+             #:labels '(0 1 2 0)
+             #:rounds 4
+             #:params (append params '((verbosity . 0) (min_child_weight . 0)))))
+    (define (copy b)
+      (model-bytes->booster (booster->model-bytes b)))
+    (define trained
+      (fit '(multi_strategy . multi_output_tree) '(objective . "multi:softprob") '(num_class . 3)))
+    (define other (fit))
+    (define parents (for/list ([_ (in-range 10)]) (copy trained)))
+    (define slices (for/list ([parent (in-list parents)]) (booster-slice parent 0 2)))
+    (for-each booster-reset! parents)
+    (for ([_ (in-range 50)])
+      (copy other))
+    (define expected (predict (booster-slice trained 0 2) rows))
+    (for ([slice (in-list slices)])
+      (check-equal? (predict slice rows) expected)))
+
   (test-case "Booster retains training DMatrix across GC"
     (define b
       (let ()
@@ -162,6 +183,21 @@
        (check-true (> (length objects) 400))
        (check-equal? (count weak-box-value objects) 0)
        (check-equal? (length callbacks) 4))))
+
+  (test-case "in-place predictions with a base margin give back their buffers"
+    (define rows '((1.0 2.0 0.5) (2.0 1.0 0.5) (3.0 1.0 2.0)))
+    (define model (train rows #:labels '(1.0 2.0 3.0) #:rounds 1 #:verbosity 0))
+    (define-values (indptr indices entries) (rows->csr rows))
+    (define columns (rows->columns rows))
+    (define margin '(0.5 1.5 2.5))
+    (force-gc!)
+    (define baseline (pinned-buffer-count))
+    (for ([_ (in-range 100)])
+      (inplace-predict model rows #:base-margin margin)
+      (inplace-predict-csr model indptr indices entries 3 #:base-margin margin)
+      (inplace-predict-columns model columns #:base-margin margin))
+    (force-gc!)
+    (check-equal? (pinned-buffer-count) baseline))
 
   ;; In KiB.
   (define (memory key)

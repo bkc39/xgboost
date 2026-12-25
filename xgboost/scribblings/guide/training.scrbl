@@ -104,7 +104,7 @@ unless told otherwise:
 @racketblock[
 (booster-best-iteration model)
 (booster-best-score model)
-(predict model dtest #:iteration-end 'best)
+(predict model dtest #:iteration-range 'best)
 ]
 
 @racket[save-model] keeps the best round and its score, for

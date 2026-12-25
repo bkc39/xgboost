@@ -4,7 +4,8 @@
 ;;
 ;; `booster-predict` runs against an existing DMatrix; the `*-from-dense`,
 ;; `*-from-csr`, and `*-from-columnar` variants are inplace-prediction APIs
-;; that take buffers directly without constructing a DMatrix.
+;; that take buffers directly without constructing a DMatrix.  `#:who` names the
+;; function that errors are about; only the high-level API gives it.
 
 (require ffi/unsafe
          ffi/vector
@@ -55,6 +56,7 @@
      (values buf2 shape)]))
 
 (define (booster-predict h dmat
+                         #:who [who 'booster-predict]
                          #:output [output 'value]
                          #:iteration-range [iteration-range all-rounds]
                          #:training? [training? #f])
@@ -66,23 +68,23 @@
     ;; XGBoost keeps these only.  Of these only, a dart booster drops trees, and
     ;; draws them again in each call.
     [(memq output '(value margin))
-     (define use (start-use! 'booster-predict h dmat))
+     (define use (start-use! who h dmat))
      (define-values (predictions shape)
-       (copy-prediction-result 'booster-predict h output rows (raw training?)
+       (copy-prediction-result who h output rows (raw training?)
                                #:untrained (and training? (raw #f))))
      (when (equal? iteration-range all-rounds)
        (keep-all! use (output-width h output)))
      (values predictions shape)]
     [else
-     (follow-margin! 'booster-predict h dmat)
-     (copy-prediction-result 'booster-predict h output rows (raw training?))]))
+     (follow-margin! who h dmat)
+     (copy-prediction-result who h output rows (raw training?))]))
 
 (define (booster-predict-from-dense h data nrow ncol
+                                    #:who [who 'booster-predict-from-dense]
                                     #:missing [missing +nan.0]
                                     #:output [output 'value]
                                     #:iteration-range [iteration-range all-rounds]
                                     #:base-margin [margin #f])
-  (define who 'booster-predict-from-dense)
   (unless (= (f32vector-length data) (* nrow ncol))
     (raise-argument-error who
                           (format "f32vector of length ~a (nrow*ncol)" (* nrow ncol))
@@ -97,13 +99,14 @@
      (xgb-booster-predict-from-dense/raw h output begin end data nrow ncol missing margin buf))))
 
 (define (booster-predict-from-csr h indptr indices data ncol
+                                  #:who [who 'booster-predict-from-csr]
                                   #:missing [missing +nan.0]
                                   #:output [output 'value]
                                   #:iteration-range [iteration-range all-rounds]
                                   #:base-margin [margin #f])
   (match-define (cons begin end) iteration-range)
   (copy-prediction-result
-   'booster-predict-from-csr
+   who
    h
    output
    (sub1 (u64vector-length indptr))
@@ -112,11 +115,11 @@
                                        indptr indices data ncol missing margin buf))))
 
 (define (booster-predict-from-columnar h columns
+                                       #:who [who 'booster-predict-from-columnar]
                                        #:missing [missing +nan.0]
                                        #:output [output 'value]
                                        #:iteration-range [iteration-range all-rounds]
                                        #:base-margin [margin #f])
-  (define who 'booster-predict-from-columnar)
   (define nrow (f32vector-length (car columns)))
   (for ([col (in-list columns)])
     (unless (= (f32vector-length col) nrow)

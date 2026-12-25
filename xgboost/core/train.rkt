@@ -85,9 +85,9 @@
 ;; XGBoost makes a booster of another kind anew, without the rounds that it has.
 (define (call-keeping-rounds b set-params!)
   (define rounds (booster-boosted-rounds b))
-  (define kind (booster-kind b))
+  (define kind (booster-kind b #:who 'train))
   (set-params!)
-  (define new-kind (booster-kind b))
+  (define new-kind (booster-kind b #:who 'train))
   (unless (or (zero? rounds) (equal? new-kind kind))
     (raise-arguments-error 'train
                            "#:from has rounds of another kind of booster, which would be dropped"

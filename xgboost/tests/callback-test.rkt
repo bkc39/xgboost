@@ -217,7 +217,7 @@
       (check-equal? (booster->bytes from) snapshot)))
 
   (test-case "an exception, a break or an escape in a hook ends the training, and calls no other"
-    (define reference (predictions (fit #:rounds 3) deval))
+    (define reference (predict (fit #:rounds 3) deval))
     (define later '())
     (define (escaping-train leave place)
       (set! later '())
@@ -263,8 +263,7 @@
                         (escaping-train (lambda () (escape 'escaped)) place))
                       'escaped)
         (check-no-later)
-        (check-equal? (f32vector->list (predictions (fit #:rounds 3) deval))
-                      (f32vector->list reference)))))
+        (check-equal? (predict (fit #:rounds 3) deval) reference))))
 
   (test-case "early-stopping as a callback is #:early-stopping-rounds"
     (define by-option (fit #:rounds 200 #:early-stopping-rounds 5))
@@ -299,7 +298,7 @@
       (check-equal? (booster-best-iteration saved) best)
       (check-equal? (booster-best-score saved) (booster-best-score stopped))
       (check-equal? (predict saved deval) (predict kept deval))
-      (check-equal? (predict saved deval #:iteration-end 'best) (predict saved deval))
+      (check-equal? (predict saved deval #:iteration-range 'best) (predict saved deval))
       (check-equal? (booster-dump saved) (booster-dump kept))
       (check-equal? (booster-eval-history saved)
                     (map-scores (lambda (scores) (if from (drop scores 4) scores))
