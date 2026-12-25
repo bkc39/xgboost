@@ -27,6 +27,11 @@
 
 (define test-timeouts
   '(("tests/callback-test.rkt" 300)
+    ("tests/categorical-cv-test.rkt" 300)
+    ("tests/categorical-error-test.rkt" 300)
+    ("tests/categorical-options-test.rkt" 300)
+    ("tests/categorical-test.rkt" 300)
+    ("tests/categorical-training-test.rkt" 300)
     ("tests/continue-test.rkt" 300)
     ("tests/core-test.rkt" 300)
     ("tests/cuda-driver-test.rkt" 300)
@@ -42,6 +47,7 @@
     ("tests/foreign-safety-test.rkt" 300)
     ("tests/input-error-test.rkt" 300)
     ("tests/input-test.rkt" 300)
+    ("tests/kept-categories-test.rkt" 300)
     ("tests/keyword-test.rkt" 300)
     ("tests/metric-fn-test.rkt" 300)
     ("tests/native-test.rkt" 300)

@@ -161,11 +161,11 @@
   (and X (data-names X)))
 
 ;; A DMatrix was made with its data, so only a keyword's default goes with one.
-(define (raw-only/c X contract)
+(define (raw-only/c X contract [default +nan.0])
   (if (dmatrix? X)
       (explained 'absent
                  (lambda (v)
-                   (and v (not (eqv? v +nan.0)) "X is a DMatrix, which has its data already")))
+                   (and v (not (eqv? v default)) "X is a DMatrix, which has its data already")))
       contract))
 
 (define missing/c

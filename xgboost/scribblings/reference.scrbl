@@ -1,6 +1,6 @@
 #lang scribble/manual
 
-@(require (for-label (only-in datasets/core dataset-missing dataset-table? load-dataset-table)
+@(require (for-label (only-in datasets/core dataset-missing dataset-table dataset-table? load-dataset-table)
                      ffi/vector
                      racket/base
                      racket/contract
@@ -90,14 +90,17 @@ read the same data. The contracts of this chapter use these names, which
   symbol.}
  @item{@racketidfont{base-margin/c}: a @racketidfont{row-values/c}; or, with a number
   for each output of a model, a list or vector of rows of numbers, or a
-  @racketidfont{numbers/c} of all of them, row by row.}]
+  @racketidfont{numbers/c} of all of them, row by row.}
+ @item{@racketidfont{categorical/c}: @racket[#f]; or, for a table or DataFrame,
+  @racket[#t] or a list whose elements are names of columns, or pairs of such a name
+  and the list of its categories: see @secref["reference-categories"].}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
 a 32-bit float is an error, unless @racket[#:missing] is infinite. So is a cell
 that is not a number, @racket[#t] and @racket[#f] among them; a Polars boolean
-column is 1 and 0. A string column is an error unless @racket[#:columns] leaves it
-out.
+column is 1 and 0. A string column is an error unless @racket[#:categorical] asks for
+it, or @racket[#:columns] leaves it out.
 
 @subsection[#:tag "reference-feature-names"]{Feature Names}
 
@@ -122,12 +125,87 @@ Nothing is reordered: @racket[(predict model df #:columns (booster-feature-names
 selects and orders the columns. @racket[#:validate-features? #f] skips the check of
 the names, not that of their number.
 
+@subsection[#:tag "reference-categories"]{Categories}
+
+Text is an error unless @racket[#:categorical] asks for it: @racket[#t] for all text
+columns, or a list of columns. A column of integers can be in the list too. An element
+of the list is a name, or a name with its categories, in the order of their codes:
+
+@racketblock[
+(define cars (dataset-table '("price" "color" "doors")
+                            '((9.5 7.0 8.0) ("red" "blue" "red") (3 5 5))))
+(dmatrix cars #:labels "price" #:categorical #t)
+(dmatrix cars #:labels "price" #:categorical '("color" "doors"))
+(dmatrix cars #:labels "price" #:categorical '(("color" "red" "green" "blue")))]
+
+Without the categories, text is in the order of @racket[string<?] and integers are in
+that of @racket[<], as in pandas. The empty string is a category.
+@racket[dataset-missing] and a Polars null are missing values; @racket[#:missing] is for
+the columns of numbers only. The text columns of a DataFrame are those of type String,
+Categorical and Enum. An Enum has the order of its declaration, with the categories that
+no row has.
+
+The model keeps the categories, also when it is saved, copied or sliced;
+@racket[booster-categories] returns them. A table given to @racket[predict],
+@racket[inplace-predict] or @racket[#:evals], or to @racket[train] with @racket[#:from],
+is then read by them, so the order and number of its values do not matter. A value that
+is not one of the categories is an error, or, with
+@racket[#:unseen-category 'missing], a missing value.
+
+Any other data has codes for its categories: integers from @racket[0] to
+@racket[16777215], in the features of type @racket["c"].
+
+@racketblock[
+(dmatrix '((9.5 0) (7.0 2)) #:feature-types '("float" "c"))]
+
+A model trained on codes takes codes, also from an integer column of a table; it does
+not know which text they are. A model that has categories takes text, integers or a
+DMatrix with the same categories, and codes only with
+@racket[#:validate-features? #f].
+
+To predict or evaluate, a model takes the numbers of a DMatrix for the codes of a feature
+that is not of type @racket["c"] there, as Python does, and does not check that they are
+codes. To train on, such a DMatrix is an error. An evaluation set does not make a feature
+categorical: that is an error if the training data has numbers.
+
+The categories are the model's attribute @racket["xgboost-rkt:categories"]. Python does
+not read it, so give the model codes there. Nor does Python change it: after
+@racketidfont{set_attr(**other.attributes())}, or more training there on other categories,
+it does not belong to the model's codes, and tables are read by the wrong ones. Remove it
+then; the model takes codes from there on:
+
+@racketblock[
+(booster-delete-attr! model "xgboost-rkt:categories")]
+
+The training methods @racket["exact"] and
+@racket["gblinear"] do not take categorical features.
+
+@deftogether[(@defproc[(dmatrix-categories [dm dmatrix?])
+                       (listof (cons/c string? (listof (or/c string? exact-integer?))))]
+              @defproc[(booster-categories [booster booster?])
+                       (listof (cons/c string? (listof (or/c string? exact-integer?))))])]{
+Return the name and the categories of each categorical feature of a DMatrix, or of the
+data that a model was trained on, as @racket[#:categorical] takes them. The features
+that were given as codes are not in the list.
+
+@racketblock[
+(dmatrix test-cars #:categorical (booster-categories model))]
+
+A feature without a name is @racket["f0"], @racket["f1"] and so on, by its position.
+@racket[#:categorical] names columns of the table: if the data was given other names by
+@racket[#:feature-names], or none, replace those in the list by the columns'. A
+DMatrix written by @racket[dmatrix-save-binary!] keeps the types, but not the
+categories.
+}
+
 @subsection{Constructors}
 
 @defproc[(dmatrix [X data/c]
                   [#:ncol ncol (or/c #f exact-positive-integer?) #f]
                   [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
                   [#:missing missing real? +nan.0]
+                  [#:categorical categorical categorical/c #f]
+                  [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
                   [#:labels labels row-values/c #f]
                   [#:weights weights row-values/c #f]
                   [#:base-margin base-margin base-margin/c #f]
@@ -143,6 +221,8 @@ Creates a DMatrix from @racket[X], read as @secref["reference-input"] says.
 
 Per-row arguments are sequences or, for a table or DataFrame, column names. A
 named column is not a feature; @racket[columns] selects and orders the features.
+@racket[categorical] says which of them are categorical, instead of
+@racket[types]; see @secref["reference-categories"].
 
 Ranking data has @racket[group], the number of rows of each query, or
 @racket[qid], a non-decreasing query id per row, and then one weight per query.
@@ -327,7 +407,9 @@ Sets the number of rows of each query. The sizes must sum to the number of rows.
               @defproc[(dmatrix-set-feature-types! [dm dmatrix?] [types (listof string?)]) void?])]{
 Set one name or type per feature; @racket['()] clears them. Names must be
 distinct, without @litchar{[}, @litchar{]}, @litchar{<} or a NUL. A type is
-@racket["int"], @racket["float"], @racket["i"], @racket["q"] or @racket["c"].
+@racket["int"], @racket["float"], @racket["i"], @racket["q"] or @racket["c"]. The data
+of a feature that becomes @racket["c"] must be codes; in a DMatrix with categories,
+the features of this type cannot change.
 }
 
 @deftogether[(@defproc[(dmatrix-label [dm dmatrix?]) (listof real?)]
@@ -366,6 +448,8 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
                 [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
                 [#:ncol ncol (or/c #f exact-positive-integer?) #f]
                 [#:missing missing real? +nan.0]
+                [#:categorical categorical categorical/c #f]
+                [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
                 [#:params params (or/c hash? (listof pair?)) '()]
                 [#:rounds rounds exact-nonnegative-integer? 10]
                 [#:evals evals (listof (cons/c string? any/c)) '()]
@@ -399,9 +483,9 @@ Trains a Booster for @racket[rounds] boosting rounds.
 
 @racket[X] is a DMatrix or anything @racket[dmatrix] accepts, with its labels in
 @racket[labels]; only an @racket[objective-fn] does without them. The model keeps
-the data's feature names. The keywords from @racket[#:labels] to
-@racket[#:missing] are those of @racket[dmatrix], and an error for a DMatrix, which
-has its data already. Ranking data, bounds and margins need a DMatrix.
+the data's feature names and categories. The keywords from @racket[#:labels] to
+@racket[#:unseen-category] are those of @racket[dmatrix], and an error for a DMatrix,
+which has its data already. Ranking data, bounds and margins need a DMatrix.
 
 An evaluation set in @racket[evals] is a name paired with a DMatrix. It may be a
 table or DataFrame when @racket[X] is one and @racket[labels] names a column; it is
@@ -613,6 +697,8 @@ included.
              [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
              [#:ncol ncol (or/c #f exact-positive-integer?) #f]
              [#:missing missing real? +nan.0]
+             [#:categorical categorical categorical/c #f]
+             [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
              [#:params params (or/c hash? (listof pair?)) '()]
              [#:rounds rounds exact-nonnegative-integer? 10]
              [#:folds folds (or/c exact-integer? (non-empty-listof fold/c)) 3]
@@ -661,8 +747,12 @@ Or give the folds. Each @racketidfont{fold/c} is a list or vector of the rows to
 where the others are trained on, or a pair of two: the rows to train on, and those to
 test. The two of a pair may overlap, and repeat rows.
 
-A DMatrix has its rows' weights, margins and bounds, and the features' names, types and
-weights, in every fold. Ranking data is divided by query: a number of @racket[folds]
+The @racket[categorical] columns of a table are coded before the rows are divided. So
+every fold, and its booster, has the categories of the whole table, also those that none
+of its rows has.
+
+A DMatrix has its rows' weights, margins and bounds, and the features' names, types,
+categories and weights, in every fold. Ranking data is divided by query: a number of @racket[folds]
 counts queries, a fold that is given must have whole queries, with their rows in order,
 and @racket[stratified?] is an error. The weights of the queries are kept, and must be
 one for each query. Python loses them, and refuses folds that are given for ranking data.
@@ -862,7 +952,9 @@ at once.
                        void?])]{
 Read, write, list, and delete user-defined string attributes on
 @racket[booster]. @racket[booster-attr] returns @racket[#f] when the key is
-absent.
+absent. @racket[booster-set-attr!] refuses the key @racket["xgboost-rkt:categories"], as
+the categories of another model would give wrong codes; see
+@secref["reference-categories"].
 }
 
 @deftogether[(@defproc[(booster-set-feature-names! [booster booster?]
@@ -921,6 +1013,7 @@ similar XGBoost importance modes.
                   [#:ncol ncol (or/c #f exact-positive-integer?) #f]
                   [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
                   [#:missing missing real? +nan.0]
+                  [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
                   [#:validate-features? validate-features? any/c #t]
                   [#:base-margin base-margin base-margin/c #f]
                   [#:output output (or/c 'value 'margin 'contribs
@@ -935,12 +1028,14 @@ similar XGBoost importance modes.
                   [#:as as (or/c 'list 'f32vector 'predictions) 'list])
          (or/c list? f32vector? predictions?)]{
 Predicts for each row of @racket[X], a DMatrix or anything @racket[dmatrix]
-accepts. @racket[ncol], @racket[columns] and @racket[missing] are as in
-@racket[dmatrix], and an error for a DMatrix.
+accepts. @racket[ncol], @racket[columns], @racket[missing] and
+@racket[unseen-category] are as in @racket[dmatrix], and an error for a DMatrix. A table
+or DataFrame is read by the model's categories.
 
 @racket[X] must have the model's feature names in the model's order, if both have
-names. @racket[columns] selects them; @racket[#:validate-features? #f] skips the
-check. See @secref["reference-feature-names"].
+names, and its categories. @racket[columns] selects the features;
+@racket[#:validate-features? #f] skips the check, and takes codes as they are. See
+@secref["reference-feature-names"] and @secref["reference-categories"].
 
 @racketblock[
 (predict model df #:columns (booster-feature-names model))]
@@ -1003,6 +1098,7 @@ row-major order, and their shape, which is that of the array Python returns.}
                           [#:ncol ncol (or/c #f exact-positive-integer?) #f]
                           [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
                           [#:missing missing real? +nan.0]
+                          [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
                           [#:validate-features? validate-features? any/c #t]
                           [#:base-margin base-margin base-margin/c #f]
                           [#:output output (or/c 'value 'margin) 'value]
@@ -1048,8 +1144,8 @@ rounds; a @racket["gblinear"] model does not predict in place.
                                                 [#:as as (or/c 'list 'f32vector 'predictions) 'list])
                        (or/c list? f32vector? predictions?)])]{
 As @racket[inplace-predict], for the data of @racket[csr->dmatrix] or
-@racket[columns->dmatrix]. Such data has no names, so @racket[validate-features?]
-has nothing to check.
+@racket[columns->dmatrix]. Such data has no names, and codes for its categories, which
+a model that has the categories takes only with @racket[#:validate-features? #f].
 }
 
 @section{Evaluation}

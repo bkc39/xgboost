@@ -27,6 +27,7 @@
          (only-in "../raw/dmatrix.rkt" DMatrix?)
          "../raw/os-thread.rkt"
          "../structs.rkt"
+         (only-in "derived.rkt" change-info!)
          (only-in "output-widths.rkt" forget-output-widths! learn-output-width!))
 
 (provide change-params!
@@ -197,7 +198,7 @@
   (define (replace)
     (count-version! b)
     (forget-output-widths! b)
-    (raw))
+    (change-info! b raw))
   (call-as-uninterruptible replace))
 
 (define (change-params! b raw #:outputs? [outputs? #t])

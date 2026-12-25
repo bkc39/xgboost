@@ -11,6 +11,7 @@
          (only-in "../pointer.rkt" cblock->f32vector)
          "../raw/booster.rkt"
          (only-in "../structs.rkt" booster-impl-line-capacity set-booster-impl-line-capacity!)
+         (only-in "derived.rkt" change-info!)
          (only-in "kept-predictions.rkt" follow-margin! use-predictions!))
 
 (provide booster-set-attr!
@@ -29,11 +30,11 @@
 
 (define (booster-set-attr! h key value)
   (xgb-check 'booster-set-attr!
-             (xgb-booster-set-attr/raw h key value)))
+             (change-info! h (lambda () (xgb-booster-set-attr/raw h key value)))))
 
 (define (booster-delete-attr! h key)
   (xgb-check 'booster-delete-attr!
-             (xgb-booster-delete-attr/raw h key)))
+             (change-info! h (lambda () (xgb-booster-delete-attr/raw h key)))))
 
 (define (booster-get-attr h key)
   (define-values (value found)
@@ -50,7 +51,7 @@
 
 (define (booster-set-feature-info! h field vals)
   (xgb-check 'booster-set-feature-info!
-             (xgb-booster-set-str-feature-info/raw h field vals)))
+             (change-info! h (lambda () (xgb-booster-set-str-feature-info/raw h field vals)))))
 
 (define (booster-get-feature-info h field)
   (copy-nul-separated-result

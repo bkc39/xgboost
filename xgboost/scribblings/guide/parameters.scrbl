@@ -44,6 +44,22 @@ The most common parameters also have dedicated keywords on @racket[train]:
        #:rounds 30)
 ]
 
+@section{Categorical splits}
+
+A split of a categorical feature sends some categories to one side. With fewer
+categories than @racket["max_cat_to_onehot"] it sends just one, and
+@racket["max_cat_threshold"] is the most that it considers:
+
+@racketblock[
+(train houses
+       #:labels "price"
+       #:categorical #t
+       #:params '((max-cat-to-onehot . 8)
+                  (max-cat-threshold . 32)))
+]
+
+The tree method must be @racket["hist"], the default, or @racket["approx"].
+
 @section{Evaluation sets}
 
 To watch performance on held-out data during training, pass @racket[#:evals] —

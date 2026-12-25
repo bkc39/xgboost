@@ -39,6 +39,8 @@
                   training-callback
                   training-callback?
                   training-checkpoint)
+         (only-in "core/categories.rkt" booster-categories dmatrix-categories)
+         "core/category-contracts.rkt"
          "core/cv.rkt"
          "core/dmatrix.rkt"
          (only-in "core/evaluation.rkt" booster-eval-history eval-history->dataframe)
@@ -55,10 +57,18 @@
 ;; the #:labels argument of dmatrix".
 
 ;; The contract of a constructor of a DMatrix. `source` is what the per-row and
-;; per-feature keywords must fit; it may use every `arg` and `option`.
+;; per-feature keywords must fit; it may use every `arg` and `option`. `categorical`
+;; is the option that must agree with them, if there is one.
 (define-syntax-parse-rule (constructor/c name:id ([arg:id arg/c:expr ...+] ...)
                                          (~seq keyword:keyword [option:id option/c:expr ...+]) ...
-                                         #:source source:expr)
+                                         #:source source:expr
+                                         (~optional (~seq #:categorical categorical:id)))
+  #:with named #'`(("#:labels" . ,|#:labels|)
+                   ("#:weights" . ,|#:weights|)
+                   ("#:base-margin" . ,|#:base-margin|)
+                   ("#:qid" . ,|#:qid|)
+                   ("#:label-lower-bound" . ,|#:label-lower-bound|)
+                   ("#:label-upper-bound" . ,|#:label-upper-bound|))
   (rename-contract
    (->i ([arg arg/c ...] ...)
         ((~@ keyword [option option/c ...]) ...
@@ -78,17 +88,16 @@
                         |#:label-lower-bound| |#:label-upper-bound|
                         |#:feature-names| |#:feature-types| |#:feature-weights|)
         (input-agrees source
-                      #:named `(("#:labels" . ,|#:labels|)
-                                ("#:weights" . ,|#:weights|)
-                                ("#:base-margin" . ,|#:base-margin|)
-                                ("#:qid" . ,|#:qid|)
-                                ("#:label-lower-bound" . ,|#:label-lower-bound|)
-                                ("#:label-upper-bound" . ,|#:label-upper-bound|))
+                      #:named named
                       #:per-feature `(("#:feature-names" . ,|#:feature-names|)
                                       ("#:feature-types" . ,|#:feature-types|)
                                       ("#:feature-weights" . ,|#:feature-weights|))
                       #:group |#:group|
                       #:qid |#:qid|)
+        (~? (~@ #:pre/desc (categorical |#:labels| |#:weights| |#:base-margin| |#:qid|
+                                        |#:label-lower-bound| |#:label-upper-bound|
+                                        |#:feature-types|)
+                (categorical-agrees categorical named |#:feature-types|)))
         [result dmatrix?])
    'name))
 
@@ -133,6 +142,8 @@
                (#:ncol [|#:ncol| (X) (raw-only/c X (ncol/c X))]
                 #:columns [|#:columns| (X) (raw-only/c X (columns/c X))]
                 #:missing [|#:missing| (X) (raw-only/c X missing/c)]
+                #:unseen-category
+                [|#:unseen-category| (X) (raw-only/c X unseen-category/c 'error)]
                 #:base-margin
                 [|#:base-margin| (b X |#:ncol|)
                  (raw-only/c X (prediction-margin/c name b (data-source X |#:ncol|)
@@ -154,9 +165,9 @@
 ;; The contract of `train` and of `cv`, whose own options and preconditions may use `X`
 ;; and the arguments bound for them here.
 (define-syntax-parse-rule (trainer/c name:id (option ...) clause ...)
-  #:with (X labels weights columns ncol metric-fn early-stopping-rounds)
+  #:with (X labels weights columns ncol categorical metric-fn early-stopping-rounds)
   (datum->syntax #'name
-                 '(X |#:labels| |#:weights| |#:columns| |#:ncol|
+                 '(X |#:labels| |#:weights| |#:columns| |#:ncol| |#:categorical|
                      |#:metric-fn| |#:early-stopping-rounds|))
   (rename-contract
    (->i ([X data-or-dmatrix/c])
@@ -165,6 +176,8 @@
          #:columns [columns (X) (raw-only/c X (columns/c X))]
          #:ncol [ncol (X) (raw-only/c X (ncol/c X))]
          #:missing [|#:missing| (X) (raw-only/c X missing/c)]
+         #:categorical [categorical (X columns) (raw-only/c X (categorical/c X columns))]
+         #:unseen-category [|#:unseen-category| (X) (raw-only/c X unseen-category/c 'error)]
          #:params [|#:params| params/c]
          #:rounds [|#:rounds| exact-nonnegative-integer?]
          #:objective [|#:objective| any/c]
@@ -183,6 +196,8 @@
          option ...)
         #:pre/desc (X ncol columns labels weights |#:objective-fn|)
         (training-input-agrees X ncol columns labels weights |#:objective-fn|)
+        #:pre/desc (categorical labels weights)
+        (categorical-agrees categorical `(("#:labels" . ,labels) ("#:weights" . ,weights)))
         clause ...)
    'name))
 
@@ -197,7 +212,10 @@
    (constructor/c dmatrix ([X data/c])
                   #:ncol [|#:ncol| (X) (ncol/c X)]
                   #:columns [|#:columns| (X) (columns/c X)]
-                  #:source (data-source X |#:ncol| |#:columns|))]
+                  #:categorical [|#:categorical| (X |#:columns|) (categorical/c X |#:columns|)]
+                  #:unseen-category [|#:unseen-category| unseen-category/c]
+                  #:source (data-source X |#:ncol| |#:columns|)
+                  #:categorical |#:categorical|)]
   [csr->dmatrix
    (constructor/c csr->dmatrix
                   ([indptr indptr/c] [indices u32vector?]
@@ -250,6 +268,7 @@
   [dmatrix-group-ptr (-> dmatrix? (listof exact-nonnegative-integer?))]
   [dmatrix-feature-names (-> dmatrix? (listof string?))]
   [dmatrix-feature-types (-> dmatrix? (listof string?))]
+  [dmatrix-categories (-> dmatrix? categories/c)]
   [dmatrix-quantile-cut
    (-> dmatrix? (values (listof exact-nonnegative-integer?) f32vector?))]
   [booster-num-feature (-> booster? exact-nonnegative-integer?)]
@@ -259,7 +278,7 @@
    (->* (booster? exact-integer? exact-integer?)
         (exact-positive-integer?)
         booster?)]
-  [booster-set-attr! (-> booster? string? string? void?)]
+  [booster-set-attr! (-> booster? attribute-key/c string? void?)]
   [booster-attr (-> booster? string? (or/c #f string?))]
   [booster-attr-names (-> booster? (listof string?))]
   [booster-delete-attr! (-> booster? string? void?)]
@@ -272,6 +291,7 @@
   [booster-set-feature-types! (-> booster? (listof string?) void?)]
   [booster-feature-names (-> booster? (listof string?))]
   [booster-feature-types (-> booster? (listof string?))]
+  [booster-categories (-> booster? categories/c)]
   [booster-config (-> booster? string?)]
   [booster-set-config! (-> booster? string? void?)]
   [booster-dump

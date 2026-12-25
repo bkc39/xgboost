@@ -16,6 +16,8 @@
                     (only-in "../foreign/dmatrix/create.rkt"
                              dmatrix-create-from-csc
                              dmatrix-create-from-csr))
+         (only-in "../foreign/structs.rkt" dmatrix-impl-categories set-dmatrix-impl-categories!)
+         "categories.rkt"
          "input.rkt")
 
 (provide dense->dmatrix
@@ -68,11 +70,12 @@
 
 ;; Defines a function that creates a DMatrix and gives it the metadata of its
 ;; keywords. `s` is bound to the subject of errors about the matrix, which are of
-;; the argument `about`. With #:columns-of, the keywords may name columns of `X`:
-;; `used` is bound to those, and `create` gives the names and types of the others
-;; after the matrix.
+;; the argument `about`, and `types` to the value of #:feature-types. With
+;; #:columns-of, the keywords may name columns of `X`: `used` is bound to those, and
+;; `create` gives the names and types of the others after the matrix.
 (define-syntax-parse-rule (define-constructor (name:id formal ...) ;; noqa
                             #:subject (s:id about:str)
+                            #:feature-types types:id
                             (~optional (~seq #:columns-of X:expr used:id))
                             create:expr ...+)
   (define (name formal ... ;; noqa
@@ -117,37 +120,56 @@
     dm))
 
 ;; XGBoost refuses a dense matrix without rows, but not a sparse one.
-(define (dense->dmatrix data missing)
-  (match-define (dense values nrow ncol _names _types) data)
-  (if (zero? nrow)
-      (foreign:dmatrix-create-from-csr (u64vector 0) (u32vector) (f32vector) ncol)
-      (foreign:dmatrix-create-from-mat values nrow ncol (missing->flonum missing))))
+(define (dense->dmatrix data)
+  (match-define (dense values nrow ncol _names _types categories missing) data)
+  (define dm
+    (if (zero? nrow)
+        (foreign:dmatrix-create-from-csr (u64vector 0) (u32vector) (f32vector) ncol)
+        (foreign:dmatrix-create-from-mat values nrow ncol missing)))
+  (set-dmatrix-impl-categories! dm categories)
+  dm)
 
 (define-constructor (dmatrix X
                              #:ncol [ncol #f]
                              #:columns [columns #f]
-                             #:missing [missing +nan.0])
+                             #:missing [missing +nan.0]
+                             #:categorical [categorical #f]
+                             #:unseen-category [unseen-category 'error]
+                             #:features [features uncoded])
   #:subject (s "X")
+  #:feature-types types
   #:columns-of X used
   (define data
-    (data->dense s X #:ncol ncol #:columns columns #:exclude used #:missing missing))
-  (values (dense->dmatrix data missing) (dense-names data) (dense-types data)))
+    (read-data s X (if types (coding (types->codes types) '() '()) features)
+               #:requested categorical
+               #:unseen-category unseen-category
+               #:ncol ncol
+               #:columns columns
+               #:exclude used
+               #:missing missing))
+  (values (dense->dmatrix data) (dense-names data) (dense-types data)))
 
 (define-constructor (csr->dmatrix indptr indices values ncol #:missing [missing +nan.0])
   #:subject (s "values")
+  #:feature-types types
   (check-values s values missing)
-  (foreign:dmatrix-create-from-csr indptr indices values ncol (missing->flonum missing)
-                                   #:who (subject-who s)))
+  (begin0 (foreign:dmatrix-create-from-csr indptr indices values ncol (missing->flonum missing)
+                                           #:who (subject-who s))
+          (check-csr-codes s indptr indices values (types->codes types) missing)))
 
 (define-constructor (csc->dmatrix indptr indices values nrow #:missing [missing +nan.0])
   #:subject (s "values")
+  #:feature-types types
   (check-values s values missing)
-  (foreign:dmatrix-create-from-csc indptr indices values nrow (missing->flonum missing)
-                                   #:who (subject-who s)))
+  (begin0 (foreign:dmatrix-create-from-csc indptr indices values nrow (missing->flonum missing)
+                                           #:who (subject-who s))
+          (check-csc-codes s indptr indices values (types->codes types) missing)))
 
 (define-constructor (columns->dmatrix columns #:missing [missing +nan.0])
   #:subject (s "columns")
+  #:feature-types types
   (check-columns s columns missing)
+  (check-column-codes s columns (types->codes types) missing)
   (foreign:dmatrix-create-from-columnar columns (missing->flonum missing)))
 
 (define (uri->dmatrix uri-or-path
@@ -192,6 +214,14 @@
   (foreign:dmatrix-set-feature-info! dm "feature_name" names))
 
 (define (dmatrix-set-feature-types! dm types)
+  (define s (subject 'dmatrix-set-feature-types! "types" '()))
+  (define old-codes (coding-features (matrix-coding dm)))
+  (define codes (types->codes types))
+  (unless (or (null? (dmatrix-impl-categories dm)) (equal? codes old-codes))
+    (refuse s "would change which features of a DMatrix with categories are \"c\""
+            "\"c\" now" old-codes
+            "\"c\" then" codes))
+  (check-matrix-codes (struct-copy subject s [what "dm"]) dm (remv* old-codes codes))
   (foreign:dmatrix-set-feature-info! dm "feature_type" types))
 
 (define (get-float-info-list dm field)

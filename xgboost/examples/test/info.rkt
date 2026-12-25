@@ -34,6 +34,7 @@
     ("30-iris-polars.rkt" 300)
     ("31-callbacks.rkt" 300)
     ("32-cross-validation.rkt" 300)
+    ("33-categorical.rkt" 300)
     ("07-robust-regression.rkt" 300)
     ("08-quantile-regression.rkt" 300)
     ("09-poisson-bikes.rkt" 300)

@@ -10,8 +10,9 @@
 ;; The cpointer is the first field, so prop:cpointer 0 makes the struct
 ;; itself stand in for the cpointer.  The struct retains additional Racket
 ;; data:
-;;   dmatrix:  cached row/col counts (avoids a C round-trip per query), and
-;;             how often its base margin was set.
+;;   dmatrix:  cached row/col counts (avoids a C round-trip per query), how
+;;             often its base margin was set, and the categories of its columns
+;;             of text, as core/categories.rkt has them.
 ;;   booster:  the list of DMatrix wrappers passed at creation time.  XGBoost
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
@@ -24,7 +25,8 @@
 ;;             `entries` has what XGBoost may keep predictions for, and `uses` the
 ;;             same by DMatrix, which it keeps weakly, and OS thread; `version`
 ;;             counts what ends complete predictions, and `params` the changes of
-;;             parameters.
+;;             parameters.  `derived` is for booster/derived.rkt: a box of what was
+;;             worked out from the attributes and feature info, or #f.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -58,7 +60,9 @@
          wrap-booster
          booster-free!)
 
-(struct dmatrix-impl (handle rows cols [margin-changes #:auto #:mutable])
+(struct dmatrix-impl (handle rows cols
+                             [categories #:mutable]
+                             [margin-changes #:auto #:mutable])
   #:auto-value 0
   #:reflection-name 'dmatrix
   #:property prop:cpointer 0
@@ -78,7 +82,8 @@
 (define (wrap-dmatrix h)
   (dmatrix-impl h
                 (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-row/raw h))
-                (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-col/raw h))))
+                (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-col/raw h))
+                '()))
 
 (define (dmatrix-free! dm)
   (define h (dmatrix-handle dm))
@@ -86,14 +91,15 @@
     (xgb-check 'dmatrix-free!
                (xgb-dmatrix-free/raw h))))
 
-(struct booster-impl (handle cache
+(struct booster-impl (handle [cache #:mutable]
                              [log #:mutable]
                              [line-capacity #:mutable]
                              uses
                              widths
                              [entries #:mutable]
                              [version #:mutable]
-                             [params #:mutable])
+                             [params #:mutable]
+                             [derived #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -107,7 +113,7 @@
 (define booster-cache booster-impl-cache)
 
 (define (wrap-booster h cache)
-  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0))
+  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 (box #f)))
 
 (define (booster-free! b)
   (define h (booster-handle b))

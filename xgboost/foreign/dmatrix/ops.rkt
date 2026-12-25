@@ -21,6 +21,7 @@
          dmatrix-num-non-missing
          dmatrix-save-binary!
          dmatrix-get-quantile-cut
+         dmatrix->csr
          dmatrix->list
          dmatrix-show)
 
@@ -60,9 +61,12 @@
 (define (dmatrix-slice h rows #:allow-groups? [allow-groups? #f])
   (define idx (row-indices->s32vector 'dmatrix-slice rows h))
   (check-weights 'dmatrix-slice h)
-  (wrap-dmatrix
-   (xgb-handle 'dmatrix-slice
-               (xgb-dmatrix-slice/raw h idx (if allow-groups? 1 0)))))
+  (define slice
+    (wrap-dmatrix
+     (xgb-handle 'dmatrix-slice
+                 (xgb-dmatrix-slice/raw h idx (if allow-groups? 1 0)))))
+  (set-dmatrix-impl-categories! slice (dmatrix-impl-categories h))
+  slice)
 
 (define (dmatrix-num-non-missing h)
   (xgb-check 'dmatrix-num-non-missing (xgb-dmatrix-num-non-missing/raw h)))
@@ -98,17 +102,23 @@
 (define (dmatrix->list h)
   (define nrow (dmatrix-nrow h))
   (define ncol (dmatrix-ncol h))
-  (define nnz (dmatrix-num-non-missing h))
-  (if (zero? nnz)
+  (if (zero? (dmatrix-num-non-missing h))
       (for/list ([_ (in-range nrow)]) (make-list ncol +nan.0))
-      (present-cells h nrow ncol nnz)))
+      (present-cells h nrow ncol)))
 
-(define (present-cells h nrow ncol nnz)
-  (define indptr (make-u64vector (+ nrow 1)))
+;; The cells that are not missing: row offsets, column indices and values.
+(define (dmatrix->csr h #:who [who 'dmatrix->csr])
+  (define nnz (dmatrix-num-non-missing h))
+  (define indptr (make-u64vector (+ (dmatrix-nrow h) 1)))
   (define indices (make-u32vector nnz))
   (define data (make-f32vector nnz))
-  (xgb-check 'dmatrix->list
-             (xgb-dmatrix-get-data-as-csr/raw h "{}" indptr indices data))
+  (unless (zero? nnz)
+    (xgb-check who
+               (xgb-dmatrix-get-data-as-csr/raw h "{}" indptr indices data)))
+  (values indptr indices data))
+
+(define (present-cells h nrow ncol)
+  (define-values (indptr indices data) (dmatrix->csr h #:who 'dmatrix->list))
   (for/list ([r (in-range nrow)])
     (define row (make-vector ncol +nan.0))
     (for ([k (in-range (u64vector-ref indptr r)

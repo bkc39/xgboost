@@ -70,6 +70,8 @@
             #:columns [columns #f]
             #:ncol [ncol #f]
             #:missing [missing +nan.0]
+            #:categorical [categorical #f]
+            #:unseen-category [unseen-category 'error]
             #:params [params '()]
             #:rounds [rounds 10]
             #:folds [given-folds default-folds]
@@ -96,7 +98,9 @@
                 #:weights weights
                 #:columns columns
                 #:ncol ncol
-                #:missing missing))
+                #:missing missing
+                #:categorical categorical
+                #:unseen-category unseen-category))
   (define folds
     (make-folds data given-folds
                 #:stratified? stratified?
@@ -115,7 +119,7 @@
       (define dtrain (take-part data (fold-train fold)))
       (define dtest (take-part data (fold-test fold)))
       (define b (foreign:booster-create (list dtrain dtest)))
-      (adopt-features! s b dtrain)
+      (adopt-features! s b dtrain #:new? #t)
       (set-params! b pairs)
       (define-values (update! fold-scores)
         (round-procedures 'cv b dtrain (list (cons "train" dtrain) (cons "test" dtest))

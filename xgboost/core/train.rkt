@@ -12,9 +12,13 @@
          (only-in racket/match match match-define)
          (only-in threading ~>)
          (prefix-in foreign: "../foreign.rkt")
-         (only-in "../foreign/structs.rkt" booster-impl-log set-booster-impl-log!)
+         (only-in "../foreign/structs.rkt"
+                  booster-impl-log
+                  set-booster-impl-cache!
+                  set-booster-impl-log!)
          (only-in "booster.rkt" booster-boosted-rounds booster-kind booster-set-param!)
          "callback.rkt"
+         (only-in "categories.rkt" matrix-coding model-coding uncoded)
          "dmatrix.rkt"
          "evaluation.rkt"
          "features.rkt"
@@ -74,7 +78,10 @@
                     #:weights weights
                     #:columns columns
                     #:ncol [ncol #f]
-                    #:missing missing)
+                    #:missing missing
+                    #:categorical [categorical #f]
+                    #:unseen-category unseen-category
+                    #:features [features uncoded])
   (if (foreign:dmatrix? data)
       data
       (dmatrix data
@@ -83,12 +90,34 @@
                #:columns columns
                #:ncol ncol
                #:missing missing
+               #:categorical categorical
+               #:unseen-category unseen-category
+               #:features features
                #:subject s)))
+
+;; A table is read as the training data was.
+(define (evaluation-set s data dtrain
+                        #:labels labels
+                        #:weights weights
+                        #:columns columns
+                        #:missing missing
+                        #:unseen-category unseen-category)
+  (unless (foreign:dmatrix? data)
+    (check-names s (matrix-names dtrain) (feature-names data columns (used-columns labels weights))))
+  (as-dmatrix s data
+              #:labels labels
+              #:weights weights
+              #:columns columns
+              #:missing missing
+              #:unseen-category unseen-category
+              #:features (matrix-coding dtrain)))
 
 (define (evals-subject who name)
   (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
 
-(define (load-start! b from)
+;; -> a new booster with the model `from`, the argument #:from.
+(define (start-from from)
+  (define b (foreign:booster-create))
   (define (load!)
     (cond
       [(foreign:booster? from)
@@ -111,7 +140,14 @@
                            "from" from
                            "reason" (~> e exn-message reason unquoted-printing-string)))
   (with-handlers ([exn:fail? refuse-start])
-    (load!)))
+    (load!))
+  b)
+
+;; What the model that training continues says of the features of raw data.
+(define (features-to-continue s model X labels weights columns)
+  (when (named-data? X)
+    (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
+  (model-coding 'train model))
 
 ;; XGBoost makes a booster of another kind anew, without the rounds that it has.
 (define (call-keeping-rounds b change-params!)
@@ -203,6 +239,8 @@
                #:columns [columns #f]
                #:ncol [ncol #f]
                #:missing [missing +nan.0]
+               #:categorical [categorical #f]
+               #:unseen-category [unseen-category 'error]
                #:params [params '()]
                #:rounds [rounds 10]
                #:evals [evals '()]
@@ -220,13 +258,19 @@
                #:eval-metric [eval-metric #f]
                #:verbosity [verbosity #f])
   (define s (subject 'train "X" '()))
+  (define start (and from (start-from from)))
   (define dtrain
     (as-dmatrix s X
                 #:labels labels
                 #:weights weights
                 #:columns columns
                 #:ncol ncol
-                #:missing missing))
+                #:missing missing
+                #:categorical categorical
+                #:unseen-category unseen-category
+                #:features (if (and start (not (foreign:dmatrix? X)))
+                               (features-to-continue s start X labels weights columns)
+                               uncoded)))
   (match-define (list (cons eval-names eval-data) ...) evals) ;; noqa
   (define eval-subjects
     (for/list ([name (in-list eval-names)])
@@ -234,18 +278,23 @@
   (define eval-sets
     (for/list ([set-subject (in-list eval-subjects)]
                [data (in-list eval-data)])
-      (as-dmatrix set-subject data
-                  #:labels labels
-                  #:weights weights
-                  #:columns columns
-                  #:missing missing)))
-  (define b (foreign:booster-create (cons dtrain eval-sets)))
-  (when from
-    (load-start! b from))
+      (evaluation-set set-subject data dtrain
+                      #:labels labels
+                      #:weights weights
+                      #:columns columns
+                      #:missing missing
+                      #:unseen-category unseen-category)))
+  (define used (cons dtrain eval-sets))
+  (define b (or start (foreign:booster-create used)))
+  ;; XGBoost forgets the DMatrices of a booster that it loads a model into.
+  (when start
+    (set-booster-impl-cache! b used))
+  (define features (matrix-coding dtrain))
   (define (adopt-all!)
-    (for ([matrix-subject (in-list (cons s eval-subjects))]
-          [dm (in-list (cons dtrain eval-sets))])
-      (adopt-features! matrix-subject b dm)))
+    (adopt-features! s b dtrain #:new? (not start))
+    (for ([set-subject (in-list eval-subjects)]
+          [dm (in-list eval-sets)])
+      (check-evaluation-set set-subject features b dm)))
   (adopt-all!)
   ;; An evaluation set may have named the model after unnamed data was let through.
   (when (positive? rounds)
@@ -295,7 +344,8 @@
                                    (derivatives who "hessian" hessian)))
 
 (define (booster-eval-one-iter b iter evals)
+  (define who 'booster-eval-one-iter)
   (for ([entry (in-list evals)])
     (match-define (cons name dm) entry)
-    (adopt-features! (evals-subject 'booster-eval-one-iter name) b dm))
+    (check-evaluation-set (evals-subject who name) (trained-coding who b) b dm))
   (foreign:booster-eval-one-iter b iter evals))

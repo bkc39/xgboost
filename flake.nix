@@ -306,7 +306,10 @@
           python-fixtures = pkgs.writeShellApplication {
             name = "python-fixtures";
             runtimeInputs = [
-              (pkgs.python3.withPackages (_: [ (pkgs.callPackage ./nix/python-xgboost.nix { }) ]))
+              (pkgs.python3.withPackages (ps: [
+                (pkgs.callPackage ./nix/python-xgboost.nix { })
+                ps.pandas
+              ]))
             ];
             text = ''
               export OMP_NUM_THREADS=1

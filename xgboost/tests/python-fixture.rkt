@@ -11,7 +11,8 @@
          (only-in threading ~>)
          (only-in "../main.rkt" dmatrix dmatrix-label dmatrix-rows dmatrix-weight))
 
-(provide fixture->evals
+(provide categorical-fixture-names
+         fixture->evals
          fixture-names
          fixture-params
          fixture-ref
@@ -20,6 +21,7 @@
          logistic-loss
          prediction-fixture-names
          python-difference
+         read-categorical-fixture
          read-fixture
          read-prediction-fixture
          softmax-loss)
@@ -27,6 +29,7 @@
 (define-runtime-path fixtures "python")
 
 (define prediction-fixtures (build-path fixtures "predictions"))
+(define categorical-fixtures (build-path fixtures "categorical"))
 
 (define (names-in directory)
   (for/list ([file (in-list (directory-list directory))]
@@ -38,9 +41,11 @@
 
 (define fixture-names (names-in fixtures))
 (define prediction-fixture-names (names-in prediction-fixtures))
+(define categorical-fixture-names (names-in categorical-fixtures))
 
 (define read-fixture (reader fixtures))
 (define read-prediction-fixture (reader prediction-fixtures))
+(define read-categorical-fixture (reader categorical-fixtures))
 
 (define (fixture-ref fixture . path)
   (for/fold ([fields fixture]) ([key (in-list path)])
