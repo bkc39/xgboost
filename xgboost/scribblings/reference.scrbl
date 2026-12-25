@@ -320,8 +320,10 @@ the keywords of @racket[csr->dmatrix].
          dmatrix?]{
 Loads a DMatrix from a file, or from a URI such as @racket["s3://bucket/days.csv"] if the
 XGBoost library was built for that. A relative path is completed with
-@racket[current-directory]. When @racket[#:format] is a
-string, it is appended as a query parameter (for example, libsvm-format
+@racket[current-directory]. In a string that does not name a file, @litchar{;} separates
+several files, and @litchar{?} or @litchar{#} ends them. XGBoost reads no file with a
+@litchar{#} in its path, and no text file with a @litchar{?} or @litchar{;}. When
+@racket[#:format] is a string, it is appended as a query parameter (for example, libsvm-format
 files load as @racket[#:format "libsvm"]).
 }
 
@@ -374,7 +376,7 @@ for each query.
                                [path path-string?]
                                [#:silent? silent? any/c #t])
          void?]{
-Writes @racket[dm] to @racket[path] in XGBoost's binary buffer format.
+Writes @racket[dm] to @racket[path], or to a URI, in XGBoost's binary buffer format.
 Reload with @racket[uri->dmatrix].
 }
 

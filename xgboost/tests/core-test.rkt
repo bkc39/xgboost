@@ -211,8 +211,38 @@
                                                 (uri->dmatrix "rows.txt" #:format "libsvm")
                                                 (uri->dmatrix "rows.txt?format=libsvm")))
                         '(3 3 1 1))
+          (check-equal? (dmatrix-rows (uri->dmatrix "rows.txt;rows.txt?format=libsvm")) 2)
+          (define uri (string-append "file://" (path->string (build-path dir "by-uri.dmatrix"))))
+          (dmatrix-save-binary! (dmatrix '((1.0) (2.0))) uri)
+          (check-equal? (map dmatrix-rows (list (uri->dmatrix uri) (uri->dmatrix "by-uri.dmatrix")))
+                        '(2 2))
           (check-exn #rx"unknown filesystem protocol nothing://"
                      (lambda () (uri->dmatrix "nothing://a/rows.txt" #:format "libsvm")))))
+      (lambda () (delete-directory/files dir))))
+
+  (test-case "uri->dmatrix refuses a path that a URI of XGBoost cannot carry"
+    (define dir (make-temporary-directory))
+    (define (check-load rows character file #:format [fmt #f])
+      (define (load) (uri->dmatrix file #:format fmt))
+      (if character
+          (check-exn (pregexp (format "cannot read a file .*character: \"[~a]\"" character)) load)
+          (check-equal? (dmatrix-rows (load)) rows)))
+    (dynamic-wind
+      void
+      (lambda ()
+        (for ([directory (in-list '("C#" "why?" "a;b" "caf\u00E9 \"x\""))]
+              [ends-binary (in-list '("#" #f #f #f))]
+              [ends-text (in-list '("#" "?" ";" #f))])
+          (make-directory (build-path dir directory))
+          (parameterize ([current-directory (build-path dir directory)])
+            (dmatrix-save-binary! (dmatrix '((1.0) (2.0) (3.0))) "rows.dmatrix")
+            (with-output-to-file "rows.txt" (lambda () (displayln "1 0:7")))
+            (check-load 3 ends-binary "rows.dmatrix")
+            (check-load 1 ends-text "rows.txt?format=libsvm"))
+          (parameterize ([current-directory dir])
+            (check-load 3 ends-binary (string-append directory "/rows.dmatrix"))
+            (check-load 3 ends-binary (build-path directory "rows.dmatrix"))
+            (check-load 1 ends-text (string-append directory "/rows.txt") #:format "libsvm"))))
       (lambda () (delete-directory/files dir))))
 
   (test-case "dmatrix metadata: named info and feature info round-trip"
