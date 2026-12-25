@@ -8,6 +8,7 @@
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
            (only-in racket/file make-temporary-file)
+           (only-in racket/list count last)
            rackunit
            "../foreign.rkt"
            (submod "../foreign.rkt" unsafe)
@@ -110,6 +111,12 @@
     (for/list ([_ (in-range 70)])
       (matrix '())))
 
+  (define (refuse-round b dtrain len)
+    (define gradients (make-f32vector len 1.0))
+    (when (positive? (booster-boosted-rounds b))
+      (check-exn #rx"^booster-train-one-iter!: .*gradient"
+                 (lambda () (booster-train-one-iter! b 9 dtrain gradients gradients)))))
+
   ;; None of these changes the predictions that are kept for a DMatrix, so the
   ;; model is the one that the objective trains.
   (define between
@@ -131,6 +138,8 @@
           "a refused prediction"
           (lambda (b _dtrain)
             (check-exn exn:fail? (lambda () (prediction b (car others) #:range '(0 . 99)))))
+          "a refused round" (lambda (b dtrain) (refuse-round b dtrain 7))
+          "a refused round for two outputs" (lambda (b dtrain) (refuse-round b dtrain 16))
           "another thread"
           (lambda (b _dtrain) (thread-wait (thread (lambda () (prediction b (car others))))))))
 
@@ -146,6 +155,29 @@
         (booster-train-one-iter! b iter dtrain gradients (make-f32vector 8 1.0)))
       (with-check-info (['kind kind] ['between what])
         (check-equal? (prediction b (matrix params)) (prediction built-in (matrix params))))))
+
+  (test-case "given gradients of the objective after the predictions for many other DMatrices"
+    (define params (append absolute-error (hash-ref dropping "dart")))
+    (define-values (built-in _dtrain) (train-kind params #:rounds 10))
+    (define (evaluate-new b release!)
+      (for ([_ (in-range 12)])
+        (define dm (matrix '()))
+        (evaluation b dm)
+        (release! dm)))
+    (for ([(what use!)
+           (in-hash (hash "in use" (lambda (b) (evaluation b (car others)))
+                          "freed" (lambda (b) (evaluate-new b dmatrix-free!))
+                          "collected" (lambda (b)
+                                        (evaluate-new b void)
+                                        (collect-garbage))))])
+      (define-values (b dtrain) (train-kind params #:rounds 0))
+      (for ([other (in-list (cdr others))])
+        (prediction b other))
+      (for ([iter (in-range 10)])
+        (define gradients (signs (predict-for-training b dtrain)))
+        (use! b)
+        (booster-train-one-iter! b iter dtrain gradients (make-f32vector 8 1.0)))
+      (check-equal? (prediction b (matrix params)) (prediction built-in (matrix params)) what)))
 
   ;; XGBoost predicts from each tree of a dart booster again.
   (test-case "given gradients cost no prediction where the kept ones are complete"
@@ -194,6 +226,38 @@
     (check-equal? (prediction b (matrix params)) (prediction twin (matrix params)))
     (predict-for-training b dtrain)
     (check-equal? (native-calls (lambda () (step-with-gradients! b 5 dtrain params))) 1))
+
+  ;; It drops all but 31 when a use finds 64, so of 70 it has the last 37.  Which ones
+  ;; it has after one call for many DMatrices, or after an error, is not certain.
+  (test-case "given gradients train on each of many DMatrices"
+    (define many
+      (for/list ([_ (in-range 70)])
+        (matrix '())))
+    (define-values (trained _dtrain) (train-kind absolute-error))
+    (define twin (copy-of trained))
+    (define twin-train (matrix '()))
+    (prediction twin twin-train)
+    (step-with-gradients! twin 4 twin-train '())
+    (define expected (prediction twin (matrix '())))
+    (define (predict-each b)
+      (for ([dm (in-list many)])
+        (prediction b dm)))
+    (define (evaluate-at-once b)
+      (booster-eval-one-iter b 0 (for/list ([dm (in-list many)]) (cons "data" dm))))
+    (define (refuse-one b)
+      (check-exn exn:fail? (lambda () (prediction b (last many) #:range '(0 . 99)))))
+    (for ([use! (in-list (list predict-each
+                               evaluate-at-once
+                               (lambda (b) (refuse-one b) (predict-each b))))]
+          [kept (in-list '(37 #f #f))])
+      (define calls
+        (for/list ([dm (in-list many)])
+          (define b (copy-of trained))
+          (use! b)
+          (begin0 (native-calls (lambda () (step-with-gradients! b 4 dm '())))
+                  (check-equal? (prediction b (matrix '())) expected))))
+      (when kept
+        (check-equal? (count (lambda (n) (= n (last calls))) calls) kept))))
 
   (test-case "given gradients of more outputs than the kept predictions have"
     (define two-quantiles "[0.2, 0.8]")

@@ -300,9 +300,10 @@ Set one value per row, except that the weights of ranking data are one per
 query, and that a margin may have several values per row. Labels, weights and
 margins must be finite, weights not negative, and bounds not NaN.
 
-A booster that has used @racket[dm] follows a change of the margin. XGBoost keeps
-what it predicts for each parallel thread, so change the margin and use the
-booster in the same one.
+A booster that has used @racket[dm] follows a change of the margin, in every
+thread but one that moves to another OS thread meanwhile, as XGBoost keeps what it
+predicts for each OS thread. So after a change, do not use the booster in a
+@racket[make-parallel-thread-pool] of more than one.
 
 A ranking objective or metric keeps what it computed from the labels, weights and
 groups of a DMatrix: to change these after the first use, make a new DMatrix.

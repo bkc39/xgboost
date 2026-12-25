@@ -19,7 +19,7 @@
 ;;             retention table required.  `widths` has the number of values for a
 ;;             row by output.  The rest is for booster/kept-predictions.rkt:
 ;;             `uses` has the last use of each DMatrix, which it keeps weakly;
-;;             `entries` is how many DMatrices XGBoost may keep predictions for;
+;;             `entries` has a box of what XGBoost keeps predictions for;
 ;;             `model` and `params` count their changes; `rounds?` is #t if there
 ;;             are rounds for certain.
 ;;
@@ -81,11 +81,9 @@
   (define h (dmatrix-handle dm))
   (when (cpointer-has-tag? h 'DMatrix)
     (xgb-check 'dmatrix-free!
-               (begin0 (xgb-dmatrix-free/raw h)
-                       (set-cpointer-tag! h 'DMatrix-freed)))))
+               (xgb-dmatrix-free/raw h))))
 
-(struct booster-impl (handle cache uses widths
-                             [entries #:mutable]
+(struct booster-impl (handle cache uses widths entries
                              [model #:mutable]
                              [params #:mutable]
                              [rounds? #:auto #:mutable])
@@ -99,7 +97,7 @@
   (and (booster-impl? v) (Booster? v)))
 
 (define (wrap-booster h cache)
-  (booster-impl h cache (make-weak-hasheq) (make-hasheq) (length cache) 0 0))
+  (booster-impl h cache (make-weak-hasheq) (make-hasheq) (box '()) 0 0))
 
 (define booster-handle booster-impl-handle)
 (define booster-cache booster-impl-cache)

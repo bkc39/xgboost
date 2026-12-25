@@ -42,10 +42,14 @@
 
 (define-cpointer-type _DMatrix)
 
+;; The garbage collector calls this too, so the tag tells whether a DMatrix is freed.
 (define-xgb xgb-dmatrix-free/raw
   (_fun _DMatrix -> _int)
   #:c-id xgb_dmatrix_free
-  #:wrap (deallocator))
+  #:wrap (lambda (raw)
+           ((deallocator) (lambda (h)
+                            (begin0 (raw h)
+                                    (set-cpointer-tag! h 'DMatrix-freed))))))
 
 (define-xgb xgb-dmatrix-create-from-mat/raw
   (_fun (data : _f32vector)

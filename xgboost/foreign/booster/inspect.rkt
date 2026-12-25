@@ -7,7 +7,7 @@
          racket/string
          "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" keep-all! start-use!))
+         (only-in "kept-predictions.rkt" end-use! follow-margin! start-use!))
 
 (provide booster-set-attr!
          booster-delete-attr!
@@ -141,26 +141,33 @@
 (define (booster-eval-one-iter h iter eval-set)
   (define dmats (map cdr eval-set))
   (define names (map car eval-set))
-  (define uses
-    (for/list ([dm (in-list dmats)])
-      (start-use! 'booster-eval-one-iter h dm)))
+  ;; To follow a margin is a use too, so all of that comes before the uses in order.
+  (define (evaluate call)
+    (for ([dm (in-list dmats)])
+      (follow-margin! 'booster-eval-one-iter h dm))
+    (define uses
+      (for/list ([dm (in-list dmats)])
+        (start-use! 'booster-eval-one-iter h dm)))
+    ;; The line does not tell the width.
+    (begin0 (call)
+            (for ([use (in-list uses)])
+              (end-use! use 0))))
   ;; Typical line is well under 256 chars even with several metrics; over-
   ;; allocate to avoid the resize round-trip in the common case.
   (define guess 512)
   (define buf (make-bytes guess))
   (define-values (rc len)
-    (xgb-probe 'booster-eval-one-iter
-               (xgb-booster-eval-one-iter/raw h iter dmats names guess buf)))
-  ;; The line does not tell the width.
-  (for ([use (in-list uses)])
-    (keep-all! use 0))
+    (evaluate (lambda ()
+                (xgb-probe 'booster-eval-one-iter
+                           (xgb-booster-eval-one-iter/raw h iter dmats names guess buf)))))
   (cond
     [(= rc xgb-ok) (bytes->string/utf-8 buf #f 0 len)]
     [else
      (define buf2 (make-bytes len))
      (define len2
-       (xgb-check 'booster-eval-one-iter
-                  (xgb-booster-eval-one-iter/raw h iter dmats names len buf2)))
+       (evaluate (lambda ()
+                   (xgb-check 'booster-eval-one-iter
+                              (xgb-booster-eval-one-iter/raw h iter dmats names len buf2)))))
      (bytes->string/utf-8 buf2 #f 0 len2)]))
 
 ;; Parse a metric line into a hash from "<name>-<metric>" to numeric value.

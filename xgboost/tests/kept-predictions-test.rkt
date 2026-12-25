@@ -61,6 +61,13 @@
     (for ([b (in-list (list one two))])
       (check-as-fresh b dm (matrix '() new-margin))))
 
+  (test-case "an OS thread follows a change that another one has followed before"
+    (define-values (b dm) (train-kind '()))
+    (prediction b dm)
+    (dmatrix-set-float-info! dm "base_margin" (margin 1))
+    (thread-wait (thread (lambda () (prediction b dm)) #:pool 'own))
+    (check-as-fresh b dm (matrix '() (margin 1))))
+
   (test-case "contributions add up to the margin after a change"
     (define-values (b dm) (train-kind '()))
     (prediction b dm)
@@ -229,6 +236,27 @@
           (step! twin iter twin-train params))
         (check-as-fresh b dtrain (matrix params))
         (check-true (equal? (booster-save-model-to-bytes b) (booster-save-model-to-bytes twin))))))
+
+  ;; Another thread may run in each window of the prediction from a part.
+  (test-case "training goes on from all the rounds after a prediction inside one from a part"
+    (define-values (trained trained-on) (train-kind absolute-error))
+    (define twin (copy-of trained))
+    (prediction twin trained-on)
+    (step-with-gradients! twin 4 trained-on '())
+    (for ([window (in-range 3)])
+      (define b (copy-of trained))
+      (define dtrain (matrix '()))
+      (define windows 0)
+      (define (predict-inside)
+        (when (= windows window)
+          (parameterize ([current-pointer-window-hook void])
+            (prediction b dtrain)))
+        (set! windows (add1 windows)))
+      (parameterize ([current-pointer-window-hook predict-inside])
+        (booster-predict b dtrain #:output 'margin #:training? #t #:iteration-range '(0 . 2)))
+      (check > windows window)
+      (step-with-gradients! b 4 dtrain '())
+      (check-equal? (prediction b (matrix '())) (prediction twin (matrix '())))))
 
   (test-case "leaves that an objective fits follow the margin"
     (for* ([params (in-list (list absolute-error quantile-error))]
