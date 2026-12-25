@@ -84,7 +84,7 @@
 
   (test-case "only #t stops: a hook that prints, or returns #f, does not"
     (define printing
-      (training-callback #:before-iteration (lambda (_model _round _history) (printf "before\n"))
+      (training-callback #:before-iteration (lambda (_model _round _history) (displayln "before"))
                          #:after-iteration (lambda (_model round _history) (printf "~a\n" round))))
     (define (decline _model _round _history)
       #f)
@@ -166,7 +166,8 @@
     (define (escaping-train leave place)
       (set! later '())
       (define ((leaving kind) . _)
-        (if (eq? kind place) (leave) (void)))
+        (when (eq? kind place)
+          (leave)))
       (define ((note kind) . _)
         (set! later (cons kind later))
         (void))

@@ -141,7 +141,7 @@
                               "round" round
                               "rates" (length rates))]))
   (define (after-iteration model round _log)
-    (booster-set-param! model "learning_rate" (real->double-flonum (rate round))))
+    (booster-set-param! model "learning_rate" (rate round)))
   (hooks void void after-iteration void))
 
 (define (training-checkpoint directory
