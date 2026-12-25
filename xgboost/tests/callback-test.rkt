@@ -9,7 +9,6 @@
            (only-in racket/dict dict-keys dict-ref dict-set in-dict)
            (only-in racket/file file->bytes)
            (only-in racket/list drop drop-right first last make-list rest take)
-           (only-in racket/path file-name-from-path)
            rackunit
            (only-in threading ~>)
            "../main.rkt"
@@ -412,9 +411,7 @@
        (define file (build-path dir "model_1.ubj"))
        (define older (file->bytes file))
        (define (deny _who path access)
-         (when (and path
-                    (memq 'write access)
-                    (~> path file-name-from-path path->string (regexp-match? #rx"^rkt" _)))
+         (when (and path (memq 'write access) (not (equal? path file)))
            (raise 'denied)))
        (check-equal? (with-handlers ([symbol? values])
                        (parameterize ([current-security-guard
