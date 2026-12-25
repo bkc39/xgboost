@@ -6,12 +6,15 @@
 (require ffi/vector
          (only-in racket/contract/base
                   ->
+                  ->i
                   cons/c
                   flat-contract-with-explanation
                   flat-named-contract
+                  if/c
                   listof
                   non-empty-listof
                   or/c
+                  rename-contract
                   the-unsupplied-arg)
          (only-in racket/contract/combinator raise-blame-error)
          (only-in racket/dict in-dict)
@@ -24,6 +27,7 @@
 
 (provide base-margin/c
          buffer-source
+         checkpoint-name/c
          columns/c
          data-or-dmatrix/c
          data-source
@@ -48,6 +52,7 @@
          needs-evals
          numbers/c
          params/c
+         rates/c
          raw-only/c
          row-values/c
          training-input-agrees
@@ -390,8 +395,44 @@
 (define metric-fn/c
   (-> f32vector? dmatrix? (or/c metric-score/c (non-empty-listof metric-score/c))))
 
+(define round-scores/c
+  (listof (cons/c string? (listof (cons/c string? flonum?)))))
+
 (define hook/c
-  (-> booster? exact-nonnegative-integer? list? (or/c boolean? void?)))
+  (-> booster? exact-nonnegative-integer? round-scores/c (or/c boolean? void?)))
+
+(define checkpoint-name/c
+  (explained 'checkpoint-name/c
+             (match-lambda
+               [(? string? name)
+                #:when (not (regexp-match? #rx"\0" name))
+                (define-values (base _file _directory?) (split-path (string-append name "_0.ubj")))
+                (and (path? base)
+                     "the name of a checkpoint is not a path; it goes into the directory")]
+               [_ "expected a string without a NUL"])))
+
+;; XGBoost keeps a learning rate as a float32, whose largest is this.
+(define largest-rate 3.4028234663852886e38)
+
+(define (rate-problem rate round)
+  (and (not (and (real? rate) (<= 0 rate largest-rate)))
+       (~a "the rate of round " round ", " (~s rate) ", is not a finite number >= 0")))
+
+(define (rate/c round)
+  (explained 'rate/c (lambda (rate) (rate-problem rate round))))
+
+(define (rates-problem rates)
+  (if (list? rates)
+      (for/or ([rate (in-list rates)]
+               [round (in-naturals)])
+        (rate-problem rate round))
+      "expected a procedure or a list of rates"))
+
+(define rates/c
+  (rename-contract (if/c procedure?
+                         (->i ([round exact-nonnegative-integer?]) [rate (round) (rate/c round)])
+                         (explained 'rates/c rates-problem))
+                   'rates/c))
 
 (define eval-history/c
   (flat-named-contract 'eval-history/c

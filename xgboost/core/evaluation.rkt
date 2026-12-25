@@ -1,8 +1,8 @@
 #lang racket/base
 
 ;; The scores of evaluation sets. A round's are '(("train" ("rmse" . 1.9)) ...).
-;; A log has every round's, the newest first; a history is a log as
-;; `booster-eval-history` returns it.
+;; A booster has a log of every round's, the newest first, to which adding a round
+;; costs the same however many there are. A history is a log by set and metric.
 
 (require (only-in polars dataframe series)
          (only-in racket/dict dict-keys dict-ref in-dict in-dict-values)
@@ -11,12 +11,13 @@
          (only-in racket/sequence in-slice)
          (only-in racket/string string-append*)
          (only-in "../foreign/booster/inspect.rkt" parse-metric)
+         (only-in "../foreign/structs.rkt" booster-impl-log)
          (only-in "booster.rkt" score->string))
 
 (provide add-scores
+         booster-eval-history
          check-same-metrics
          eval-history->dataframe
-         log->history
          metric-fn-scores
          parse-scores
          scores->string)
@@ -38,7 +39,6 @@
               (remove-duplicates (for/list ([part (in-list own)]) (without-set set part))
                                  #:key car)))))
 
-;; What a metric function returns for one set, as '(("mape" . 0.1) ...).
 (define (metric-fn-scores metric-fn predictions dm)
   (define result (metric-fn predictions dm))
   (for/list ([(name score) (in-dict (if (list? result) result (list result)))])
@@ -57,19 +57,25 @@
                              "evaluation set" set))
     (cons set metrics)))
 
-(define (check-same-metrics round first-scores scores)
-  (for ([entry (in-list scores)]
-        [first-entry (in-list first-scores)])
+(define (metric-names scores)
+  (for/list ([entry (in-list scores)])
     (match-define (cons set metrics) entry)
-    (define names (map car metrics))
-    (define first-names (map car (cdr first-entry)))
-    (unless (equal? names first-names)
-      (raise-arguments-error 'train
-                             "#:metric-fn, or a callback, changed the metrics after round 0"
-                             "evaluation set" set
-                             "metrics of round 0" first-names
-                             "metrics" names
-                             "round" round))))
+    (cons set (map car metrics))))
+
+(define (check-same-metrics round first-scores scores)
+  (define first-names (metric-names first-scores))
+  (define names (metric-names scores))
+  (unless (equal? names first-names)
+    (for ([set (in-list (dict-keys (if (null? names) first-names names)))])
+      (define before (dict-ref first-names set '()))
+      (define after (dict-ref names set '()))
+      (unless (equal? after before)
+        (raise-arguments-error 'train
+                               "#:metric-fn, or a callback, changed the metrics after round 0"
+                               "evaluation set" set
+                               "metrics of round 0" before
+                               "metrics" after
+                               "round" round)))))
 
 (define (log->history log)
   (define (prepend scores history)
@@ -87,6 +93,9 @@
          (cons set (map list (dict-keys metrics))))]))
   (for/fold ([history empties]) ([scores (in-list log)])
     (prepend scores history)))
+
+(define (booster-eval-history b)
+  (log->history (booster-impl-log b)))
 
 (define (five-decimals score)
   (score->string score (lambda (finite) (real->decimal-string finite 5))))

@@ -95,9 +95,19 @@
     (define half (fit #:rounds 2))
     (call-with-temporary-directory
      (lambda (dir)
-       (save-model half (build-path dir "half.ubj"))
        (parameterize ([current-directory dir])
+         (save-model half "half.ubj")
+         (check-true (file-exists? (build-path dir "half.ubj")))
+         (check-same-model (load-model "half.ubj") half)
          (check-same-model (fit #:rounds 2 #:from "half.ubj") (fit #:rounds 4))))))
+
+  (test-case "the trees of a model can be refreshed on other data"
+    (define half (fit #:rounds 2))
+    (define refreshed
+      (train deval #:rounds 2 #:from half
+             #:params '((process_type . "update") (updater . "refresh") (verbosity . 0))))
+    (check-equal? (booster-boosted-rounds refreshed) 2)
+    (check-not-equal? (predict refreshed deval) (predict half deval)))
 
   (test-case "the best round counts the earlier rounds"
     (define stopped (fit #:rounds 200 #:early-stopping-rounds 3))
@@ -119,7 +129,7 @@
   (test-case "rounds are counted from 0, and printed so"
     (define half (fit #:rounds 2))
     (define rounds '())
-    (define (note-round! _model round _history)
+    (define (note-round! _model round _scores)
       (set! rounds (cons round rounds)))
     (define lines
       (~> (with-output-to-string

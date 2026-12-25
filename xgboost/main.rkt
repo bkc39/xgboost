@@ -40,7 +40,7 @@
                   training-callback?
                   training-checkpoint)
          "core/dmatrix.rkt"
-         (only-in "core/evaluation.rkt" eval-history->dataframe)
+         (only-in "core/evaluation.rkt" booster-eval-history eval-history->dataframe)
          "core/global.rkt"
          "core/input-contracts.rkt"
          (only-in "core/input.rkt" dataframe-column->f32vector series->f32vector)
@@ -292,10 +292,10 @@
          #:save-best? any/c)
         training-callback?)]
   [learning-rate-scheduler
-   (-> (or/c (-> exact-nonnegative-integer? (>=/c 0)) (listof (>=/c 0))) training-callback?)]
+   (-> rates/c training-callback?)]
   [training-checkpoint
    (->* (path-string?)
-        (#:name string? #:interval exact-positive-integer?)
+        (#:name checkpoint-name/c #:interval exact-positive-integer?)
         training-callback?)]
   [booster-set-param! (-> booster? any/c any/c void?)]
   [booster-update-one-iter! (-> booster? exact-integer? dmatrix? void?)]

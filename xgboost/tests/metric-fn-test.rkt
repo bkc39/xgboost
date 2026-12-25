@@ -27,19 +27,19 @@
     (check-false (python-difference "dart" (dart-predictions #f) (dart-predictions squared-error)
                                     #:tolerance 1e-5)))
 
-  (define (check-metric-input fixture-name objective-fn output)
+  (define (check-metric-input fixture-name objective-fn output #:params [more-params '()])
     (define fixture (read-fixture fixture-name))
     (define evals (fixture->evals fixture))
     (define seen (make-hasheq))
     (define (metric predictions dm)
       (hash-set! seen dm predictions)
       (cons "none" 0))
-    (define (check-seen model _round _history)
+    (define (check-seen model _round _scores)
       (for ([dm (in-list (map cdr evals))])
         (check-equal? (f32vector->list (hash-ref seen dm)) (predict model dm #:output output))))
     (train (dict-ref evals "train")
-           #:params (fixture-params fixture)
-           #:rounds 3
+           #:params (append (fixture-params fixture) more-params)
+           #:rounds 4
            #:evals evals
            #:objective-fn objective-fn
            #:metric-fn metric
@@ -54,6 +54,11 @@
     (check-equal? (check-metric-input "binary" logistic-loss 'margin) '(1 1))
     (check-equal? (check-metric-input "multiclass-softprob" #f 'value) '(3 3))
     (check-equal? (check-metric-input "multiclass-softmax" #f 'value) '(1 1)))
+
+  (test-case "a metric function sees every tree of a dart model, dropped or not"
+    (define dart '((booster . "dart") (rate_drop . 0.5) (one_drop . 1)))
+    (check-equal? (check-metric-input "regression" #f 'value #:params dart) '(1 1))
+    (check-equal? (check-metric-input "binary" logistic-loss 'margin #:params dart) '(1 1)))
 
   (test-case "the scores of a metric function come after XGBoost's, as flonums"
     (define (metrics-with metric-fn params)

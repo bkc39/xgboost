@@ -5,7 +5,7 @@
 ;; its `run-example` provide (lp2 submodules can't see chunk-level bindings).
 
 (require (only-in racket/dict dict-ref)
-         (only-in racket/list last)
+         (only-in racket/list drop-right last)
          (only-in threading ~>)
          xgboost
          "../31-callbacks.rkt")
@@ -30,7 +30,7 @@
   (define first-rounds (booster-boosted-rounds first-model))
   (define best (booster-best-iteration best-model))
   (check-equal? (length first-shares) first-rounds)
-  (check-true (andmap (lambda (share) (< share 0.5)) (cdr (reverse first-shares))))
+  (check-true (andmap (lambda (share) (< share 0.5)) (drop-right first-shares 1)))
   (check-true (>= (last first-shares) 0.5))
   (check-true (> best first-rounds))
   (check-equal? (booster-boosted-rounds best-model) (add1 best))

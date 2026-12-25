@@ -6,7 +6,6 @@
                      racket/contract
                      racket/dict
                      (only-in racket/flonum flvector flvector?)
-                     (only-in racket/list last)
                      (only-in polars dataframe? series?)
                      "../main.rkt"))
 
@@ -470,8 +469,11 @@ The @racket[callbacks] are called around training and each round; see
 
 With @racket[from], training continues: the rounds are added to those of a booster, a
 file of @racket[save-model] or the bytes of @racket[booster->model-bytes], which is not
-changed. The result is that of one training with all the rounds, unless rows or
-columns are sampled, or trees dropped.
+changed. The result is that of one training with all the rounds, unless a round depends
+on chance or on more than the trees before it: with sampled rows or columns, dropped
+trees, the @tt{random} or @tt{shuffle} @tt{feature_selector} of @tt{gblinear}, or
+@tt{lambdarank_unbiased} or the @tt{mean} @tt{lambdarank_pair_method} for ranking. With
+@tt{survival:aft} the model is the same, but the scores of a continued booster are not.
 
 @racketblock[
 (define first-model
@@ -482,8 +484,10 @@ columns are sampled, or trees dropped.
 
 A booster brings its parameters, which @racket[params] and the keywords change, and
 its metrics, before those of @racket[eval-metric]. A file or bytes have only the
-trees and the objective: give the other parameters again. The data must have the
-model's feature names and number of features. Rounds are counted from 0 in callbacks
+trees, the kind of booster and the objective: give the other parameters again. Another
+@tt{booster} than the model's is an error; Python drops the earlier rounds without
+saying so. The data must have the model's feature names and number of features. Rounds
+are counted from 0 in callbacks
 and printed scores, and @racket[booster-eval-history] has those of this call.
 @racket[booster-best-iteration] counts the earlier rounds too; it is the earlier
 model's until early stopping runs again, which begins with the first new round, even
@@ -505,7 +509,7 @@ DMatrix followed by any @racket[#:evals] DMatrices).
 @defproc[(booster-eval-history [booster booster?]) eval-history/c]{
 Returns the scores of the @racket[train] call that made @racket[booster]: for each
 evaluation set, for each metric, one number per round. A model that was loaded or
-sliced has none.
+sliced has none. In a callback, the model has the scores of the rounds so far.
 
 @racketblock[
 (~> model booster-eval-history (dict-ref "valid") (dict-ref "rmse"))]
@@ -589,18 +593,24 @@ Returns @racket[#t] when @racket[v] is a callback for the @racket[#:callbacks] o
 @defproc[(training-callback
           [#:before-training before-training (-> booster? any) void]
           [#:before-iteration before-iteration
-                              (-> booster? exact-nonnegative-integer? list?
+                              (-> booster?
+                                  exact-nonnegative-integer?
+                                  (listof (cons/c string? (listof (cons/c string? flonum?))))
                                   (or/c boolean? void?))
                               void]
           [#:after-iteration after-iteration
-                             (-> booster? exact-nonnegative-integer? list?
+                             (-> booster?
+                                 exact-nonnegative-integer?
+                                 (listof (cons/c string? (listof (cons/c string? flonum?))))
                                  (or/c boolean? void?))
                              void]
           [#:after-training after-training (-> booster? (or/c booster? void?)) void])
          training-callback?]{
 Makes a callback of procedures. Those of a round get the model, the round, counted
-from 0, and the scores so far, as @racket[booster-eval-history] returns them. Training
-stops when one returns @racket[#t]; @racket[#f] and void go on.
+from 0, and scores: an association list from the name of each evaluation set to one from
+the name of each metric to its score. They are the round's own after it, and those of
+the round before it in @racket[before-iteration], where round 0 has @racket['()].
+Training stops when one returns @racket[#t]; @racket[#f] and void go on.
 
 @racketblock[
 (train dtrain
@@ -608,17 +618,21 @@ stops when one returns @racket[#t]; @racket[#f] and void go on.
        #:callbacks
        (list (training-callback
               #:after-iteration
-              (lambda (model round history)
-                (< (last (dict-ref (dict-ref history "valid") "rmse")) 0.1)))))]
+              (lambda (model round scores)
+                (~> scores (dict-ref "valid") (dict-ref "rmse") (< 0.1))))))]
+
+For the scores so far, call @racket[booster-eval-history] on the model. It takes time in
+proportion to the rounds.
 
 All callbacks are called, in the order of the list, even after one of them stops;
 printing and @racket[#:early-stopping-rounds] come last. Python has no fixed order,
 and skips the others.
 
-After @racket[before-iteration] stops, the round does not run. The history is empty
+After @racket[before-iteration] stops, the round does not run. The scores are empty
 without evaluation sets. A booster that @racket[after-training] returns replaces the
-model and gets its history. An exception or an escape from a procedure ends the
-training, and calls no other.
+model. It keeps its own evaluation history; one without gets that of the training,
+except the model of @racket[#:from], which never changes. An exception or an escape from
+a procedure ends the training, and calls no other.
 }
 
 @defproc[(early-stopping [#:rounds rounds exact-positive-integer?]
@@ -630,8 +644,9 @@ training, and calls no other.
          training-callback?]{
 Stops as @racket[#:early-stopping-rounds] does, by the given evaluation set and
 metric, or the last ones. An improvement must be larger than @racket[min-delta]. With
-@racket[save-best?], @racket[train] returns the rounds up to the best only, in a model
-that keeps no DMatrix alive; a @tt{gblinear} model cannot do this.
+@racket[save-best?], @racket[train] returns the rounds up to the best by that set and
+metric only, in a model that keeps no DMatrix alive; a @tt{gblinear} model cannot do
+this. If no round runs, it returns the whole model.
 
 @racketblock[
 (train dtrain
@@ -648,7 +663,8 @@ that keeps no DMatrix alive; a @tt{gblinear} model cannot do this.
 Sets the learning rate after each round, to a round's entry in a list or what a
 procedure returns for the round. As in Python, rate @math{i} takes effect in round
 @math{i + 1}, and round 0 uses @racket[#:eta]; a list needs an entry for the last
-round too. To set the rate of the round itself, use a procedure before it:
+round too. A rate must be finite. To set the rate of the round itself, use a procedure
+before it:
 
 @racketblock[
 (define (rate round)
@@ -659,7 +675,7 @@ round too. To set the rate of the round itself, use a procedure before it:
        #:callbacks
        (list (training-callback
               #:before-iteration
-              (lambda (model round history)
+              (lambda (model round scores)
                 (booster-set-param! model 'eta (rate round))))))]
 }
 
@@ -667,11 +683,13 @@ round too. To set the rate of the round itself, use a procedure before it:
                               [#:name name string? "model"]
                               [#:interval interval exact-positive-integer? 100])
          training-callback?]{
-Saves the model in @racket[directory], which must exist, after every
-@racket[interval] rounds. With an interval of 2, the files of 7 rounds are
+Saves the model in @racket[directory], which must exist, after each round whose number,
+counted from 0, is a multiple of @racket[interval], but not after round 0. With an
+interval of 2, the files of 7 rounds are
 @filepath{model_2.ubj}, @filepath{model_4.ubj} and @filepath{model_6.ubj}, with 3, 5
-and 7 rounds; the number counts the earlier rounds of @racket[#:from] too. A file
-appears when it is complete.
+and 7 rounds; with the default interval, 100 rounds write no file, and 101 write the
+first. The number in the name counts the earlier rounds of @racket[#:from] too. The
+@racket[name] cannot have a directory or a NUL. A file appears when it is complete.
 
 @racketblock[
 (train dtrain

@@ -99,7 +99,7 @@
                         (for/list ([row (in-list history)] #:when (equal? (first row) set))
                           (match-define (list* _ metric scores) row)
                           (cons metric (list-ref scores round))))))
-              ((training-callback-after-iteration printing) #f round (list by-set)))
+              ((training-callback-after-iteration printing) #f round by-set))
             ((training-callback-after-training printing) #f)))
         (string-split "\n")))
 

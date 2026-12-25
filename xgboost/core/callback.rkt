@@ -1,23 +1,18 @@
 #lang racket/base
 
-;; Callbacks: procedures called around training and each round. A round's hook
-;; returns #t to stop the training. The hooks of the struct get the log of
-;; "evaluation.rkt", whose newest round costs nothing to read; those given to
-;; `training-callback` get a history.
+;; Callbacks: procedures called around training and each round. A round's hook gets
+;; the scores of one round, and returns #t to stop the training.
 
 (require (only-in racket/file call-with-atomic-output-file)
          (only-in racket/list last)
-         (only-in racket/match match match-define)
-         (only-in racket/path path-only)
+         (only-in racket/match match-define)
          (only-in "booster.rkt"
-                  booster-best-iteration
-                  booster-best-score
                   booster-boosted-rounds
                   booster-set-best!
                   booster-set-param!
                   booster-slice
                   gblinear?)
-         "evaluation.rkt"
+         (only-in "evaluation.rkt" scores->string)
          (only-in "persist.rkt" booster->model-bytes))
 
 (provide built-in-callbacks
@@ -36,37 +31,25 @@
   #:constructor-name hooks
   #:omit-define-syntaxes)
 
-;; The hooks of a round share its history: making it takes time in proportion to
-;; the rounds so far.
-(define histories (make-weak-hasheq))
-
-(define ((given-history hook) model round log)
-  (hook model round (hash-ref! histories log (lambda () (log->history log)))))
-
 (define (training-callback #:before-training [before-training void] ;; noqa
                            #:before-iteration [before-iteration void]
                            #:after-iteration [after-iteration void]
                            #:after-training [after-training void])
-  (define (round-hook hook)
-    (if (eq? hook void) void (given-history hook)))
-  (hooks before-training
-         (round-hook before-iteration)
-         (round-hook after-iteration)
-         after-training))
+  (hooks before-training before-iteration after-iteration after-training))
 
 (define (print-scores period)
   (define print-skipped #f)
   (define (before-training _model)
     (set! print-skipped #f))
-  (define (after-iteration _model round log)
-    (match-define (cons scores _) log)
+  (define (after-iteration _model round scores)
     (define (print-round)
       (displayln (scores->string round scores)))
-    (define due? (zero? (remainder round period)))
-    (unless (null? scores)
-      (set! print-skipped (and (not due?) print-round))
-      (when due?
-        (print-round))))
+    (cond
+      [(null? scores) (void)]
+      [(zero? (remainder round period))
+       (set! print-skipped #f)
+       (print-round)]
+      [else (set! print-skipped print-round)]))
   (define (after-training _model)
     (when print-skipped
       (print-skipped)))
@@ -75,12 +58,11 @@
 (define (maximized? metric)
   (and (regexp-match? #rx"^(auc|pre|map|ndcg)" metric) (not (equal? metric "mape"))))
 
-;; The entry of `name`, or the last one without a name.
 (define (named-entry kind name entries)
   (cond
     [(null? entries)
      (raise-arguments-error 'early-stopping
-                            "there is no metric to go by; training needs evaluation sets")]
+                            "there is no metric to go by; training needs evaluation sets and a metric")]
     [(not name) (last entries)]
     [(assoc name entries)]
     [else
@@ -97,36 +79,37 @@
                         #:min-delta [min-delta 0]
                         #:save-best? [save-best? #f])
   (define earlier-rounds 0)
-  (define best #f)
+  (define best-round #f)
+  (define best-score #f)
   (define waited 0)
   (define (improves? metric score)
     (cond
-      [(not best) #t]
-      [(if (eq? maximize? 'auto) (maximized? metric) maximize?) (> (- score min-delta) best)]
-      [else (> (- best min-delta) score)]))
+      [(not best-score) #t]
+      [(if (eq? maximize? 'auto) (maximized? metric) maximize?) (> (- score min-delta) best-score)]
+      [else (> (- best-score min-delta) score)]))
   (define (before-training model)
     (when (and save-best? (gblinear? model))
       (raise-arguments-error
        'early-stopping
        "#:save-best? needs a model of trees; the rounds of a gblinear model are not separate"))
     (set! earlier-rounds (booster-boosted-rounds model))
-    (set! best #f))
-  (define (after-iteration model round log)
-    (define newest (if (null? log) '() (car log)))
-    (match-define (cons _set metrics) (named-entry "evaluation set" data-name newest))
+    (set! best-round #f)
+    (set! best-score #f))
+  (define (after-iteration model round scores)
+    (match-define (cons _set metrics) (named-entry "evaluation set" data-name scores))
     (match-define (cons metric score) (named-entry "metric" metric-name metrics))
     (cond
       [(improves? metric score)
-       (set! best score)
+       (set! best-round (+ earlier-rounds round))
+       (set! best-score score)
        (set! waited 0)
-       (booster-set-best! model (+ earlier-rounds round) score)]
+       (booster-set-best! model best-round best-score)]
       [else (set! waited (add1 waited))])
     (>= waited rounds))
   (define (after-training model)
-    (define best-round (and save-best? (booster-best-iteration model)))
-    (when best-round
+    (when (and save-best? best-round (< best-round (booster-boosted-rounds model)))
       (define kept (booster-slice model 0 (add1 best-round)))
-      (booster-set-best! kept best-round (booster-best-score model))
+      (booster-set-best! kept best-round best-score)
       kept))
   (hooks before-training void after-iteration after-training))
 
@@ -140,7 +123,7 @@
                               "the list has no rate for this round"
                               "round" round
                               "rates" (length rates))]))
-  (define (after-iteration model round _log)
+  (define (after-iteration model round _scores)
     (booster-set-param! model "learning_rate" (rate round)))
   (hooks void void after-iteration void))
 
@@ -154,12 +137,11 @@
   (define (before-training model)
     (set! earlier-rounds (booster-boosted-rounds model))
     (set! complete-directory (path->complete-path directory))
-    (define parent (path-only (checkpoint-file 0)))
-    (unless (directory-exists? parent)
+    (unless (directory-exists? complete-directory)
       (raise-arguments-error 'training-checkpoint
                              "the directory does not exist"
-                             "directory" (path->string parent))))
-  (define (after-iteration model round _log)
+                             "directory" (path->string complete-directory))))
+  (define (after-iteration model round _scores)
     (when (and (positive? round) (zero? (remainder round interval)))
       (define model-bytes (booster->model-bytes model))
       (call-with-atomic-output-file (checkpoint-file round)

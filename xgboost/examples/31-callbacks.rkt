@@ -4,6 +4,7 @@
                      racket/base
                      racket/dict
                      racket/list
+                     threading
                      xgboost))
 
 @section[#:tag "ex-callbacks"]{Metrics, callbacks and continuing}
@@ -16,6 +17,7 @@ then continues from that model until the share no longer grows.
 (require ffi/vector
          racket/dict
          racket/list
+         threading
          xgboost)]
 
 @chunk[<r31-provide>
@@ -25,19 +27,20 @@ then continues from that model until the share no longer grows.
 disturbance; every fourth house is held out:
 
 @chunk[<r31-data>
-  (define houses
-    (for/list ([i (in-range 160)])
-      (define area (+ 40.0 (modulo (* i 37) 90)))
-      (define distance (/ (modulo (* i 23) 40) 4.0))
-      (define disturbance (- (modulo (* i 17) 11) 5.0))
-      (list area distance (+ (* 2.0 area) (* -6.0 distance) disturbance))))
-  (define (houses->dmatrix some-houses)
-    (dmatrix (for/list ([house (in-list some-houses)]) (drop-right house 1))
-             #:labels (map last some-houses)
+  (define (area i)
+    (+ 40.0 (modulo (* i 37) 90)))
+  (define (distance i)
+    (/ (modulo (* i 23) 40) 4.0))
+  (define (price i)
+    (define disturbance (- (modulo (* i 17) 11) 5.0))
+    (+ (* 2.0 (area i)) (* -6.0 (distance i)) disturbance))
+  (define (houses->dmatrix houses)
+    (dmatrix (map (lambda (i) (list (area i) (distance i))) houses)
+             #:labels (map price houses)
              #:feature-names '("area" "distance")))
-  (define-values (held-out rest)
-    (partition (lambda (house) (zero? (modulo (index-of houses house) 4))) houses))
-  (define dtrain (houses->dmatrix rest))
+  (define-values (held-out others)
+    (partition (lambda (i) (zero? (modulo i 4))) (range 160)))
+  (define dtrain (houses->dmatrix others))
   (define dvalid (houses->dmatrix held-out))]
 
 @bold{The metric.} A metric function gets the predictions and the DMatrix, and returns
@@ -46,17 +49,17 @@ a name and a number:
 @chunk[<r31-metric>
   (define (share-within-10 predictions data)
     (define close
-      (for/sum ([label (in-list (dmatrix-label data))]
-                [i (in-naturals)])
-        (if (< (abs (- (f32vector-ref predictions i) label)) 10.0) 1 0)))
+      (count (lambda (prediction label) (< (abs (- prediction label)) 10.0))
+             (f32vector->list predictions)
+             (dmatrix-label data)))
     (cons "within-10" (/ close (dmatrix-rows data))))]
 
 @bold{Your own callback.} A procedure called after each round gets the model, the round
-and the scores so far. Training stops when it returns @racket[#t]:
+and its scores. Training stops when it returns @racket[#t]:
 
 @chunk[<r31-callback>
-  (define (half-are-close? _model _round history)
-    (>= (last (dict-ref (dict-ref history "valid") "within-10")) 0.5))]
+  (define (half-are-close? _model _round scores)
+    (~> scores (dict-ref "valid") (dict-ref "within-10") (>= 0.5)))]
 
 @bold{Training.} The limit of 300 rounds is never reached:
 

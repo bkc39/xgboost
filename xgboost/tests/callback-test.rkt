@@ -6,11 +6,12 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in ffi/vector f32vector->list)
-           (only-in racket/dict dict-ref dict-set in-dict)
+           (only-in racket/dict dict-keys dict-ref dict-set in-dict)
            (only-in racket/file file->bytes)
-           (only-in racket/list drop drop-right first last make-list take)
+           (only-in racket/list drop drop-right first last make-list rest take)
            (only-in racket/path file-name-from-path)
            rackunit
+           (only-in threading ~>)
            "../main.rkt"
            "fixtures.rkt"
            "regression-fit.rkt")
@@ -21,7 +22,7 @@
     (define events '())
     (define (note! . event)
       (set! events (cons event events)))
-    (define ((hook name kind) _model round _history)
+    (define ((hook name kind) _model round _scores)
       (note! name kind round)
       (equal? (list name kind round) stopping))
     (define (recorder name)
@@ -76,7 +77,7 @@
                             (all 'after-training)))))
 
   (test-case "a hook that stops before round 0 leaves the model without rounds or history"
-    (define never (training-callback #:before-iteration (lambda (_model _round _history) #t)))
+    (define never (training-callback #:before-iteration (lambda (_model _round _scores) #t)))
     (define model (fit #:rounds 3 #:callbacks (list never)))
     (check-equal? (booster-boosted-rounds model) 0)
     (check-equal? (booster-eval-history model) '())
@@ -84,9 +85,9 @@
 
   (test-case "only #t stops: a hook that prints, or returns #f, does not"
     (define printing
-      (training-callback #:before-iteration (lambda (_model _round _history) (displayln "before"))
-                         #:after-iteration (lambda (_model round _history) (printf "~a\n" round))))
-    (define (decline _model _round _history)
+      (training-callback #:before-iteration (lambda (_model _round _scores) (displayln "before"))
+                         #:after-iteration (lambda (_model round _scores) (printf "~a\n" round))))
+    (define (decline _model _round _scores)
       #f)
     (define declining
       (training-callback #:before-iteration decline #:after-iteration decline))
@@ -107,33 +108,69 @@
       (check-same-model (fit #:rounds 2 #:callbacks (list callback)) silent))
     (check-false (training-callback? void)))
 
-  (test-case "a hook sees the scores so far, the oldest first"
+  ;; What the hooks of 4 rounds see, each as a pair of its scores and the model's
+  ;; history, and the model.
+  (define (seen-with . arguments)
     (define before '())
     (define after '())
-    (define (shared-history _model _round history)
-      (check-eq? history (first after)))
-    (define model
-      (fit #:rounds 4
-           #:callbacks
-           (list (training-callback
-                  #:before-iteration
-                  (lambda (_model _round history) (set! before (cons history before)))
-                  #:after-iteration
-                  (lambda (_model _round history) (set! after (cons history after))))
-                 (training-callback #:after-iteration shared-history))))
+    (define finished #f)
+    (define (seen model scores)
+      (cons scores (booster-eval-history model)))
+    (define looking
+      (training-callback
+       #:before-iteration
+       (lambda (model _round scores) (set! before (cons (seen model scores) before)))
+       #:after-iteration
+       (lambda (model _round scores) (set! after (cons (seen model scores) after)))
+       #:after-training
+       (lambda (model) (set! finished (booster-eval-history model)))))
+    (define model (keyword-apply fit '(#:callbacks #:rounds) (list (list looking) 4) arguments))
+    (values (reverse before) (reverse after) finished model))
+
+  (test-case "a hook gets the scores of its round, and the model has those so far"
+    (define-values (before after finished model) (seen-with))
     (define history (booster-eval-history model))
+    (define (scores-in round)
+      (map-scores (lambda (scores) (list-ref scores round)) history))
     (define (first-rounds n)
       (map-scores (lambda (scores) (take scores n)) history))
-    (check-equal? (reverse after) (map first-rounds '(1 2 3 4)))
-    (check-equal? (reverse before) (cons '() (map first-rounds '(1 2 3)))))
+    (define seen-after
+      (for/list ([round (in-range 4)])
+        (cons (scores-in round) (first-rounds (add1 round)))))
+    (check-equal? (dict-keys (dict-ref history "eval")) '("mae" "rmse"))
+    (check-true (flonum? (~> after first car (dict-ref "eval") (dict-ref "rmse"))))
+    (check-equal? after seen-after)
+    (check-equal? before (cons '(()) (take seen-after 3)))
+    (check-equal? finished history))
+
+  (test-case "without evaluation sets a hook gets no scores"
+    (define callback
+      (training-callback
+       #:after-iteration
+       (lambda (model _round scores)
+         (check-equal? scores '())
+         (check-equal? (booster-eval-history model) '()))))
+    (check-equal? (booster-eval-history (fit #:rounds 2 #:evals '() #:callbacks (list callback)))
+                  '()))
+
+  (test-case "a hook's cost does not grow with the rounds"
+    (define (allocated rounds)
+      (define nothing (training-callback #:after-iteration (lambda (_model _round _scores) #f)))
+      (define (bytes-with callbacks)
+        (define start (current-memory-use 'cumulative))
+        (fit #:rounds rounds #:callbacks callbacks)
+        (- (current-memory-use 'cumulative) start))
+      (- (bytes-with (list nothing)) (bytes-with '())))
+    (allocated 10)
+    (check-true (< (allocated 800) (* 8 (allocated 200)))))
 
   (test-case "a hook gets the model as it is, and may set its parameters"
     (define seen '())
-    (define (look model round _history)
+    (define (look model round _scores)
       (set! seen (cons (list (booster-boosted-rounds model) round) seen)))
     (define shallow
       (training-callback #:before-iteration
-                         (lambda (model round _history)
+                         (lambda (model round _scores)
                            (when (= round 1)
                              (booster-set-param! model 'max-depth 1)))))
     (define model
@@ -159,6 +196,27 @@
     (check-equal? (reverse finished) '(4 2))
     (check-equal? (booster-boosted-rounds model) 2)
     (check-equal? (booster-eval-history model) (booster-eval-history (fit #:rounds 4))))
+
+  (define (finish-with model)
+    (training-callback #:after-training (lambda (_model) model)))
+
+  (test-case "a model that after-training returns keeps its own history"
+    (define own (fit #:rounds 3))
+    (define history (booster-eval-history own))
+    (check-eq? (fit #:rounds 2 #:callbacks (list (finish-with own))) own)
+    (check-equal? (booster-eval-history own) history)
+    (define loaded (~> own booster->model-bytes model-bytes->booster))
+    (define fitted (fit #:rounds 2 #:callbacks (list (finish-with loaded))))
+    (check-eq? fitted loaded)
+    (check-equal? (booster-eval-history fitted) (booster-eval-history (fit #:rounds 2))))
+
+  (test-case "after-training may return the model of #:from, which does not change"
+    (for ([from (in-list (list (fit #:rounds 3) (fit #:rounds 3 #:evals '())))])
+      (define history (booster-eval-history from))
+      (define snapshot (booster->bytes from))
+      (check-eq? (fit #:rounds 2 #:from from #:callbacks (list (finish-with from))) from)
+      (check-equal? (booster-eval-history from) history)
+      (check-equal? (booster->bytes from) snapshot)))
 
   (test-case "an exception, a break or an escape in a hook ends the training, and calls no other"
     (define reference (predictions (fit #:rounds 3) deval))
@@ -210,8 +268,6 @@
         (check-equal? (f32vector->list (predictions (fit #:rounds 3) deval))
                       (f32vector->list reference)))))
 
-  ;; The callbacks that come with the package.
-
   (test-case "early-stopping as a callback is #:early-stopping-rounds"
     (define by-option (fit #:rounds 200 #:early-stopping-rounds 5))
     (define by-callback (fit #:rounds 200 #:callbacks (list (early-stopping #:rounds 5))))
@@ -258,6 +314,41 @@
     (check-equal? (booster-boosted-rounds model) 0)
     (check-false (booster-best-iteration model)))
 
+  (test-case "without a new round #:save-best? keeps the rounds of #:from"
+    (define stopped (fit #:rounds 200 #:early-stopping-rounds 5))
+    (define saving (early-stopping #:rounds 5 #:save-best? #t))
+    (define never (training-callback #:before-iteration (lambda (_model _round _scores) #t)))
+    (check-true (< (add1 (booster-best-iteration stopped)) (booster-boosted-rounds stopped)))
+    (for ([rounds (in-list '(0 3))]
+          [callbacks (in-list (list (list saving) (list never saving)))])
+      (check-same-model (fit #:rounds rounds #:from stopped #:callbacks callbacks) stopped)))
+
+  (test-case "#:save-best? goes by its own metric, whatever else stops the training"
+    (define scores '((3.0 . 9.0) (1.0 . 8.0) (2.0 . 7.0) (2.0 . 6.0)))
+    (define (fit-with first-callbacks last-callbacks #:patience [patience #f])
+      (define left scores)
+      (define (metric-fn _predictions _dm)
+        (define newest (first left))
+        (set! left (rest left))
+        (list (cons "first" (car newest)) (cons "second" (cdr newest))))
+      (define saving (early-stopping #:rounds 10 #:metric-name "first" #:save-best? #t))
+      (fit #:rounds 4
+           #:evals (list (cons "eval" deval))
+           #:metric-fn metric-fn
+           #:early-stopping-rounds patience
+           #:callbacks (append first-callbacks (list saving) last-callbacks)))
+    (define by-second (early-stopping #:rounds 10 #:metric-name "second"))
+    (for ([model (in-list (list (fit-with '() '())
+                                (fit-with (list by-second) '())
+                                (fit-with '() (list by-second))
+                                (fit-with '() '() #:patience 10)))])
+      (check-equal? (booster-boosted-rounds model) 2)
+      (check-equal? (booster-best-iteration model) 1)
+      (check-equal? (booster-best-score model) 1.0))
+    (define saving-second (early-stopping #:rounds 10 #:metric-name "second" #:save-best? #t))
+    (check-equal? (booster-best-iteration (fit-with '() (list saving-second))) 1)
+    (check-equal? (booster-best-iteration (fit-with (list saving-second) '())) 1))
+
   (test-case "a learning rate takes effect in the next round"
     (define (fit-with rates rounds)
       (fit #:rounds rounds #:callbacks (list (learning-rate-scheduler rates))))
@@ -270,7 +361,7 @@
         (fit #:rounds 1 #:from model #:eta rate)))
     (check-same-model by-list by-hand)
     ;; A hook before the round sets the rate of the round itself.
-    (define (set-rate model round _history)
+    (define (set-rate model round _scores)
       (booster-set-param! model 'eta (list-ref rates round)))
     (define at-once
       (fit #:rounds 4 #:callbacks (list (training-callback #:before-iteration set-rate))))
@@ -306,7 +397,7 @@
     (define checkpointing (training-checkpoint "out" #:interval 1))
     (call-with-temporary-directory
      (lambda (dir)
-       (define (leave-directory _model _round _history)
+       (define (leave-directory _model _round _scores)
          (current-directory (find-system-path 'temp-dir))
          (void))
        (make-directory (build-path dir "out"))
@@ -324,7 +415,9 @@
        (define file (build-path dir "model_1.ubj"))
        (define older (file->bytes file))
        (define (deny _who path access)
-         (when (and path (memq 'write access) (regexp-match? #rx"^rkt" (path->string (file-name-from-path path))))
+         (when (and path
+                    (memq 'write access)
+                    (~> path file-name-from-path path->string (regexp-match? #rx"^rkt" _)))
            (raise 'denied)))
        (check-equal? (with-handlers ([symbol? values])
                        (parameterize ([current-security-guard
@@ -355,7 +448,7 @@
   (test-case "the examples of the reference and the guide"
     (define (rate round)
       (* 0.3 (expt 0.99 round)))
-    (define (set-rate model round _history)
+    (define (set-rate model round _scores)
       (booster-set-param! model 'eta (rate round)))
     (define late (fit #:rounds 5 #:callbacks (list (learning-rate-scheduler rate))))
     (define at-once
@@ -365,8 +458,8 @@
     (define own
       (training-callback
        #:after-iteration
-       (lambda (_model _round history)
-         (< (last (dict-ref (dict-ref history "eval") "rmse")) 1.2))))
+       (lambda (_model _round scores)
+         (~> scores (dict-ref "eval") (dict-ref "rmse") (< 1.2)))))
     (define model (fit #:rounds 200 #:callbacks (list own)))
     (define scores (scores-of model "eval" "rmse"))
     (check-true (< (last scores) 1.2))

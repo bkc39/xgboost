@@ -196,8 +196,8 @@
         (define stop
           (for/first ([score (in-list scores)]
                       [round (in-naturals)]
-                      #:when (let ([log `((("valid" (,metric . ,score))))])
-                               (eq? ((training-callback-after-iteration stopping) model round log)
+                      #:when (let ([scores `(("valid" (,metric . ,score)))])
+                               (eq? ((training-callback-after-iteration stopping) model round scores)
                                     #t)))
             (add1 round)))
         (with-check-info (['sequence sequence])
@@ -211,7 +211,7 @@
       (define (note! . event)
         (set! events (cons event events)))
       (define (recorder name stops-in)
-        (define ((hook kind) _model round _history)
+        (define ((hook kind) _model round _scores)
           (note! name kind round)
           (eq? kind stops-in))
         (training-callback #:before-training (lambda (_model) (note! name 'before-training))
@@ -309,7 +309,7 @@
     (define (print-with hook . arguments)
       (with-output-to-string (lambda () (apply (hook printing) model arguments))))
     (define (print-round round)
-      (print-with training-callback-after-iteration round (list (constant-scores round))))
+      (print-with training-callback-after-iteration round (constant-scores round)))
     (print-with training-callback-before-training)
     (check-equal? (print-round 1) "")
     (print-with training-callback-before-training)

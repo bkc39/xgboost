@@ -4,7 +4,6 @@
                      racket/base
                      racket/contract
                      racket/dict
-                     (only-in racket/list last)
                      "../../main.rkt"))
 
 @title[#:tag "training"]{Training}
@@ -153,14 +152,17 @@ is good enough:
 (define good-enough
   (training-callback
    #:after-iteration
-   (lambda (model round history)
-     (< (last (dict-ref (dict-ref history "valid") "rmse")) 0.1))))
+   (lambda (model round scores)
+     (~> scores (dict-ref "valid") (dict-ref "rmse") (< 0.1)))))
 
 (train dtrain
        #:rounds 1000
        #:evals (list (cons "valid" dvalid))
        #:callbacks (list good-enough))
 ]
+
+It gets the scores of one round. @racket[(booster-eval-history model)] has those of
+the rounds so far.
 
 Three come with the package. @racket[early-stopping] does what
 @racket[#:early-stopping-rounds] does, by a metric that you choose, and can return the
@@ -190,6 +192,8 @@ it is:
 ]
 
 A booster brings its parameters along. A file does not have them, so give them again.
+Only the @tt{booster} cannot change: the trees of a @tt{gbtree} model are not those of a
+@tt{dart} model.
 
 @section[#:tag "own-loop"]{Your own loop}
 

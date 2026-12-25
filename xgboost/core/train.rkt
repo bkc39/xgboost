@@ -10,9 +10,10 @@
 
 (require (only-in racket/dict in-dict)
          (only-in racket/match match match-define)
+         (only-in threading ~>)
          (prefix-in foreign: "../foreign.rkt")
-         (only-in "../foreign/structs.rkt" set-booster-impl-history!)
-         (only-in "booster.rkt" booster-set-param!)
+         (only-in "../foreign/structs.rkt" booster-impl-log set-booster-impl-log!)
+         (only-in "booster.rkt" booster-boosted-rounds booster-kind booster-set-param!)
          "callback.rkt"
          "dmatrix.rkt"
          "evaluation.rkt"
@@ -56,8 +57,6 @@
 (define (evals-subject who name)
   (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
 
-;; Loads the model `from` into `b`, with its parameters if it is a booster. A
-;; file or model bytes have none.
 (define (load-start! b from)
   (define (load!)
     (cond
@@ -65,48 +64,64 @@
        (foreign:booster-unserialize-from-bytes! b (foreign:booster-serialize-to-bytes from))]
       [(bytes? from) (foreign:booster-load-model-from-bytes! b from)]
       [else (foreign:booster-load-model! b (path->complete-path from))]))
-  ;; Without the place in XGBoost's source, and the stack trace.
+  ;; XGBoost puts the place in its source before a problem, and a stack trace after
+  ;; it. A message without them is C++'s, as "std::bad_alloc", about a length read
+  ;; from what is no model.
   (define (reason message)
     (match message
       [(pregexp #px"(?s:\\[[0-9:]+\\] \\S+:[0-9]+: (.*?)\\s*(?:\nStack trace:.*)?$)" (list _ problem))
        problem]
+      [_ #:when (bytes? from) "the bytes are not a model"]
+      [_ #:when (path-string? from) "the file is not a model"]
       [_ message]))
   (define (refuse-start e)
     (raise-arguments-error 'train
                            "#:from is not a model that training can continue"
                            "from" from
-                           "reason" (unquoted-printing-string (reason (exn-message e)))))
+                           "reason" (~> e exn-message reason unquoted-printing-string)))
   (with-handlers ([exn:fail? refuse-start])
     (load!)))
 
-(define (stops? hook callbacks model round log)
-  (for/fold ([stop? #f]) ([callback (in-list callbacks)])
-    (or (eq? ((hook callback) model round log) #t) stop?)))
+;; XGBoost makes a booster of another kind anew, without the rounds that it has.
+(define (call-keeping-rounds b set-params!)
+  (define rounds (booster-boosted-rounds b))
+  (define kind (booster-kind b))
+  (set-params!)
+  (define new-kind (booster-kind b))
+  (unless (or (zero? rounds) (equal? new-kind kind))
+    (raise-arguments-error 'train
+                           "#:from has rounds of another kind of booster, which would be dropped"
+                           "booster of #:from" kind
+                           "booster of the parameters" new-kind
+                           "rounds of #:from" rounds)))
 
-(define (boost! model rounds callbacks #:update! update! #:scores scores)
+;; Without `scores`, a round has none. The model that training continues, `from`, is
+;; the caller's, and is not given the log even if a hook returns it.
+(define (boost! model rounds callbacks #:update! update! #:scores scores #:from [from #f])
+  (define (stops? hook round newest)
+    (for/fold ([stop? #f]) ([callback (in-list callbacks)])
+      (or (eq? ((hook callback) model round newest) #t) stop?)))
+  (define (score! round)
+    (define newest (scores round))
+    (set-booster-impl-log! model (cons newest (booster-impl-log model)))
+    newest)
   (for ([callback (in-list callbacks)])
     ((training-callback-before-training callback) model))
-  (define log
-    (let loop ([round 0] [log '()])
-      (cond
-        [(or (= round rounds)
-             (stops? training-callback-before-iteration callbacks model round log))
-         log]
-        [else
-         (update! round)
-         (define scored (if scores (cons (scores round) log) log))
-         (if (stops? training-callback-after-iteration callbacks model round scored)
-             scored
-             (loop (add1 round) scored))])))
-  (define history (log->history log))
-  (set-booster-impl-history! model history)
+  (let loop ([round 0] [newest '()])
+    (unless (or (= round rounds)
+                (stops? training-callback-before-iteration round newest))
+      (update! round)
+      (define scored (if scores (score! round) '()))
+      (unless (stops? training-callback-after-iteration round scored)
+        (loop (add1 round) scored))))
+  (define log (booster-impl-log model))
   (for/fold ([model model]) ([callback (in-list callbacks)])
-    (define replacement ((training-callback-after-training callback) model))
-    (cond
-      [(foreign:booster? replacement)
-       (set-booster-impl-history! replacement history)
+    (match ((training-callback-after-training callback) model)
+      [(? foreign:booster? replacement)
+       (unless (or (eq? replacement from) (pair? (booster-impl-log replacement)))
+         (set-booster-impl-log! replacement log))
        replacement]
-      [else model])))
+      [_ model])))
 
 (define (train X
                #:labels [labels #f]
@@ -174,9 +189,13 @@
             (maybe-param 'num_class num-class)
             (metric-params eval-metric)
             (maybe-param 'verbosity verbosity)))
-  (for ([param (in-list all-params)])
-    (match-define (cons key value) param)
-    (booster-set-param! b key value))
+  (define (set-params!)
+    (for ([param (in-list all-params)])
+      (match-define (cons key value) param)
+      (booster-set-param! b key value)))
+  (if from
+      (call-keeping-rounds b set-params!)
+      (set-params!))
   (define (update! round)
     (cond
       [objective-fn
@@ -211,7 +230,10 @@
             (built-in-callbacks #:verbose-eval (and evaluates? verbose-eval)
                                 #:early-stopping-rounds early-stopping-rounds
                                 #:maximize? maximize?)))
-  (boost! b rounds callbacks #:update! update! #:scores (and evaluates? scores)))
+  (boost! b rounds callbacks
+          #:update! update!
+          #:scores (and evaluates? scores)
+          #:from from))
 
 (define (booster-update-one-iter! b iter dtrain)
   (adopt-features! (subject 'booster-update-one-iter! "dtrain" '()) b dtrain)
