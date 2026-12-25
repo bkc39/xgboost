@@ -62,6 +62,7 @@ Racket counterpart of XGBoost's
 | --- | --- | --- |
 | `23-custom-objective.rkt` | Custom squared-error objective, two equivalent ways | [Custom Objective](https://xgboost.readthedocs.io/en/stable/tutorials/custom_metric_obj.html), `demo/guide-python/custom_objective.py` |
 | `31-callbacks.rkt` | A metric function, callbacks, and continuing from a model | [Callback Functions](https://xgboost.readthedocs.io/en/stable/python/callbacks.html), `demo/guide-python/continuation.py` |
+| `32-cross-validation.rkt` | The depth and the number of rounds by cross-validation, on Diabetes | `demo/guide-python/cross_validation.py` |
 | `07-robust-regression.rkt` | Squared error vs Huber vs L1 (absolute error) | Custom objectives |
 | `08-quantile-regression.rkt` | Quantile regression — three quantiles on Diabetes | Quantile regression |
 | `09-poisson-bikes.rkt` | Poisson count regression on UCI Bike Sharing | `count:poisson` |

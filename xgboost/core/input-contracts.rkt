@@ -24,7 +24,8 @@
          (only-in "../foreign.rkt" booster? dmatrix-cols dmatrix-rows dmatrix?)
          "input.rkt")
 
-(provide base-margin/c
+(provide after-training/c
+         base-margin/c
          buffer-source
          checkpoint-name/c
          column-problem
@@ -59,6 +60,7 @@
          row-values/c
          source-names
          source-rows
+         trained/c
          training-input-agrees
          weights/c)
 
@@ -412,11 +414,17 @@
 (define metric-fn/c
   (-> f32vector? dmatrix? (or/c metric-score/c (non-empty-listof metric-score/c))))
 
-(define round-scores/c
-  (listof (cons/c string? (listof (cons/c string? flonum?)))))
+;; In `cv` a hook gets the folds' boosters, and a score is a mean and a deviation.
+(define trained/c (or/c booster? (non-empty-listof booster?)))
+(define score/c (or/c flonum? (cons/c flonum? flonum?)))
+(define round-scores/c (listof (cons/c string? (listof (cons/c string? score/c)))))
 
 (define hook/c
-  (-> booster? exact-nonnegative-integer? round-scores/c (or/c boolean? void?)))
+  (-> trained/c exact-nonnegative-integer? round-scores/c (or/c boolean? void?)))
+
+(define after-training/c
+  (->i ([model trained/c])
+       [result (model) (if (booster? model) (or/c booster? void?) void?)]))
 
 (define checkpoint-name/c
   (explained 'checkpoint-name/c

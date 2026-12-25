@@ -1,7 +1,8 @@
 #lang racket/base
 
 ;; Callbacks: procedures called around training and each round. A round's hook gets
-;; the scores of one round, and returns #t to stop the training.
+;; the scores of one round, and returns #t to stop the training. The model of `cv` is
+;; the list of its folds' boosters.
 
 (require (only-in racket/file call-with-atomic-output-file)
          (only-in racket/list last)
@@ -36,6 +37,9 @@
                            #:after-iteration [after-iteration void]
                            #:after-training [after-training void])
   (hooks before-training before-iteration after-iteration after-training))
+
+(define (boosters model)
+  (if (list? model) model (list model)))
 
 (define (print-scores period)
   (define print-skipped #f)
@@ -88,22 +92,28 @@
       [(if (eq? maximize? 'auto) (maximized? metric) maximize?) (> (- score min-delta) best-score)]
       [else (> (- best-score min-delta) score)]))
   (define (before-training model)
+    (when (and save-best? (list? model))
+      (raise-arguments-error 'early-stopping
+                             "#:save-best? is for train; cv has a model for each fold"
+                             "folds" (length model)))
     (when (and save-best? (gblinear? model #:who 'early-stopping))
       (raise-arguments-error
        'early-stopping
        "#:save-best? needs a model of trees; the rounds of a gblinear model are not separate"))
-    (set! earlier-rounds (booster-boosted-rounds model))
+    (set! earlier-rounds (booster-boosted-rounds (car (boosters model))))
     (set! best-round #f)
     (set! best-score #f))
   (define (after-iteration model round scores)
     (match-define (cons _set metrics) (named-entry "evaluation set" data-name scores))
-    (match-define (cons metric score) (named-entry "metric" metric-name metrics))
+    (match-define (cons metric (or (cons score _) score))
+      (named-entry "metric" metric-name metrics))
     (cond
       [(improves? metric score)
        (set! best-round (+ earlier-rounds round))
        (set! best-score score)
        (set! waited 0)
-       (booster-set-best! model best-round best-score)]
+       (for ([b (in-list (boosters model))])
+         (booster-set-best! b best-round best-score))]
       [else (set! waited (add1 waited))])
     (>= waited rounds))
   (define (after-training model)
@@ -124,7 +134,9 @@
                               "round" round
                               "rates" (length rates))]))
   (define (after-iteration model round _scores)
-    (booster-set-param! model "learning_rate" (rate round)))
+    (define new-rate (rate round))
+    (for ([b (in-list (boosters model))])
+      (booster-set-param! b "learning_rate" new-rate)))
   (hooks void void after-iteration void))
 
 (define (training-checkpoint directory
@@ -135,6 +147,10 @@
   (define (checkpoint-file round)
     (build-path complete-directory (format "~a_~a.ubj" name (+ earlier-rounds round))))
   (define (before-training model)
+    (when (list? model)
+      (raise-arguments-error 'training-checkpoint
+                             "checkpoints are for train; cv has a model for each fold"
+                             "folds" (length model)))
     (set! earlier-rounds (booster-boosted-rounds model))
     (set! complete-directory (path->complete-path directory))
     (unless (directory-exists? complete-directory)

@@ -4,6 +4,7 @@
                      racket/base
                      racket/contract
                      racket/dict
+                     racket/list
                      "../../main.rkt"))
 
 @title[#:tag "training"]{Training}
@@ -117,6 +118,40 @@ DataFrame with a column for each:
 (~> model booster-eval-history (dict-ref "valid") (dict-ref "rmse"))
 (~> model booster-eval-history eval-history->dataframe)
 ]
+
+@section[#:tag "cross-validation"]{Cross-validation}
+
+@racket[cv] holds out each row once, instead of the same rows always. It trains a
+booster for each fold and gives the mean and the standard deviation of their scores:
+
+@racketblock[
+(define r
+  (cv houses #:labels "price" #:folds 5 #:rounds 200 #:early-stopping-rounds 20))
+(cv-result->dataframe r)
+]
+
+The boosters of the folds are dropped. Train the model on all rows, for the number of
+rounds that was best; rounds count from 0:
+
+@racketblock[
+(train houses #:labels "price" #:rounds (add1 (cv-result-best-iteration r)))
+]
+
+The same @racket[#:random-state] gives the same folds, so parameters can be compared:
+
+@racketblock[
+(define by-depth
+  (for/list ([depth (in-list '(1 2 6))])
+    (cons depth
+          (cv-result-best-score
+           (cv houses #:labels "price" #:max-depth depth #:rounds 200
+               #:early-stopping-rounds 20)))))
+(argmin cdr by-depth)
+]
+
+Use @racket[#:stratified? #t] for classes of which some are rare. Rows that belong
+together, or follow each other in time, need folds of your own, which
+@racket[#:folds] takes too. See @secref["ex-cross-validation"] for a complete program.
 
 @section[#:tag "metric-functions"]{Your own metric}
 

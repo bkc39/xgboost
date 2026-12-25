@@ -5,12 +5,12 @@
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in ffi/vector f32vector->list)
            (only-in racket/dict dict-keys dict-ref in-dict)
-           (only-in racket/list first flatten last make-list)
+           (only-in racket/list first flatten last make-list remove-duplicates)
            (only-in racket/match match-define match-lambda)
            (only-in racket/port with-output-to-string)
            (only-in racket/string string-split)
            rackunit
-           (only-in threading ~> ~>>)
+           (only-in threading ~>)
            (only-in "../core/callback.rkt"
                     print-scores
                     training-callback-after-iteration
@@ -49,23 +49,18 @@
   (define (mean numbers)
     (/ (apply + numbers) (length numbers)))
 
-  (define (population-std numbers)
-    (define center (mean numbers))
-    (~> (map (λ (number) (expt (- number center) 2)) numbers) mean sqrt))
-
-  (define (cross-validate fixture rounds)
-    (define dtrain (~> fixture fixture->evals (dict-ref "train")))
+  (define (cross-validate fixture rounds
+                          #:patience [patience #f]
+                          #:metric-fn [metric-fn #f]
+                          #:params [more-params '()])
     (define folds
       (for/list ([fold (in-list (fixture-ref fixture 'cv 'folds))])
-        (define evals
-          (for/list ([set (in-list '("train" "test"))])
-            (cons set (~>> set string->symbol (fixture-ref fold) (dmatrix-slice dtrain)))))
-        (score-table (fit fixture evals rounds))))
-    (for*/list ([key (in-list (dict-keys (first folds)))]
-                [(suffix statistic) (in-hash (hash "-mean" mean "-std" population-std))])
-      (define by-fold (map (λ (scores) (dict-ref scores key)) folds))
-      (cons (string-append key suffix)
-              (apply map (λ scores (statistic scores)) by-fold))))
+        (cons (fixture-ref fold 'train) (fixture-ref fold 'test))))
+    (~> fixture
+        fixture->evals
+        (dict-ref "train")
+        (cv #:params (append (fixture-params fixture) more-params) #:rounds rounds #:folds folds
+            #:early-stopping-rounds patience #:metric-fn metric-fn)))
 
   (define (table-rounds table)
     (match-define (cons (cons _key scores) _) table)
@@ -79,6 +74,11 @@
                                       #:position "round")))
     (check-equal? (~> racket dict-keys (sort string<?))
                   (~> python dict-keys (sort string<?))))
+
+  ;; The scores of `cv` with early stopping end at the best round.
+  (define (check-stopped-cv name python result)
+    (check-scores name python (cv-result-scores result))
+    (check-equal? (cv-result-best-iteration result) (sub1 (table-rounds python))))
 
   (define (check-history name python racket)
     (define rows (history->rows racket))
@@ -198,13 +198,16 @@
       (check-continued name fixture 'continued '()))
 
     (test-case (string-append name ": cross-validation scores equal Python's")
-      (check-scores (string-append name " cv")
-                    (fixture-ref fixture 'cv 'scores)
-                    (cross-validate fixture (fixture-value fixture 'cv 'rounds)))
-      (define stopped (fixture-ref fixture 'cv 'early-stopping 'scores))
-      (check-scores (string-append name " cv with early stopping")
-                    stopped
-                    (cross-validate fixture (table-rounds stopped)))))
+      (define python (fixture-ref fixture 'cv 'scores))
+      (define racket
+        (cv-result-scores (cross-validate fixture (fixture-value fixture 'cv 'rounds))))
+      (check-scores (string-append name " cv") python racket)
+      (check-equal? (dict-keys racket) (dict-keys python))
+      (check-stopped-cv (string-append name " cv with early stopping")
+                        (fixture-ref fixture 'cv 'early-stopping 'scores)
+                        (cross-validate fixture (fixture-value fixture 'cv 'early-stopping 'rounds)
+                                        #:patience
+                                        (fixture-value fixture 'cv 'early-stopping 'patience)))))
 
   (for-each check-fixture fixture-names)
 
@@ -226,6 +229,42 @@
       (check-history what (fixture-ref fixture 'custom-metric 'history)
                      (booster-eval-history booster))
       (check-best what fixture 'custom-metric booster)))
+
+  (test-case "cross-validation with two custom metrics gives Python's scores"
+    (define fixture (read-fixture "regression"))
+    (check-stopped-cv "regression cv with custom metrics"
+                      (fixture-ref fixture 'cv-custom-metric 'scores)
+                      (cross-validate fixture (fixture-value fixture 'cv-custom-metric 'rounds)
+                                      #:patience (fixture-value fixture 'cv-custom-metric 'patience)
+                                      #:metric-fn label-errors)))
+
+  (test-case "folds draw their sampled rows in turn, as Python's do"
+    (define fixture (read-fixture "regression"))
+    (define result
+      (cross-validate fixture (fixture-value fixture 'cv-sampled 'rounds)
+                      #:params (fixture-params (fixture-ref fixture 'cv-sampled))))
+    (check-scores "regression cv with sampled rows"
+                  (fixture-ref fixture 'cv-sampled 'scores)
+                  (cv-result-scores result)))
+
+  (test-case "ranking data is divided by query, as Python divides it"
+    (define fixture (read-fixture "other/ranking"))
+    (define data
+      (dmatrix (fixture-ref fixture 'rows)
+               #:labels (fixture-ref fixture 'labels)
+               #:group (fixture-ref fixture 'sizes)))
+    (check-equal? (fixture-value fixture 'xgboost) (xgboost-version))
+    (check-true (> (length (remove-duplicates (fixture-ref fixture 'sizes))) 5))
+    (define (scored . path)
+      (define (value field)
+        (~> (apply fixture-ref fixture path) (fixture-value field)))
+      (cv data #:params (fixture-params fixture) #:rounds (value 'rounds)
+          #:folds (fixture-value fixture 'folds) #:shuffle? #f
+          #:early-stopping-rounds (and (pair? path) (value 'patience))))
+    (check-scores "ranking cv" (fixture-ref fixture 'scores) (cv-result-scores (scored)))
+    (check-stopped-cv "ranking cv with early stopping"
+                      (fixture-ref fixture 'early-stopping 'scores)
+                      (scored 'early-stopping)))
 
   (test-case "with a custom objective the metric gets the margins that Python's gets"
     (define fixture (read-fixture "binary"))
