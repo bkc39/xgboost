@@ -33,17 +33,6 @@
                      (lambda (capacity buf)
                        (xgb-booster-save-model-to-buffer/raw h config capacity buf))))
 
-(define (copy-bytes-result who raw)
-  (define-values (rc len) (xgb-probe who (raw 0 (make-bytes 0))))
-  (cond
-    [(= rc xgb-ok) (make-bytes len)]
-    [else
-     (define buf (make-bytes len))
-     (define len2 (xgb-check who (raw len buf)))
-     (unless (= len2 len)
-       (error who "expected ~a bytes, got ~a" len len2))
-     buf]))
-
 (define (booster-load-model-from-bytes! h buf)
   (xgb-check 'booster-load-model-from-bytes!
              (replace-model! h (lambda () (xgb-booster-load-model-from-buffer/raw h buf)))))
