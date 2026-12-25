@@ -18,8 +18,8 @@
          refuse-damaged
          set-estimator!)
 
-;; kind: 'regressor or 'classifier; missing: a flonum; classes: a list, or #f for a
-;; regressor.
+;; kind: 'regressor, 'ranker or 'classifier; missing: a flonum; classes: a list, or #f
+;; for the first two.
 (struct estimator (kind missing classes))
 
 (define estimator-attribute "xgboost-rkt:estimator")
@@ -55,7 +55,7 @@
 (define (kind-fits? kind fields classes)
   (match kind
     ["classifier" (and classes #t)]
-    ["regressor" (not (hash-has-key? fields 'classes))]
+    [(or "regressor" "ranker") (not (hash-has-key? fields 'classes))]
     [_ #f]))
 
 (define (parse-estimator fields)

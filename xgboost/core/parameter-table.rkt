@@ -15,6 +15,7 @@
          (only-in "training-contracts.rkt" params-problem))
 
 (provide (for-syntax table-of-parameters)
+         define-derived-parameters
          define-estimator-parameters
          define-parameters
          define-with-parameters
@@ -43,6 +44,12 @@
   (define aliased
     (findf (lambda (row) (memq key (parameter-aliases row))) (parameter-table-parameters table)))
   (if aliased (parameter-key aliased) key))
+
+;; The rows of `table`, with each of `changed` in the place of the one with its key.
+(define (change-parameters table changed)
+  (for/list ([row (in-list (parameter-table-parameters table))])
+    (or (findf (lambda (own) (eq? (parameter-key own) (parameter-key row))) changed)
+        row)))
 
 (define (merge-hyperparameters table keywords params)
   (define defaults
@@ -92,9 +99,10 @@
       [(cons spelling _)
        (define key (spelling->key table spelling))
        (define place (hash-ref elsewhere key #f))
-       (if place
-           (~a spelling " is not a hyperparameter here; use " place)
-           (hash-ref refused key #f))]
+       (cond
+         [(hash-ref refused key #f)]
+         [place (~a spelling " is not a hyperparameter here; use " place)]
+         [else #f])]
       [_ #f]))
   (and (or (hash? params) (list? params))
        (ormap refusal (params->pairs params))))
@@ -144,6 +152,28 @@
     (define value
       (parameter-table (list row ...) (hasheq (~@ 'refused-key sentence) ...) elsewhere))
     (define-syntax table (estimator-table #'value #'(row ...)))))
+
+;; A table with the rows of `base`, of which some have another default, contract or name in
+;; XGBoost. It refuses what `base` refuses.
+(define-syntax-parse-rule (define-derived-parameters table:id base:table-of-parameters ;; noqa
+                            ([row:id new-default:expr
+                                     (~optional new-contract:expr)
+                                     (~optional (~seq #:sent-as new-name:id))]
+                             ...)
+                            #:refused ([refused-key:id sentence:expr] ...)
+                            #:elsewhere elsewhere-of-table:expr)
+  (begin
+    (define value
+      (parameter-table
+       (change-parameters base
+                          (list (struct-copy parameter row
+                                             [default new-default]
+                                             (~? [contract new-contract])
+                                             (~? [name 'new-name]))
+                                ...))
+       (hash-set* (parameter-table-refused base) (~@ 'refused-key sentence) ...)
+       elsewhere-of-table))
+    (define-syntax table (estimator-table #'value #'(base.key ...)))))
 
 ;; Defines a function with the keywords of `parameters` and #:params after its own formals.
 (define-syntax-parse-rule (define-with-parameters parameters:table-of-parameters ;; noqa

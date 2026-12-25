@@ -148,7 +148,7 @@
        (hash-has-key? params 'n-estimators)
        (ormap (lambda (key) (not (hash-ref params key #t)))
               '(device learning-rate n-jobs reg-alpha reg-lambda))
-       "this is for xgb-regressor-fit or xgb-classifier-fit; leave out n-estimators and each #f"))
+       "this is for a fit, as xgb-regressor-fit; leave out n-estimators and each #f"))
 
 (define params/c
   (explained 'params/c (lambda (params) (or (fit-params-problem params) (params-problem params)))))

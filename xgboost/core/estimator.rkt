@@ -1,6 +1,7 @@
 #lang racket/base
 
-(require (only-in ffi/vector f32vector->list f32vector-ref)
+(require (for-syntax racket/base)
+         (only-in ffi/vector f32vector->list f32vector-ref)
          (only-in racket/dict in-dict)
          (only-in racket/list argmax make-list range)
          (only-in racket/match match match* match-define match-lambda)
@@ -29,6 +30,8 @@
          (only-in "features.rkt" check-width matrix-names model-names)
          (only-in "hyperparameters.rkt"
                   classifier-parameters
+                  forest-classifier-parameters
+                  forest-regressor-parameters
                   ranking-objective?
                   regressor-parameters)
          (only-in "input.rkt"
@@ -39,6 +42,7 @@
                   named-data?
                   refuse
                   row-values->f32vector
+                  row-values->u32vector
                   subject
                   used-columns)
          (only-in "parameter-table.rkt" define-with-parameters hyperparameters->params)
@@ -51,8 +55,15 @@
                      [estimator-result-feature-importances xgb-regressor-result-feature-importances]
                      [estimator-result-n-features-in xgb-classifier-result-n-features-in]
                      [estimator-result-n-features-in xgb-regressor-result-n-features-in])
+         ->result
          booster->xgb-classifier-result
          booster->xgb-regressor-result
+         define-fit
+         estimator-result-feature-importances
+         (struct-out estimator-result)
+         features-text
+         predict-with
+         saved-estimator
          sent-params
          xgb-classifier-fit
          xgb-classifier-params ;; noqa
@@ -63,11 +74,15 @@
          xgb-regressor-fit
          xgb-regressor-params ;; noqa
          xgb-regressor-predict
-         xgb-regressor-result?)
+         xgb-regressor-result?
+         xgb-rf-classifier-fit
+         xgb-rf-classifier-params ;; noqa
+         xgb-rf-regressor-fit
+         xgb-rf-regressor-params) ;; noqa
 
-;; missing: the marker that the model was fitted with, a flonum. To print one asks nothing of
-;; the booster: that may configure it, which seeds the random numbers all boosters share.
-(struct estimator-result (booster n-features-in missing))
+;; own: the `estimator` of the model. To print one asks nothing of the booster: that may
+;; configure it, which seeds the random numbers all boosters share.
+(struct estimator-result (booster n-features-in own))
 
 (define (features-text result)
   (counted (estimator-result-n-features-in result) "feature" "features"))
@@ -77,7 +92,7 @@
   (lambda (result port _mode)
     (fprintf port "#<xgb-regressor-result: ~a>" (features-text result))))
 
-(struct xgb-classifier-result estimator-result (classes)
+(struct xgb-classifier-result estimator-result ()
   #:property prop:custom-write
   (lambda (result port _mode)
     (define classes (xgb-classifier-result-classes result))
@@ -85,22 +100,27 @@
              (features-text result)
              (counted (length classes) "class" "classes"))))
 
+(define (xgb-classifier-result-classes result)
+  (estimator-classes (estimator-result-own result)))
+
 (define-with-parameters regressor-parameters (xgb-regressor-params) hyperparameters
   hyperparameters)
 (define-with-parameters classifier-parameters (xgb-classifier-params) hyperparameters
   hyperparameters)
+(define-with-parameters forest-regressor-parameters (xgb-rf-regressor-params) hyperparameters
+  hyperparameters)
+(define-with-parameters forest-classifier-parameters (xgb-rf-classifier-params) hyperparameters
+  hyperparameters)
 
-(define (->result who b own)
-  (match-define (estimator kind missing classes) own)
-  (define features (booster-num-feature b #:who who))
-  (match kind
-    ['regressor (xgb-regressor-result b features missing)]
-    ['classifier (xgb-classifier-result b features missing classes)]))
+(define (->result make-result who b own)
+  (make-result b (booster-num-feature b #:who who) own))
 
-(define (columns-by-name s names X)
-  (define own (and names (named-data? X) (list->set (data-names X))))
+;; names: those of the model's features, or #f; used: the columns of X that are no features.
+(define (columns-by-name s names X [used '()])
+  (define own (and (named-data? X) (list->set (data-names X))))
   (cond
     [(not own) #f]
+    [(not names) (and (pair? used) (feature-names X #f used))]
     [(findf (lambda (name) (not (set-member? own name))) names)
      => (lambda (absent)
           (refuse s "has no column that the model was trained with" "column" absent))]
@@ -117,6 +137,7 @@
 (define (fit X y
              #:who who
              #:kind kind
+             #:result make-result
              #:params params
              #:rounds rounds
              #:ncol ncol
@@ -125,8 +146,12 @@
              #:categorical categorical
              #:unseen-category unseen-category
              #:sample-weight sample-weight
+             #:group [group #f]
+             #:qid [qid #f]
              #:eval-set eval-set
              #:sample-weight-eval-set eval-weights
+             #:eval-group [eval-groups #f]
+             #:eval-qid [eval-qids #f]
              #:eval-metric eval-metric
              #:early-stopping-rounds early-stopping-rounds
              #:verbose-eval verbose-eval)
@@ -143,16 +168,19 @@
     (dmatrix X
              #:ncol ncol
              #:columns (and (named-data? X)
-                            (feature-names X columns (used-columns y sample-weight)))
+                            (feature-names X columns (used-columns y sample-weight qid)))
              #:missing missing
              #:categorical categorical
              #:unseen-category unseen-category
              #:labels (read-target (subject who "y" '()) y X)
+             #:group group
+             #:qid qid
              #:weights (read-weights (subject who "#:sample-weight" '()) sample-weight X)
              #:subject (subject who "X" '())))
-  (define (evaluation-set name data target weights)
+  (define (evaluation-set name data target #:weights weights #:group group #:qid qid)
     (define s (evals-subject who name))
-    (define weights-subject (struct-copy subject s [what "#:sample-weight-eval-set"]))
+    (define (argument keyword)
+      (struct-copy subject s [what keyword]))
     (define dm
       (dmatrix data
                #:ncol (and (flat? data) (dmatrix-cols dtrain))
@@ -161,16 +189,24 @@
                #:unseen-category unseen-category
                #:features (matrix-coding dtrain)
                #:labels (read-target s target data)
-               #:weights (read-weights weights-subject weights data)
+               #:group (and group (row-values->u32vector (argument "#:eval-group") group data))
+               #:qid (and qid
+                          (row-values->u32vector (argument "#:eval-qid") qid data
+                                                 #:nondecreasing? #t))
+               #:weights (read-weights (argument "#:sample-weight-eval-set") weights data)
                #:subject s))
     (check-width s (dmatrix-cols dtrain) (dmatrix-cols dm))
     dm)
+  (define (for-each-set values)
+    (or values (make-list (length eval-set) #f)))
   (define evals
     (for/list ([(data target) (in-dict eval-set)]
-               [weights (in-list (or eval-weights (make-list (length eval-set) #f)))]
+               [weights (in-list (for-each-set eval-weights))]
+               [group (in-list (for-each-set eval-groups))]
+               [qid (in-list (for-each-set eval-qids))]
                [i (in-naturals)])
       (define name (evaluation-set-name i))
-      (cons name (evaluation-set name data target weights))))
+      (cons name (evaluation-set name data target #:weights weights #:group group #:qid qid))))
   (define b
     (train dtrain
            #:params (sent-params params classes)
@@ -182,9 +218,15 @@
            #:who who))
   (define own (estimator kind (real->double-flonum missing) classes))
   (set-estimator! b own)
-  (->result who b own))
+  (->result make-result who b own))
 
-(define-syntax-parse-rule (define-fit name:id kind:id parameters:id) ;; noqa
+(define-syntax-parse-rule (define-fit name:id parameters:id ;; noqa
+                            #:kind kind:id
+                            #:result make-result:id
+                            (~optional (~seq #:rounds fixed-rounds:expr))
+                            (~optional (~seq #:verbose-eval shown:expr) #:defaults ([shown #'#t]))
+                            (~optional (~seq #:options ((~seq keyword:keyword [option:id absent:expr])
+                                                        ...))))
   (define-with-parameters parameters
     (name X y ;; noqa
           #:ncol [ncol #f]
@@ -197,14 +239,16 @@
           #:sample-weight-eval-set [eval-weights #f]
           #:eval-metric [eval-metric #f]
           #:early-stopping-rounds [early-stopping-rounds #f]
-          #:verbose-eval [verbose-eval #t])
+          #:verbose-eval [verbose-eval shown]
+          (~? (~@ (~@ keyword [option absent]) ...)))
     hyperparameters
     (fit X
          y
          #:who 'name
          #:kind 'kind
+         #:result make-result
          #:params (hyperparameters->params parameters hyperparameters)
-         #:rounds (hash-ref hyperparameters 'n-estimators)
+         #:rounds (~? fixed-rounds (hash-ref hyperparameters 'n-estimators))
          #:ncol ncol
          #:columns columns
          #:missing missing
@@ -215,10 +259,23 @@
          #:sample-weight-eval-set eval-weights
          #:eval-metric eval-metric
          #:early-stopping-rounds early-stopping-rounds
-         #:verbose-eval verbose-eval)))
+         #:verbose-eval verbose-eval
+         (~? (~@ (~@ keyword option) ...)))))
 
-(define-fit xgb-regressor-fit regressor regressor-parameters)
-(define-fit xgb-classifier-fit classifier classifier-parameters)
+(define-fit xgb-regressor-fit regressor-parameters
+  #:kind regressor
+  #:result xgb-regressor-result)
+(define-fit xgb-classifier-fit classifier-parameters
+  #:kind classifier
+  #:result xgb-classifier-result)
+(define-fit xgb-rf-regressor-fit forest-regressor-parameters
+  #:kind regressor
+  #:result xgb-regressor-result
+  #:rounds 1)
+(define-fit xgb-rf-classifier-fit forest-classifier-parameters
+  #:kind classifier
+  #:result xgb-classifier-result
+  #:rounds 1)
 
 ;; Up to the best round, as Python. A gblinear model has only its last round.
 (define (rounds-to-use who b)
@@ -227,12 +284,12 @@
       (cons 0 (add1 best))
       '(0 . 0)))
 
-(define (predict-with result X unseen-category #:who who)
-  (match-define (estimator-result b features missing) result)
+(define (predict-with result X unseen-category #:who who #:used [used '()])
+  (match-define (estimator-result b features (estimator _ missing _)) result)
   (define predict-rows (if (predicts-in-place? b #:who who) inplace-predict predict))
   (predict-rows b X
                 #:ncol (and (flat? X) features)
-                #:columns (columns-by-name (subject who "X" '()) (model-names b) X)
+                #:columns (columns-by-name (subject who "X" '()) (model-names b) X used)
                 #:missing missing
                 #:unseen-category unseen-category
                 #:iteration-range (rounds-to-use who b)
@@ -299,7 +356,7 @@
   (define objective (booster-objective b #:who who))
   (when (ranking-objective? objective)
     (raise-arguments-error who "the model is not a regressor" "objective" objective))
-  (->result who b (or own (estimator 'regressor +nan.0 #f))))
+  (->result xgb-regressor-result who b (or own (estimator 'regressor +nan.0 #f))))
 
 (define (class-count who b)
   (define objective (booster-objective b #:who who))
@@ -323,4 +380,4 @@
   (define count (class-count who b))
   (unless (or (not own) (= (length (estimator-classes own)) count))
     (refuse-damaged who b))
-  (->result who b (or own (estimator 'classifier +nan.0 (range count)))))
+  (->result xgb-classifier-result who b (or own (estimator 'classifier +nan.0 (range count)))))

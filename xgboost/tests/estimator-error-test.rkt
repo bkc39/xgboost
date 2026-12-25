@@ -189,7 +189,7 @@
 
   (test-case "`train` and `cv` do not take the hyperparameters of a fit"
     (define sentence
-      "this is for xgb-regressor-fit or xgb-classifier-fit; leave out n-estimators and each #f")
+      "this is for a fit, as xgb-regressor-fit; leave out n-estimators and each #f")
     (define set-but-one
       (xgb-regressor-params #:n-jobs 1 #:learning-rate 1 #:reg-alpha 0 #:reg-lambda 1))
     (for ([params (in-list (list (xgb-regressor-params) (xgb-classifier-params) set-but-one))])

@@ -1,13 +1,22 @@
 #lang racket/base
 
-(require (only-in racket/contract/base >=/c between/c flat-named-contract integer-in or/c)
+(require (for-syntax racket/base)
+         (only-in racket/contract/base >=/c between/c flat-named-contract integer-in or/c)
          (only-in racket/format ~a ~s)
          (only-in racket/string string-prefix?)
+         syntax/parse/define
          (only-in "input-contracts.rkt" explained)
          (only-in "input.rkt" column-name->string column-name?)
-         (only-in "parameter-table.rkt" define-estimator-parameters define-parameters))
+         (only-in "parameter-table.rkt"
+                  define-derived-parameters
+                  define-estimator-parameters
+                  define-parameters))
 
 (provide classifier-parameters
+         forest-classifier-parameters
+         forest-regressor-parameters
+         one-round
+         ranker-parameters
          ranking-objective?
          regressor-parameters)
 
@@ -25,6 +34,16 @@
 
 (define (choice/c . names)
   (apply or/c (append names (map string->symbol names))))
+
+(define (ranker-objective? objective)
+  (and (column-name? objective)
+       (member (column-name->string objective) '("rank:ndcg" "rank:map" "rank:pairwise"))))
+
+(define ranker-objective/c
+  (explained '(or/c "rank:ndcg" "rank:map" "rank:pairwise")
+             (lambda (objective)
+               (and (not (ranker-objective? objective))
+                    "expected \"rank:ndcg\", \"rank:map\" or \"rank:pairwise\""))))
 
 (define tree-method/c (choice/c "auto" "hist" "approx" "exact"))
 
@@ -95,3 +114,28 @@
   #:refused ([num-class "num_class follows from the classes; use train for another"]
              [objective "objective follows from the classes; use train for another"])
   #:elsewhere fit-arguments)
+
+(define-derived-parameters ranker-parameters regressor-parameters
+  ([objective "rank:ndcg" ranker-objective/c])
+  #:refused ([num-class "num_class is for a classifier"])
+  #:elsewhere (hash-set* fit-arguments
+                         'group "#:group"
+                         'qid "#:qid"
+                         'eval-group "#:eval-group"
+                         'eval-qid "#:eval-qid"))
+
+(define one-round "a random forest is trained in one round, so it cannot stop early")
+(define forest-arguments (hash-set fit-arguments 'num-parallel-tree "#:n-estimators"))
+
+(define-syntax-parse-rule (define-forest-parameters table:id base:id)
+  (define-derived-parameters table base
+    ([n-estimators 100 #:sent-as num_parallel_tree]
+     [learning-rate 1.0]
+     [subsample 0.8]
+     [colsample-bynode 0.8]
+     [reg-lambda 1e-5])
+    #:refused ([early-stopping-rounds one-round])
+    #:elsewhere forest-arguments))
+
+(define-forest-parameters forest-regressor-parameters regressor-parameters)
+(define-forest-parameters forest-classifier-parameters classifier-parameters)
