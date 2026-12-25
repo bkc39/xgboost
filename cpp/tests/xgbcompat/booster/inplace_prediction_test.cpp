@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <locale>
 #include <string>
 #include <utility>
 #include <vector>
@@ -366,7 +367,39 @@ TEST(XgbBoosterTest, InplacePredictionRefusesABaseMarginOfTheWrongSize) {
                   m, 4, {.margin = floats.data(), .n_margin = 4 * outputs})
                   .rc,
               1);
+    const SparseInput no_rows = {{0}, {}, {}, 3};
+    EXPECT_EQ(
+        predict_csr(m, no_rows, {.margin = floats.data(), .n_margin = 1}).rc,
+        1);
+    EXPECT_STREQ(xgb_last_error(),
+                 "invalid argument: base_margin has length 1, but there are 0 "
+                 "rows");
+    EXPECT_EQ(
+        predict_csr(m, no_rows, {.margin = floats.data(), .n_margin = 0}).rc, 0)
+        << xgb_last_error();
   }
+}
+
+struct CommaPunctuation : std::numpunct<char> {
+  char do_decimal_point() const override {
+    return ',';
+  }
+  char do_thousands_sep() const override {
+    return '.';
+  }
+  std::string do_grouping() const override {
+    return "\3";
+  }
+};
+
+TEST(XgbBoosterTest, InplacePredictionIgnoresTheLocale) {
+  const Model m(1);
+  const Request request{.missing = 1234.5f};
+  const std::locale before = std::locale::global(
+      std::locale(std::locale::classic(), new CommaPunctuation));
+  const Prediction dense = predict_dense(m, request);
+  std::locale::global(before);
+  expect_same(dense, predict_dmatrix(m, request));
 }
 
 std::int64_t peak_memory() {

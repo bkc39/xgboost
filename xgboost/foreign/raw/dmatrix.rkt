@@ -51,7 +51,7 @@
   (_fun (data : _f32vector)
         (nrow : _size)
         (ncol : _size)
-        (missing : _float)
+        (missing : _real)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_mat
   #:wrap (allocator xgb-dmatrix-free/raw))

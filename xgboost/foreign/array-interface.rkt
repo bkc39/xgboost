@@ -36,7 +36,7 @@
     [else (number->string v)]))
 
 (define (missing-config missing)
-  (format "{\"missing\":~a}" (json-number missing)))
+  (format "{\"missing\":~a}" (json-number (real->double-flonum missing))))
 
 (define (dims->json dims)
   (string-join (map number->string dims) ","))
