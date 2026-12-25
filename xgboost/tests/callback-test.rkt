@@ -86,8 +86,10 @@
     (define printing
       (training-callback #:before-iteration (lambda (_model _round _history) (printf "before\n"))
                          #:after-iteration (lambda (_model round _history) (printf "~a\n" round))))
+    (define (decline _model _round _history)
+      #f)
     (define declining
-      (training-callback #:before-iteration (lambda _ #f) #:after-iteration (lambda _ #f)))
+      (training-callback #:before-iteration decline #:after-iteration decline))
     (define printed (open-output-string))
     (define model
       (parameterize ([current-output-port printed])
@@ -158,10 +160,11 @@
     (check-equal? (booster-boosted-rounds model) 2)
     (check-equal? (booster-eval-history model) (booster-eval-history (fit #:rounds 4))))
 
-  (test-case "an exception, a break or an escape in a hook ends the training"
+  (test-case "an exception, a break or an escape in a hook ends the training, and calls no other"
     (define reference (predictions (fit #:rounds 3) deval))
+    (define later '())
     (define (escaping-train leave place)
-      (define later '())
+      (set! later '())
       (define ((leaving kind) . _)
         (if (eq? kind place) (leave) (void)))
       (define ((note kind) . _)
@@ -176,27 +179,33 @@
         (when (eq? place 'metric)
           (leave))
         (cons "none" 0.0))
-      (fit #:rounds 3 #:metric-fn metric-fn #:callbacks (list (hooks leaving) (hooks note)))
+      (fit #:rounds 1 #:metric-fn metric-fn #:callbacks (list (hooks leaving) (hooks note)))
       'finished)
-    (define places '(before-training before-iteration after-iteration after-training metric))
-    (define notes-before-leaving
+    (define hooks-before
       '((before-training)
         (before-iteration before-training)
-        (after-iteration before-iteration before-training)))
-    (for ([place (in-list places)])
+        (metric before-iteration before-training)
+        (after-iteration before-iteration before-training)
+        (after-training after-iteration before-iteration before-training)))
+    (for ([(place earlier) (in-dict hooks-before)])
+      (define (check-no-later)
+        (check-equal? later earlier))
       (with-check-info (['place place])
         (check-equal? (with-handlers ([symbol? values])
                         (escaping-train (lambda () (raise 'raised)) place))
                       'raised)
+        (check-no-later)
         (check-exn exn:break?
                    (lambda ()
                      (escaping-train (lambda ()
                                        (break-thread (current-thread))
                                        (sync never-evt))
                                      place)))
+        (check-no-later)
         (check-equal? (let/ec escape
                         (escaping-train (lambda () (escape 'escaped)) place))
                       'escaped)
+        (check-no-later)
         (check-equal? (f32vector->list (predictions (fit #:rounds 3) deval))
                       (f32vector->list reference)))))
 
@@ -249,9 +258,9 @@
     (check-false (booster-best-iteration model)))
 
   (test-case "a learning rate takes effect in the next round"
-    (define rates '(0.5 0.25 0.125 1/16))
     (define (fit-with rates rounds)
       (fit #:rounds rounds #:callbacks (list (learning-rate-scheduler rates))))
+    (define rates '(0.5 0.25 0.125 1/16))
     (define by-list (fit-with rates 4))
     (check-same-model by-list (fit-with (lambda (round) (list-ref rates round)) 4))
     (check-same-model by-list (fit-with (append rates '(0.1 0.1)) 4))
@@ -325,11 +334,11 @@
 
   (test-case "a callback starts anew with each training"
     (define (check-reusable callback)
-      (define (fit-with callback from)
+      (define (fit-from from)
         (fit #:rounds 8 #:from from #:callbacks (list callback)))
-      (define first-model (fit-with callback #f))
-      (fit-with callback (fit #:rounds 3))
-      (define again (fit-with callback #f))
+      (define first-model (fit-from #f))
+      (fit-from (fit #:rounds 3))
+      (define again (fit-from #f))
       (check-same-model again first-model)
       (check-equal? (booster-best-iteration again) (booster-best-iteration first-model))
       (check-equal? (booster-best-score again) (booster-best-score first-model)))

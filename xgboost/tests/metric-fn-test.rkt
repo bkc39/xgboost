@@ -77,7 +77,7 @@
     (for ([sequence (in-list (fixture-ref (read-fixture "other/stopping") 'sequences))])
       (match-define (list metric maximize? patience min-delta scores rounds best-round best-score)
         sequence)
-      (define (stop-with callbacks patience)
+      (define (stop-with callbacks option)
         (define left scores)
         (define (metric-fn _predictions _dm)
           (match-define (cons score later) left)
@@ -90,7 +90,7 @@
                  #:evals (list (cons "valid" deval))
                  #:metric-fn metric-fn
                  #:callbacks callbacks
-                 #:early-stopping-rounds patience
+                 #:early-stopping-rounds option
                  #:maximize? maximize?
                  #:verbose-eval #f))
         (check-equal? (booster-boosted-rounds model) rounds)

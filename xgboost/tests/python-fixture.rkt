@@ -59,7 +59,7 @@
 ;; The derivatives of the logistic loss, with the weights of the data: the custom
 ;; objective of the fixtures.
 (define (logistic-loss margins dm)
-  (for/lists (gradient hessian)
+  (for/lists (_gradient _hessian)
              ([margin (in-list (f32vector->list margins))]
               [label (in-list (dmatrix-label dm))]
               [weight (in-list (dmatrix-weight dm))])

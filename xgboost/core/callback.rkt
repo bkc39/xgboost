@@ -43,7 +43,7 @@
 (define ((given-history hook) model round log)
   (hook model round (hash-ref! histories log (lambda () (log->history log)))))
 
-(define (training-callback #:before-training [before-training void]
+(define (training-callback #:before-training [before-training void] ;; noqa
                            #:before-iteration [before-iteration void]
                            #:after-iteration [after-iteration void]
                            #:after-training [after-training void])

@@ -45,7 +45,7 @@
              (train-with #:metric-fn (always '(("a" . 1) ("b" . 1) ("a" . 2)))))
     (refused read train (twice "metric: \"rmse\"") (train-with #:metric-fn (always '("rmse" . 1))))
     (define (returning . results)
-      (lambda _
+      (lambda (_predictions _dm)
         (define result (car results))
         (set! results (cdr results))
         result))
@@ -58,9 +58,9 @@
              (train-with #:metric-fn (returning a a b a)))
     (refused read train (changed "evaluation set: \"valid\"" "round: 2")
              (train-with #:metric-fn (returning (list a b) a (list a b) a (list a b) (list a b))))
-    (define (add-metric model round _history)
+    (define (add-metric booster round _history)
       (when (= round 1)
-        (booster-set-param! model 'eval_metric "mae")))
+        (booster-set-param! booster 'eval_metric "mae")))
     (refused read train (changed "metrics: '(\"rmse\" \"mae\")" "round: 2")
              (train-with (training-callback #:after-iteration add-metric))))
 
