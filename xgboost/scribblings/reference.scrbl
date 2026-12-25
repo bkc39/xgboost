@@ -299,11 +299,19 @@ exists. They take a sequence, not a column name.
 Set one value per row, except that the weights of ranking data are one per
 query, and that a margin may have several values per row. Labels, weights and
 margins must be finite, weights not negative, and bounds not NaN.
+
+A booster that has used @racket[dm] follows a change of the margin. XGBoost keeps
+what it predicts for each parallel thread, so change the margin and use the
+booster in the same one.
+
+A ranking objective or metric keeps what it computed from the labels, weights and
+groups of a DMatrix: to change these after the first use, make a new DMatrix.
 }
 
 @defproc[(dmatrix-set-group! [dm dmatrix?] [sizes numbers/c]) void?]{
 Sets the number of rows of each query. The sizes must sum to the number of rows.
-@racket[dmatrix-group-ptr] returns their running sums.
+@racket[dmatrix-group-ptr] returns their running sums. After the first use of
+@racket[dm], make a new DMatrix instead, as for labels and weights.
 }
 
 @deftogether[(@defproc[(dmatrix-set-feature-names! [dm dmatrix?] [names (listof string?)]) void?]
@@ -575,7 +583,8 @@ and for a gblinear booster, so is any other than all its rounds.
                                            exact-nonnegative-integer? 0]
                           [#:as as (or/c 'list 'f32vector) 'list])
          (or/c (listof real?) f32vector?)]{
-As @racket[predict], without building a DMatrix; only values and margins.
+As @racket[predict], without building a DMatrix; only values and margins. A
+@racket["dart"] booster without rounds is an error here.
 }
 
 @deftogether[(@defproc[(inplace-predict-csr [booster booster?]

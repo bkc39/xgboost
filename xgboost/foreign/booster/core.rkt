@@ -6,7 +6,8 @@
 (require ffi/vector
          "../error.rkt"
          "../raw/booster.rkt"
-         "../structs.rkt")
+         "../structs.rkt"
+         "margin.rkt")
 
 (provide booster-create
          booster-reset!
@@ -24,7 +25,7 @@
 ;; booster struct's cache field pins those DMatrices alive for the booster's
 ;; lifetime; no out-of-band retention table is needed.
 (define (booster-create [cache '()])
-  (booster-impl (xgb-handle 'booster-create
+  (wrap-booster (xgb-handle 'booster-create
                             (xgb-booster-create/raw (map dmatrix-handle cache)))
                 cache))
 
@@ -32,8 +33,7 @@
   (xgb-check 'booster-reset! (xgb-booster-reset/raw b)))
 
 (define (booster-slice b begin-layer end-layer [step 1])
-  ;; A sliced booster is C-side independent and needs no Racket-side cache.
-  (booster-impl (xgb-handle 'booster-slice
+  (wrap-booster (xgb-handle 'booster-slice
                             (xgb-booster-slice/raw b begin-layer end-layer step))
                 '()))
 
@@ -47,6 +47,7 @@
   (xgb-check 'booster-set-param! (xgb-booster-set-param/raw h key value)))
 
 (define (booster-update-one-iter! h iter dtrain)
+  (follow-margin! 'booster-update-one-iter! h dtrain)
   (xgb-check 'booster-update-one-iter!
              (xgb-booster-update-one-iter/raw h iter dtrain)))
 
@@ -56,6 +57,7 @@
            "gradient length ~a does not match Hessian length ~a"
            (f32vector-length grad)
            (f32vector-length hess)))
+  (follow-margin! 'booster-train-one-iter! h dtrain)
   (define-values (nrow n-outputs) (gradient-shape (f32vector-length grad) (dmatrix-rows dtrain)))
   (xgb-check 'booster-train-one-iter!
              (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs)))

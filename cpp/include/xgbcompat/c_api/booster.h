@@ -26,7 +26,8 @@ int xgb_booster_free(xgb_booster_t handle);
 /* Release training caches held by a booster. */
 int xgb_booster_reset(xgb_booster_t handle);
 
-/* Slice boosted rounds from a booster into a new booster. */
+/* Slice boosted rounds from a booster into a new booster, which does not refer
+ * to the old one. */
 xgb_booster_t xgb_booster_slice(xgb_booster_t handle, int begin_layer,
                                 int end_layer, int step);
 
@@ -90,6 +91,14 @@ int xgb_booster_predict(xgb_booster_t handle, int output,
                         xgb_dmatrix_t dmat, int training,
                         uint64_t buffer_capacity, float* out_buffer,
                         uint64_t* out_shape, uint64_t* out_dim);
+
+/* Predict against a DMatrix again, from its base margin.
+ *
+ * A booster keeps its predictions for a DMatrix, for the next prediction,
+ * evaluation or training round.  They include the base margin of their time.
+ * Call this after a change of the margin, if the booster has used the DMatrix.
+ * XGBoost keeps predictions by thread, and this is for the calling one. */
+int xgb_booster_refresh_predictions(xgb_booster_t handle, xgb_dmatrix_t dmat);
 
 /* CPU inplace prediction of values or margins, with the results of
  * `xgb_booster_predict`.  The inputs are read during the call only.

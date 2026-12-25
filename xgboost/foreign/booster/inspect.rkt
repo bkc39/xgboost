@@ -6,7 +6,8 @@
 (require ffi/vector
          racket/string
          "../error.rkt"
-         "../raw/booster.rkt")
+         "../raw/booster.rkt"
+         "margin.rkt")
 
 (provide booster-set-attr!
          booster-delete-attr!
@@ -140,6 +141,8 @@
 (define (booster-eval-one-iter h iter eval-set)
   (define dmats (map cdr eval-set))
   (define names (map car eval-set))
+  (for ([dm (in-list dmats)])
+    (follow-margin! 'booster-eval-one-iter h dm))
   ;; Typical line is well under 256 chars even with several metrics; over-
   ;; allocate to avoid the resize round-trip in the common case.
   (define guess 512)

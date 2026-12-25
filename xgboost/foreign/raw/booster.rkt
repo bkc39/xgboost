@@ -25,6 +25,7 @@
          xgb-booster-set-param/raw
          xgb-booster-update-one-iter/raw
          xgb-booster-train-one-iter/raw
+         xgb-booster-refresh-predictions/raw
          prediction-shape
          xgb-booster-predict/raw
          xgb-booster-predict-from-dense/raw
@@ -98,10 +99,6 @@
 (define _f32vector/null
   (make-ctype _pointer (lambda (v) (and v (f32vector->cpointer v))) #f))
 
-;; `_float` takes flonums only.
-(define _real
-  (make-ctype _float real->double-flonum #f))
-
 (define (length/null v)
   (if v (f32vector-length v) 0))
 
@@ -115,6 +112,10 @@
         (n-outputs : _uint64)
         -> _int)
   #:c-id xgb_booster_train_one_iter)
+
+(define-xgb xgb-booster-refresh-predictions/raw
+  (_fun _Booster _DMatrix -> _int)
+  #:c-id xgb_booster_refresh_predictions)
 
 (define max-prediction-dim 4)
 

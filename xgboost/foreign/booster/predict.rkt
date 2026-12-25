@@ -12,7 +12,8 @@
          (only-in "../array-interface.rkt" columnar-array-interface with-array-interfaces)
          (only-in "../dmatrix/ops.rkt" dmatrix-nrow)
          "../error.rkt"
-         "../raw/booster.rkt")
+         "../raw/booster.rkt"
+         "margin.rkt")
 
 (provide booster-predict
          booster-predict-from-dense
@@ -46,6 +47,7 @@
                          #:iteration-range [iteration-range all-rounds]
                          #:training? [training? #f])
   (match-define (cons begin end) iteration-range)
+  (follow-margin! 'booster-predict h dmat)
   (copy-prediction-result
    'booster-predict
    (max 1 (dmatrix-nrow dmat))
