@@ -9,12 +9,7 @@
            ffi/vector
            (only-in racket/math nan?)
            rackunit
-           (submod "../foreign.rkt" unsafe)
-           (only-in "../foreign/array-interface.rkt"
-                    f32-array-interface
-                    u32-array-interface
-                    u64-array-interface
-                    with-array-interfaces)
+           (only-in "../foreign.rkt" dmatrix-create-from-csc dmatrix-create-from-csr)
            "../main.rkt")
 
   ;; Each row: indptr, indices and values of a matrix of size 2 the other way,
@@ -87,18 +82,13 @@
     (check-false (ormap nan? predictions))
     (check-equal? (inplace-predict-csr booster (u64vector 0) (u32vector) (f32vector) 2) '()))
 
-  (test-case "the array-interface constructors check too, and still infer the size"
-    (with-array-interfaces ([indptr (u64-array-interface (u64vector 0 1 2))]
-                            [indices (u32-array-interface (u32vector 0 4))]
-                            [data (f32-array-interface (f32vector 1.0 2.0) '(2))])
-      (check-exn #rx"indices\\[0\\] is 0, but ncol is 0"
-                 (lambda () (dmatrix-create-from-csr-array-interface indptr indices data 0)))
-      (check-exn exn:fail:contract?
-                 (lambda () (dmatrix-create-from-csc-array-interface indptr indices data 4)))
-      (check-equal?
-       (dmatrix-rows (dmatrix-create-from-csc-array-interface indptr indices data 0))
-       5)
-      (check-equal?
-       (dmatrix-cols
-        (dmatrix-create-from-csr-array-interface indptr indices data (sub1 (expt 2 64))))
-       5))))
+  (test-case "the foreign constructors still infer the size"
+    (define (cols ncol)
+      (dmatrix-cols (dmatrix-create-from-csr (u64vector 0 1 2) (u32vector 0 4) (f32vector 1.0 2.0)
+                                             ncol)))
+    (define (rows nrow)
+      (dmatrix-rows (dmatrix-create-from-csc (u64vector 0 1 2) (u32vector 0 4) (f32vector 1.0 2.0)
+                                             nrow)))
+    (check-equal? (cols (sub1 (expt 2 64))) 5)
+    (check-equal? (rows (sub1 (expt 2 64))) 5)
+    (check-exn #rx"indices\\[1\\] is 4, but nrow is 4" (lambda () (rows 4)))))

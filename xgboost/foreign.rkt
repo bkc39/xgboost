@@ -32,6 +32,12 @@
          "foreign/booster/persist.rkt"
          "foreign/booster/inspect.rkt")
 
+(define output/c
+  (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
+
+(define iteration-range?
+  (cons/c exact-nonnegative-integer? exact-nonnegative-integer?))
+
 (provide
  (contract-out
   [xgboost-version (-> string?)]
@@ -96,38 +102,35 @@
   [booster-train-one-iter! (-> booster? exact-integer? dmatrix? f32vector? f32vector? void?)]
   [booster-predict
    (->* (booster? dmatrix?)
-        (#:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
+        (#:output output/c
+         #:iteration-range iteration-range?
+         #:training? any/c
          #:config (or/c #f string?))
-        f32vector?)]
+        (values f32vector? (listof exact-nonnegative-integer?)))]
   [booster-predict-from-dense
    (->* (booster? f32vector? exact-positive-integer? exact-positive-integer?)
         (#:missing real?
-         #:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:config (or/c #f string?)
-         #:proxy (or/c #f dmatrix?))
-        f32vector?)]
+         #:output output/c
+         #:iteration-range iteration-range?
+         #:base-margin (or/c #f f32vector?)
+         #:config (or/c #f string?))
+        (values f32vector? (listof exact-nonnegative-integer?)))]
   [booster-predict-from-csr
    (->* (booster? u64vector? u32vector? f32vector? exact-positive-integer?)
         (#:missing real?
-         #:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:config (or/c #f string?)
-         #:proxy (or/c #f dmatrix?))
-        f32vector?)]
+         #:output output/c
+         #:iteration-range iteration-range?
+         #:base-margin (or/c #f f32vector?)
+         #:config (or/c #f string?))
+        (values f32vector? (listof exact-nonnegative-integer?)))]
   [booster-predict-from-columnar
    (->* (booster? (listof f32vector?))
         (#:missing real?
-         #:output (or/c 'value 'margin 'contribs 'approx-contribs
-                        'interactions 'approx-interactions 'leaf)
-         #:iteration-end exact-nonnegative-integer?
-         #:config (or/c #f string?)
-         #:proxy (or/c #f dmatrix?))
-        f32vector?)]
+         #:output output/c
+         #:iteration-range iteration-range?
+         #:base-margin (or/c #f f32vector?)
+         #:config (or/c #f string?))
+        (values f32vector? (listof exact-nonnegative-integer?)))]
   [booster-save-model! (-> booster? path-string? void?)]
   [booster-load-model! (-> booster? path-string? void?)]
   [booster-save-model-to-bytes
@@ -180,8 +183,6 @@
                     array-interface->u64vector)
            (only-in "foreign/dmatrix/create.rkt"
                     dmatrix-create-from-columnar-array-interface
-                    dmatrix-create-from-csc-array-interface
-                    dmatrix-create-from-csr-array-interface
                     dmatrix-create-from-dense-array-interface)
            (only-in "foreign/dmatrix/metadata.rkt"
                     dmatrix-set-info-from-interface!)
@@ -192,14 +193,6 @@
             [booster-free! (-> booster? void?)]
             [dmatrix-create-from-dense-array-interface
              (->* (string?) (string?) dmatrix?)]
-            [dmatrix-create-from-csr-array-interface
-             (->* (string? string? string? exact-nonnegative-integer?)
-                  (string?)
-                  dmatrix?)]
-            [dmatrix-create-from-csc-array-interface
-             (->* (string? string? string? exact-nonnegative-integer?)
-                  (string?)
-                  dmatrix?)]
             [dmatrix-create-from-columnar-array-interface
              (->* (string?) (string?) dmatrix?)]
             [dmatrix-set-info-from-interface! (-> dmatrix? string? string? void?)]

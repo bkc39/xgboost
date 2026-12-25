@@ -9,15 +9,22 @@
          (only-in racket/path file-name-from-path)
          racket/runtime-path
          (only-in racket/system system*)
+         syntax/parse/define
          (only-in threading ~>))
 
 (provide call-with-temporary-directory
          compile-stub!
+         predicted
          put!
          stubs?
          write-program!)
 
 (define-runtime-path stub-source "stub.c")
+
+;; The values of a prediction of xgboost/foreign, without their shape.
+(define-syntax-parse-rule (predicted call:expr)
+  (let-values ([(predictions _shape) call])
+    predictions))
 
 (define (call-with-temporary-directory proc)
   (define dir (make-temporary-directory "xgboost-test-~a"))

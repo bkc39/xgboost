@@ -165,7 +165,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   `input-contracts`, `features`, `global`, `dmatrix`, `booster`, `train`,
   `predict`, `persist`. Every input to `dmatrix`, `train`, `predict` and the
   setters goes through `core/input.rkt`. It never makes array-interface JSON;
-  `foreign/array-interface.rkt` does, from a pinned buffer.
+  `foreign/array-interface.rkt` does, from a pinned copy, for columns and for
+  the `xgb_*` functions that take JSON.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
@@ -173,7 +174,14 @@ in sub-collection modules (target ≤ 500 lines/file).
   `booster/{core,predict,persist,inspect}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster}.rkt` (`define-ffi-definer`
-  bindings).
+  bindings). A buffer of one block goes to the shim as the vector itself, never
+  as its address, and no such binding may be `#:blocking?` or `#:async-apply`:
+  Racket CS resolves the address after the last point where it can collect, and
+  no collection runs during the call. Racket 9.0 to 9.3: `ffi-call/callable` in
+  `racket/src/cs/rumble/foreign.ss` adds `__collect_safe` for those two options
+  only, and `make-ftype-scheme-object-pointer` is described in
+  `racket/src/ChezScheme/csug/foreign.stex`.
+  `tests/foreign-collection-test.rkt` moves the vectors.
 - `xgboost/tests/*.rkt` - cross-cutting integration tests; module-local unit
   tests live in `module+ test` submodules.
 - `xgboost/private/native-location.rkt` - finds the native library, in the order

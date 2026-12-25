@@ -3,9 +3,12 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
+#include <numeric>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "xgbcompat/xgbcompat.hpp"
@@ -27,13 +30,6 @@ inline std::string array_interface(std::uintptr_t ptr,
   }
   os << "],\"version\":3}";
   return os.str();
-}
-
-template <typename T>
-std::string array_interface(const std::vector<T>& values,
-                            const std::string& typestr) {
-  return array_interface(reinterpret_cast<std::uintptr_t>(values.data()),
-                         typestr, {values.size()});
 }
 
 // CSR or CSC input; `bound` is the ncol or nrow that goes with it.
@@ -63,8 +59,6 @@ inline std::vector<BadSparseInput> bad_sparse_inputs(
       {{{0, 1}, {0, 1}, {1.0f, 2.0f}, 3},
        "indptr[1] is 1, but data has length 2"},
       {{{}, {}, {}, 3}, "indptr is empty"},
-      {{{0, 2}, {0}, {1.0f, 2.0f}, 3},
-       "indices has length 1, but data has length 2"},
       {{{0, 2}, {0, 3}, {1.0f, 2.0f}, 3},
        "indices[1] is 3, but " + bound_name + " is 3"},
       {{{0, 2}, {4294967295u, 0}, {1.0f, 2.0f}, 3},
@@ -115,15 +109,38 @@ inline xgb_dmatrix_t make_train_matrix(const RegressionFixture& f) {
   return dtrain;
 }
 
+struct Prediction {
+  int rc;
+  std::vector<float> values;
+  std::vector<std::uint64_t> shape;
+};
+
+// `predict` takes the last four arguments of the predict functions.
+template <typename Predict>
+Prediction predicted(std::uint64_t capacity, const Predict& predict) {
+  std::vector<float> values(capacity, -42.0f);
+  std::uint64_t shape[XGB_MAX_PREDICTION_DIM] = {};
+  std::uint64_t dim = 99;
+  const int rc = predict(capacity, values.data(), &shape[0], &dim);
+  EXPECT_LE(dim, XGB_MAX_PREDICTION_DIM);
+  Prediction out{rc, std::move(values), {}};
+  out.shape.assign(shape, shape + dim);
+  if (rc == 0) {
+    out.values.resize(std::accumulate(out.shape.begin(), out.shape.end(),
+                                      std::uint64_t{1}, std::multiplies<>()));
+  }
+  return out;
+}
+
 inline std::vector<float> predict_with_dmatrix(xgb_booster_t booster,
                                                xgb_dmatrix_t dmat,
                                                std::size_t nrow) {
-  std::vector<float> preds(nrow, 0.0f);
-  std::uint64_t len = 0;
-  xgb_booster_predict(booster, dmat, kPredictConfig, preds.size(), preds.data(),
-                      &len);
-  preds.resize(len);
-  return preds;
+  return predicted(nrow,
+                   [&](auto... out) {
+                     return xgb_booster_predict(booster, dmat, kPredictConfig,
+                                                out...);
+                   })
+      .values;
 }
 
 // Train a small regressor for serialization and inspection tests.  Returns
@@ -151,11 +168,8 @@ inline TrainedModel train_small_regressor(int rounds) {
   for (int i = 0; i < rounds; ++i) {
     xgb_booster_update_one_iter(out.booster, i, out.dtrain);
   }
-  out.baseline_predictions.assign(f.nrow, 0.0f);
-  std::uint64_t len = 0;
-  xgb_booster_predict(out.booster, out.dtrain, kPredictConfig,
-                      out.baseline_predictions.size(),
-                      out.baseline_predictions.data(), &len);
+  out.baseline_predictions =
+      predict_with_dmatrix(out.booster, out.dtrain, f.nrow);
   return out;
 }
 

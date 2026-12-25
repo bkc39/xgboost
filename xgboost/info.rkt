@@ -3,9 +3,9 @@
 #|review: ignore|#
 
 (define collection "xgboost")
-(define version "0.3")
-(define native-version "0.3")
-(define native-abi-versions '((1 "0.2") (2 "0.3")))
+(define version "0.4")
+(define native-version "0.4")
+(define native-abi-versions '((1 "0.2") (2 "0.3") (3 "0.4")))
 (define deps
   `(("base" #:version "9.0")
     ("datasets-core" #:version "0.4")
@@ -31,6 +31,7 @@
     ("tests/cuda-test.rkt" 300)
     ("tests/feature-names-test.rkt" 300)
     ("tests/foreign-booster-test.rkt" 300)
+    ("tests/foreign-collection-test.rkt" 300)
     ("tests/foreign-dmatrix-test.rkt" 300)
     ("tests/foreign-safety-test.rkt" 300)
     ("tests/input-error-test.rkt" 300)

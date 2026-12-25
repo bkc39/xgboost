@@ -2,10 +2,10 @@
 
 ;; DMatrix constructors.
 ;;
-;; `dmatrix-create-from-mat` takes a row-major f32vector directly.  The
-;; array-interface variants accept XGBoost JSON __array_interface__ strings,
-;; and the dense / csr / csc / columnar constructors encode Racket vectors
-;; into those strings before handing them to XGBoost.
+;; `dmatrix-create-from-mat` and the csr / csc constructors pass their vectors
+;; directly.  The array-interface variants accept XGBoost JSON
+;; __array_interface__ strings, and the dense / columnar constructors encode
+;; copies of Racket vectors into those strings.
 
 (require ffi/vector
          "../array-interface.rkt"
@@ -13,11 +13,10 @@
          "../raw/dmatrix.rkt"
          "../structs.rkt")
 
-(provide dmatrix-create-from-mat
+(provide check-sparse-lengths
+         dmatrix-create-from-mat
          dmatrix-create-from-uri
          dmatrix-create-from-dense-array-interface
-         dmatrix-create-from-csr-array-interface
-         dmatrix-create-from-csc-array-interface
          dmatrix-create-from-columnar-array-interface
          dmatrix-create-from-dense
          dmatrix-create-from-csr
@@ -45,30 +44,6 @@
    (xgb-handle 'dmatrix-create-from-dense-array-interface
                  (xgb-dmatrix-create-from-dense/raw data-json config))))
 
-;; The shim checks the offsets and the indices, in the memory XGBoost reads.
-(define (create-from-sparse who create indptr-json indices-json data-json size config)
-  (wrap-dmatrix (xgb-handle who (create indptr-json indices-json data-json size config))))
-
-(define (create-from-vectors who create indptr indices data size missing)
-  (with-array-interfaces ([indptr-json (u64-array-interface indptr)]
-                          [indices-json (u32-array-interface indices)]
-                          [data-json (f32-array-interface
-                                      data (list (f32vector-length data)))])
-    (create-from-sparse who create indptr-json indices-json data-json
-                        size (missing-config missing))))
-
-(define (dmatrix-create-from-csr-array-interface indptr-json indices-json data-json ncol
-                                                 [config "{\"missing\":NaN}"])
-  (create-from-sparse 'dmatrix-create-from-csr-array-interface
-                      xgb-dmatrix-create-from-csr/raw
-                      indptr-json indices-json data-json ncol config))
-
-(define (dmatrix-create-from-csc-array-interface indptr-json indices-json data-json nrow
-                                                 [config "{\"missing\":NaN}"])
-  (create-from-sparse 'dmatrix-create-from-csc-array-interface
-                      xgb-dmatrix-create-from-csc/raw
-                      indptr-json indices-json data-json nrow config))
-
 (define (dmatrix-create-from-columnar-array-interface data-json [config "{\"missing\":NaN}"])
   (wrap-dmatrix
    (xgb-handle 'dmatrix-create-from-columnar-array-interface
@@ -84,15 +59,29 @@
     (dmatrix-create-from-dense-array-interface data-json
                                                (missing-config missing))))
 
+;; The shim is given one length, that of `data`, and checks the rest.
+(define (check-sparse-lengths who indices data)
+  (define-values (n-indices n-data)
+    (values (u32vector-length indices) (f32vector-length data)))
+  (unless (= n-indices n-data)
+    (raise-arguments-error
+     who
+     (format "indices has length ~a, but data has length ~a" n-indices n-data))))
+
+(define (create-from-sparse who create indptr indices data size missing)
+  (check-sparse-lengths who indices data)
+  (wrap-dmatrix
+   (xgb-handle who (create indptr indices data size (missing-config missing)))))
+
 (define (dmatrix-create-from-csr indptr indices data ncol [missing +nan.0])
-  (create-from-vectors 'dmatrix-create-from-csr
-                       xgb-dmatrix-create-from-csr/raw
-                       indptr indices data ncol missing))
+  (create-from-sparse 'dmatrix-create-from-csr
+                      xgb-dmatrix-create-from-csr/raw
+                      indptr indices data ncol missing))
 
 (define (dmatrix-create-from-csc indptr indices data nrow [missing +nan.0])
-  (create-from-vectors 'dmatrix-create-from-csc
-                       xgb-dmatrix-create-from-csc/raw
-                       indptr indices data nrow missing))
+  (create-from-sparse 'dmatrix-create-from-csc
+                      xgb-dmatrix-create-from-csc/raw
+                      indptr indices data nrow missing))
 
 (define (dmatrix-create-from-columnar columns [missing +nan.0])
   (when (null? columns)

@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "xgbcompat/detail/array_interface.hpp"
 #include "xgbcompat/detail/buffer.hpp"
 #include "xgbcompat/detail/error.hpp"
 #include "xgbcompat/detail/handles.hpp"
@@ -53,16 +54,22 @@ int xgb_booster_update_one_iter(xgb_booster_t handle, int iter,
 }
 
 int xgb_booster_train_one_iter(xgb_booster_t handle, xgb_dmatrix_t dtrain,
-                               int iter, const char* grad, const char* hess) {
-  if (!handle || !dtrain || !grad || !hess) {
+                               int iter, const float* grad, const float* hess,
+                               uint64_t nrow, uint64_t n_outputs) {
+  if (!handle || !dtrain) {
     xgbcompat::g_last_error = "xgb_booster_train_one_iter: invalid argument";
     return 1;
   }
   try {
-    xgbcompat::check(XGBoosterTrainOneIter(static_cast<BoosterHandle>(handle),
-                                           static_cast<DMatrixHandle>(dtrain),
-                                           iter, grad, hess),
-                     "XGBoosterTrainOneIter");
+    const std::string gradients =
+        xgbcompat::array_interface("grad", grad, {nrow, n_outputs});
+    const std::string hessians =
+        xgbcompat::array_interface("hess", hess, {nrow, n_outputs});
+    xgbcompat::check(
+        XGBoosterTrainOneIter(static_cast<BoosterHandle>(handle),
+                              static_cast<DMatrixHandle>(dtrain), iter,
+                              gradients.c_str(), hessians.c_str()),
+        "XGBoosterTrainOneIter");
     return 0;
   } catch (const std::exception&) {
     return 1;

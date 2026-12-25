@@ -7,6 +7,7 @@
 ;; a plain list (default) or the underlying f32vector.
 
 (require (only-in ffi/vector f32vector f32vector->list)
+         syntax/parse/define
          (prefix-in foreign: "../foreign.rkt")
          "dmatrix.rkt"
          "features.rkt"
@@ -17,8 +18,9 @@
          inplace-predict-csr
          predict)
 
-(define (shaped predictions as)
-  (if (eq? as 'list) (f32vector->list predictions) predictions))
+(define-syntax-parse-rule (shaped prediction:expr as:expr)
+  (let-values ([(predictions _shape) prediction])
+    (if (eq? as 'list) (f32vector->list predictions) predictions)))
 
 ;; Reads X for the model: its columns are the model's, or X has no names.
 (define (read-for-model s b X ncol columns missing validate-features?)
@@ -50,7 +52,10 @@
                  #:as [as 'list])
   (define dm
     (matrix-for-model (subject 'predict "X" '()) b X ncol columns missing validate-features?))
-  (shaped (foreign:booster-predict b dm #:output output #:iteration-end iteration-end) as))
+  (shaped (foreign:booster-predict b dm
+                                   #:output output
+                                   #:iteration-range (cons 0 iteration-end))
+          as))
 
 (define (inplace-predict b X
                          #:ncol [ncol #f]
@@ -63,14 +68,14 @@
   (define s (subject 'inplace-predict "X" '()))
   (define data (read-for-model s b X ncol columns missing validate-features?))
   (shaped (if (zero? (dense-nrow data))
-              (f32vector)
+              (values (f32vector) '(0))
               (foreign:booster-predict-from-dense b
                                                   (dense-values data)
                                                   (dense-nrow data)
                                                   (dense-ncol data)
                                                   #:missing (missing->flonum missing)
                                                   #:output output
-                                                  #:iteration-end iteration-end))
+                                                  #:iteration-range (cons 0 iteration-end)))
           as))
 
 (define (inplace-predict-csr b indptr indices values ncol
@@ -84,7 +89,7 @@
   (shaped (foreign:booster-predict-from-csr b indptr indices values ncol
                                             #:missing (missing->flonum missing)
                                             #:output output
-                                            #:iteration-end iteration-end)
+                                            #:iteration-range (cons 0 iteration-end))
           as))
 
 (define (inplace-predict-columns b columns
@@ -98,5 +103,5 @@
   (shaped (foreign:booster-predict-from-columnar b columns
                                                  #:missing (missing->flonum missing)
                                                  #:output output
-                                                 #:iteration-end iteration-end)
+                                                 #:iteration-range (cons 0 iteration-end))
           as))

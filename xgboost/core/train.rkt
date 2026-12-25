@@ -125,7 +125,7 @@
   (cond
     [objective-fn
      (for ([iter (in-range rounds)])
-       (define preds
+       (define-values (preds _shape)
          (foreign:booster-predict b dtrain #:output 'margin))
        (define-values (gradient hessian) (objective-fn preds dtrain))
        (foreign:booster-train-one-iter! b iter dtrain

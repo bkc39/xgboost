@@ -21,17 +21,20 @@ DMatrix constructors for URI loading and for dense, CSR, CSC, and columnar
 input from @racketmodname[ffi/vector] buffers, intended for callers that
 already work with native-style buffers. Entry points that take raw XGBoost JSON
 array-interface strings read whatever address the string names, so they live
-in the @racketidfont{unsafe} submodule of @racketmodfont{xgboost/foreign}: the
-offsets and indices of CSR and CSC input are checked there too, but nothing can
-check that the memory is there. @racketmodfont{xgboost/foreign} also exposes
+in the @racketidfont{unsafe} submodule of @racketmodfont{xgboost/foreign}, as
+nothing can check that the memory is there.
+@racketmodfont{xgboost/foreign} also exposes
 local DMatrix metadata and dataset operations such as feature names/types, uint
 info, row slicing, binary DMatrix saving, and quantile-cut inspection. Booster
 inspection APIs cover lifecycle queries, JSON config round-trips, attributes,
 feature info, model dumps, and feature scores. CPU inplace prediction APIs
-support dense, CSR, and columnar array-interface inputs for serving-style
-prediction without constructing a DMatrix first. Custom objective training is
-available by supplying gradient and Hessian vectors for one boosting iteration
-at a time.
+support dense, CSR, and columnar inputs, with a base margin, for serving-style
+prediction without constructing a DMatrix first. Every prediction function
+there returns two values, the predictions row by row and the list of their
+dimensions, and takes the rounds to use as a pair, @racket[#:iteration-range].
+Custom objective training is available by supplying gradient and Hessian
+vectors, with one number for each row and output, for one boosting iteration at
+a time.
 
 @section{Example}
 

@@ -67,21 +67,25 @@
   #:wrap (allocator xgb-dmatrix-free/raw))
 
 (define-xgb xgb-dmatrix-create-from-csr/raw
-  (_fun _string/utf-8
-        _string/utf-8
-        _string/utf-8
-        _uint64
-        _string/utf-8
+  (_fun (indptr : _u64vector)
+        (_uint64 = (u64vector-length indptr))
+        (indices : _u32vector)
+        (data : _f32vector)
+        (_uint64 = (f32vector-length data))
+        (ncol : _uint64)
+        (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_csr
   #:wrap (allocator xgb-dmatrix-free/raw))
 
 (define-xgb xgb-dmatrix-create-from-csc/raw
-  (_fun _string/utf-8
-        _string/utf-8
-        _string/utf-8
-        _uint64
-        _string/utf-8
+  (_fun (indptr : _u64vector)
+        (_uint64 = (u64vector-length indptr))
+        (indices : _u32vector)
+        (data : _f32vector)
+        (_uint64 = (f32vector-length data))
+        (nrow : _uint64)
+        (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_csc
   #:wrap (allocator xgb-dmatrix-free/raw))

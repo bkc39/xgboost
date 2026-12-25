@@ -23,17 +23,4 @@ void copy_nul_separated(const char** values, uint64_t count, char* out_buffer) {
   }
 }
 
-int copy_float_result(const float* values, uint64_t count,
-                      uint64_t buffer_capacity, float* out_buffer,
-                      uint64_t* out_len) {
-  *out_len = count;
-  if (buffer_capacity < count) {
-    return 2;
-  }
-  if (count > 0 && values && out_buffer) {
-    std::copy(values, values + count, out_buffer);
-  }
-  return 0;
-}
-
 }  // namespace xgbcompat::detail

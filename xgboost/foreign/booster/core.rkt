@@ -4,7 +4,6 @@
 ;; shape queries, parameter setting, and the per-iteration update calls.
 
 (require ffi/vector
-         "../array-interface.rkt"
          "../error.rkt"
          "../raw/booster.rkt"
          "../structs.rkt")
@@ -57,9 +56,12 @@
            "gradient length ~a does not match Hessian length ~a"
            (f32vector-length grad)
            (f32vector-length hess)))
-  (with-array-interfaces ([grad-json (f32-array-interface
-                                      grad (list (f32vector-length grad)))]
-                          [hess-json (f32-array-interface
-                                      hess (list (f32vector-length hess)))])
-    (xgb-check 'booster-train-one-iter!
-               (xgb-booster-train-one-iter/raw h dtrain iter grad-json hess-json))))
+  (define-values (nrow n-outputs) (gradient-shape (f32vector-length grad) (dmatrix-rows dtrain)))
+  (xgb-check 'booster-train-one-iter!
+             (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs)))
+
+;; XGBoost refuses the shape of a length that is not a multiple of the rows.
+(define (gradient-shape len rows)
+  (if (and (positive? rows) (positive? len) (zero? (remainder len rows)))
+      (values rows (quotient len rows))
+      (values len 1)))

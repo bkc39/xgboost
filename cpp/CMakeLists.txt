@@ -27,6 +27,7 @@ target_sources(xgbcompat
     src/xgbcompat/booster/prediction.cpp
     src/xgbcompat/booster/serialization.cpp
     src/xgbcompat/booster/training.cpp
+    src/xgbcompat/detail/array_interface.cpp
     src/xgbcompat/detail/buffer.cpp
     src/xgbcompat/detail/error.cpp
     src/xgbcompat/detail/sparse.cpp

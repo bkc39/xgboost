@@ -27,7 +27,7 @@
       # builds the C++ library alone (as glmnet does).
       hasPolars = system: builtins.elem system [ "x86_64-linux" "aarch64-darwin" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
-      version = "0.3.0";
+      version = "0.4.0";
 
       # On a busy builder, XGBoost's threads, one per core, mostly spin.
       capOpenMP = "export OMP_NUM_THREADS=4 OMP_WAIT_POLICY=passive";
@@ -414,7 +414,7 @@
                   datasets-core
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
-                raco setup --no-docs --pkgs xgboost
+                raco setup -j 2 --no-docs --pkgs xgboost
                 raco setup -j 2 --pkgs polars datasets-core
                 echo "Installing the pinned Resyntax..."
                 # No --no-setup here: let `raco pkg install` run its own setup,
@@ -470,7 +470,7 @@
                   datasets-core
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
-                raco setup --no-docs --pkgs xgboost
+                raco setup -j 2 --no-docs --pkgs xgboost
                 touch "$deps_stamp"
                 echo "Done. Run: racket xgboost/examples/24-cuda-regression.rkt"
               fi

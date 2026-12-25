@@ -24,6 +24,7 @@
          xgb-booster-set-param/raw
          xgb-booster-update-one-iter/raw
          xgb-booster-train-one-iter/raw
+         prediction-shape
          xgb-booster-predict/raw
          xgb-booster-predict-from-dense/raw
          xgb-booster-predict-from-csr/raw
@@ -90,64 +91,94 @@
   (_fun _Booster _int _DMatrix -> _int)
   #:c-id xgb_booster_update_one_iter)
 
+;; A collection moves a vector's memory, but none runs during these calls. So a
+;; vector is itself the argument, never its address, and no function that takes
+;; one may be #:blocking?.
+(define _f32vector/null
+  (make-ctype _pointer (lambda (v) (and v (f32vector->cpointer v))) #f))
+
+(define (length/null v)
+  (if v (f32vector-length v) 0))
+
 (define-xgb xgb-booster-train-one-iter/raw
-  (_fun _Booster _DMatrix _int _string/utf-8 _string/utf-8 -> _int)
+  (_fun _Booster
+        _DMatrix
+        _int
+        (grad : _f32vector)
+        (hess : _f32vector)
+        (nrow : _uint64)
+        (n-outputs : _uint64)
+        -> _int)
   #:c-id xgb_booster_train_one_iter)
 
-;; predict:
-;;   capacity:  number of floats writable in `buf` (callers pass
-;;              (f32vector-length buf)).
-;;   buf:       caller-owned scratch buffer.  Untouched on rc=2.
-;;   out-len:   always written with the total predictions XGBoost produced.
-;; Return values match the C contract: 0 success, 1 error, 2 buffer too small.
+(define max-prediction-dim 4)
+
+;; Of the last two results of a predict function, which are garbage on rc=1.
+(define (prediction-shape shape dim)
+  (for/list ([i (in-range dim)])
+    (u64vector-ref shape i)))
+
+;; rc=2: `buf` is smaller than the shape says, and untouched.
 (define-xgb xgb-booster-predict/raw
   (_fun _Booster
         _DMatrix
-        _string/utf-8
-        (capacity : _uint64)
+        (config : _string/utf-8)
+        (_uint64 = (f32vector-length buf))
         (buf : _f32vector)
-        (out-len : (_ptr o _uint64))
+        (shape : (_u64vector o max-prediction-dim))
+        (dim : (_ptr o _uint64))
         -> (rc : _int)
-        -> (values rc out-len))
+        -> (values rc shape dim))
   #:c-id xgb_booster_predict)
 
 (define-xgb xgb-booster-predict-from-dense/raw
   (_fun _Booster
-        _string/utf-8
-        _string/utf-8
-        _DMatrix/null
-        (capacity : _uint64)
+        (data : _f32vector)
+        (nrow : _uint64)
+        (ncol : _uint64)
+        (margin : _f32vector/null)
+        (_uint64 = (length/null margin))
+        (config : _string/utf-8)
+        (_uint64 = (f32vector-length buf))
         (buf : _f32vector)
-        (out-len : (_ptr o _uint64))
+        (shape : (_u64vector o max-prediction-dim))
+        (dim : (_ptr o _uint64))
         -> (rc : _int)
-        -> (values rc out-len))
+        -> (values rc shape dim))
   #:c-id xgb_booster_predict_from_dense)
 
 (define-xgb xgb-booster-predict-from-csr/raw
   (_fun _Booster
-        _string/utf-8
-        _string/utf-8
-        _string/utf-8
-        _uint64
-        _string/utf-8
-        _DMatrix/null
-        (capacity : _uint64)
+        (indptr : _u64vector)
+        (_uint64 = (u64vector-length indptr))
+        (indices : _u32vector)
+        (data : _f32vector)
+        (_uint64 = (f32vector-length data))
+        (ncol : _uint64)
+        (margin : _f32vector/null)
+        (_uint64 = (length/null margin))
+        (config : _string/utf-8)
+        (_uint64 = (f32vector-length buf))
         (buf : _f32vector)
-        (out-len : (_ptr o _uint64))
+        (shape : (_u64vector o max-prediction-dim))
+        (dim : (_ptr o _uint64))
         -> (rc : _int)
-        -> (values rc out-len))
+        -> (values rc shape dim))
   #:c-id xgb_booster_predict_from_csr)
 
 (define-xgb xgb-booster-predict-from-columnar/raw
   (_fun _Booster
-        _string/utf-8
-        _string/utf-8
-        _DMatrix/null
-        (capacity : _uint64)
+        (columns-json : _string/utf-8)
+        (nrow : _uint64)
+        (margin : _f32vector/null)
+        (_uint64 = (length/null margin))
+        (config : _string/utf-8)
+        (_uint64 = (f32vector-length buf))
         (buf : _f32vector)
-        (out-len : (_ptr o _uint64))
+        (shape : (_u64vector o max-prediction-dim))
+        (dim : (_ptr o _uint64))
         -> (rc : _int)
-        -> (values rc out-len))
+        -> (values rc shape dim))
   #:c-id xgb_booster_predict_from_columnar)
 
 ;; Save/load model to/from a filesystem path.  XGBoost picks the format

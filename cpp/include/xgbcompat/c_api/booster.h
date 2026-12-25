@@ -43,22 +43,27 @@ int xgb_booster_set_param(xgb_booster_t handle, const char* key,
 int xgb_booster_update_one_iter(xgb_booster_t handle, int iter,
                                 xgb_dmatrix_t dtrain);
 
-/* Run one custom-objective boosting round using caller-provided gradient and
- * Hessian array-interface JSON strings. */
+/* Run one custom-objective boosting round.  `grad` and `hess` hold
+ * `nrow * n_outputs` floats each, row by row. */
 int xgb_booster_train_one_iter(xgb_booster_t handle, xgb_dmatrix_t dtrain,
-                               int iter, const char* grad, const char* hess);
+                               int iter, const float* grad, const float* hess,
+                               uint64_t nrow, uint64_t n_outputs);
+
+/* The most dimensions that a prediction has. */
+#define XGB_MAX_PREDICTION_DIM 4
 
 /* Predict against a DMatrix and copy the result into a caller-owned buffer.
  *
- * `config` is an XGBoost JSON predict-config (pass "{}" for defaults — type 0,
- * inference mode, all iterations).  `buffer_capacity` is the number of floats
- * available in `out_buffer`; pass 0 / NULL to size-probe.  `*out_len` is
- * always written with the number of predictions XGBoost produced.
+ * `config` is an XGBoost JSON predict-config; XGBoost reads out of bounds when
+ * its iteration range is not within the booster's rounds.  `buffer_capacity`
+ * is the number of floats available in `out_buffer`; pass 0 / NULL to
+ * size-probe.  `out_shape` has room for XGB_MAX_PREDICTION_DIM numbers, of
+ * which the first `*out_dim` are the prediction's shape.
  *
  * Return values:
- *   0: success, prediction copied into out_buffer, out_len set
+ *   0: success, prediction copied into out_buffer, shape written
  *   1: error — call xgb_last_error()
- *   2: out_buffer too small; out_len holds the required size, nothing copied.
+ *   2: out_buffer smaller than the shape; shape written, nothing copied.
  *      The caller may grow the buffer and retry.
  *
  * Predictions are copied immediately, so the booster-owned buffer used by
@@ -66,25 +71,38 @@ int xgb_booster_train_one_iter(xgb_booster_t handle, xgb_dmatrix_t dtrain,
  * not escape. */
 int xgb_booster_predict(xgb_booster_t handle, xgb_dmatrix_t dmat,
                         const char* config, uint64_t buffer_capacity,
-                        float* out_buffer, uint64_t* out_len);
+                        float* out_buffer, uint64_t* out_shape,
+                        uint64_t* out_dim);
 
-/* CPU inplace prediction from array-interface inputs.  These mirror
- * `xgb_booster_predict`: XGBoost-owned prediction memory is copied into
- * caller-owned buffers, and rc=2 reports the required float count.  CSR input
- * is checked as in `xgb_dmatrix_create_from_csr`. */
-int xgb_booster_predict_from_dense(xgb_booster_t handle, const char* values,
-                                   const char* config, xgb_dmatrix_t proxy,
+/* CPU inplace prediction, with the results of `xgb_booster_predict`.  The
+ * inputs are read during the call only.
+ *
+ * Dense `values` are row-major, `nrow * ncol` floats.  CSR input is checked as
+ * in `xgb_dmatrix_create_from_csr`.  Columnar `values` is a JSON list of array
+ * interfaces, one per column.
+ *
+ * `base_margin` is NULL, with `n_base_margin` 0, or row-major, with a multiple
+ * of `nrow` floats: one per row and output of the model. */
+int xgb_booster_predict_from_dense(xgb_booster_t handle, const float* values,
+                                   uint64_t nrow, uint64_t ncol,
+                                   const float* base_margin,
+                                   uint64_t n_base_margin, const char* config,
                                    uint64_t buffer_capacity, float* out_buffer,
-                                   uint64_t* out_len);
-int xgb_booster_predict_from_csr(xgb_booster_t handle, const char* indptr,
-                                 const char* indices, const char* values,
-                                 uint64_t ncol, const char* config,
-                                 xgb_dmatrix_t proxy, uint64_t buffer_capacity,
-                                 float* out_buffer, uint64_t* out_len);
+                                   uint64_t* out_shape, uint64_t* out_dim);
+int xgb_booster_predict_from_csr(xgb_booster_t handle, const uint64_t* indptr,
+                                 uint64_t n_indptr, const uint32_t* indices,
+                                 const float* values, uint64_t nnz,
+                                 uint64_t ncol, const float* base_margin,
+                                 uint64_t n_base_margin, const char* config,
+                                 uint64_t buffer_capacity, float* out_buffer,
+                                 uint64_t* out_shape, uint64_t* out_dim);
 int xgb_booster_predict_from_columnar(xgb_booster_t handle, const char* values,
-                                      const char* config, xgb_dmatrix_t proxy,
+                                      uint64_t nrow, const float* base_margin,
+                                      uint64_t n_base_margin,
+                                      const char* config,
                                       uint64_t buffer_capacity,
-                                      float* out_buffer, uint64_t* out_len);
+                                      float* out_buffer, uint64_t* out_shape,
+                                      uint64_t* out_dim);
 
 /* Save the booster to a file.  XGBoost picks the format from the extension:
  * `.json` and `.ubj` are the supported portable formats. */

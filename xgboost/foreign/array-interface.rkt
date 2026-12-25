@@ -4,7 +4,7 @@
 ;;
 ;; XGBoost's modern data-ingest APIs take buffers described by a JSON
 ;; "__array_interface__" string: a raw pointer integer, a typestr, and a
-;; shape.  These helpers encode Racket f32/u32/u64 vectors into that form
+;; shape.  These helpers encode Racket f32/u32 vectors into that form
 ;; and decode the JSON XGBoost hands back.
 
 (require ffi/unsafe
@@ -21,7 +21,6 @@
          dims->json
          array-interface-json
          f32-array-interface
-         u64-array-interface
          u32-array-interface
          columnar-array-interface
          pinned-buffer-count
@@ -78,11 +77,6 @@
   (pinned-array-interface (f32vector->cpointer vec)
                           (* 4 (f32vector-length vec))
                           "<f4" dims))
-
-(define (u64-array-interface vec)
-  (pinned-array-interface (u64vector->cpointer vec)
-                          (* 8 (u64vector-length vec))
-                          "<u8" (list (u64vector-length vec))))
 
 (define (u32-array-interface vec)
   (pinned-array-interface (u32vector->cpointer vec)
