@@ -13,7 +13,7 @@
          (only-in "../dmatrix/ops.rkt" dmatrix-nrow)
          "../error.rkt"
          "../raw/booster.rkt"
-         "margin.rkt")
+         (only-in "kept-predictions.rkt" follow-margin! keep-part! keep-whole!))
 
 (provide booster-predict
          booster-predict-from-dense
@@ -48,10 +48,15 @@
                          #:training? [training? #f])
   (match-define (cons begin end) iteration-range)
   (follow-margin! 'booster-predict h dmat)
-  (copy-prediction-result
-   'booster-predict
-   (max 1 (dmatrix-nrow dmat))
-   (lambda (buf) (xgb-booster-predict/raw h output begin end dmat training? buf))))
+  (begin0 (copy-prediction-result
+           'booster-predict
+           (max 1 (dmatrix-nrow dmat))
+           (lambda (buf) (xgb-booster-predict/raw h output begin end dmat training? buf)))
+          ;; XGBoost keeps no other output.
+          (when (memq output '(value margin))
+            (if (equal? iteration-range all-rounds)
+                (keep-whole! h dmat)
+                (keep-part! h dmat)))))
 
 (define (booster-predict-from-dense h data nrow ncol
                                     #:missing [missing +nan.0]

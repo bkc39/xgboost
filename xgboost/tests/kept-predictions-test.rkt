@@ -1,12 +1,14 @@
 #lang racket/base
 
-;; A base margin that is set on a DMatrix after a booster has used it.  The
-;; oracle is a DMatrix that no booster has used, with that margin from the start.
+;; The predictions that a booster keeps for a DMatrix: after a change of the base
+;; margin, a prediction from a part of the rounds, and rounds on another DMatrix.
+;; The oracle is a DMatrix that no booster has used.
 
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
+           (only-in racket/file make-temporary-file)
            rackunit
            "../foreign.rkt"
            (submod "../foreign.rkt" unsafe)
@@ -43,10 +45,11 @@
     (list->f32vector (for/list ([i (in-range (* 8 n-outputs))])
                        (/ (exact->inexact (modulo (* (+ i seed) (+ i 3)) 11)) 4.0))))
 
-  (define (matrix params base-margin)
+  (define (matrix params [base-margin #f])
     (define dm (dmatrix-create-from-mat (regression-features) 8 3))
     (dmatrix-set-float-info! dm "label" (labels params))
-    (dmatrix-set-float-info! dm "base_margin" base-margin)
+    (when base-margin
+      (dmatrix-set-float-info! dm "base_margin" base-margin))
     dm)
 
   (define (train-kind params #:rounds [rounds 4])
@@ -63,6 +66,13 @@
     (define copy (booster-create))
     (booster-unserialize-from-bytes! copy (booster-serialize-to-bytes b))
     copy)
+
+  (define (update! b iter dm _params)
+    (booster-update-one-iter! b iter dm))
+
+  (define (step-with-gradients! b iter dm params)
+    (define grad (margin (outputs params) #:seed iter))
+    (booster-train-one-iter! b iter dm grad (make-f32vector (f32vector-length grad) 1.0)))
 
   (define-check (check-as-fresh b dm fresh)
     (for ([output (in-list '(value margin))])
@@ -89,12 +99,7 @@
   (test-case "training goes on from the new margin"
     (for* ([(kind params) (in-hash kinds)]
            [rounds (in-list '(0 4))]
-           [step! (in-list (list booster-update-one-iter!
-                                 (lambda (b iter dm)
-                                   (define len (* 8 (outputs params)))
-                                   (booster-train-one-iter! b iter dm
-                                                            (margin (outputs params) #:seed iter)
-                                                            (make-f32vector len 1.0)))))])
+           [step! (in-list (list update! step-with-gradients!))])
       (define-values (b dtrain) (train-kind params #:rounds rounds))
       (prediction b dtrain)
       (define twin (copy-of b))
@@ -103,8 +108,8 @@
       (dmatrix-set-float-info! dtrain "base_margin" new-margin)
       (with-check-info (['kind kind] ['rounds rounds])
         (for ([iter (in-list (list rounds (add1 rounds)))])
-          (step! b iter dtrain)
-          (step! twin iter fresh)
+          (step! b iter dtrain params)
+          (step! twin iter fresh params)
           (check-as-fresh b dtrain (matrix params new-margin)))
         (check-true (equal? (booster-save-model-to-bytes b) (booster-save-model-to-bytes twin))))))
 
@@ -182,6 +187,141 @@
       (check-equal? (prediction b dm) kept)
       (dmatrix-set-float-info! dm "base_margin" (margin 1 #:seed 2))
       (check-not-equal? (prediction b dm) kept)))
+
+  ;; A gblinear booster refuses a part of its rounds.
+  (define tree-kinds
+    (hash-remove kinds "gblinear"))
+
+  (define parts '((0 . 2) (1 . 3) (3 . 0)))
+
+  (test-case "a prediction from a part of the rounds changes no later use"
+    (for* ([(kind params) (in-hash tree-kinds)]
+           [part (in-list parts)]
+           [output (in-list '(value margin))])
+      (define-values (b dtrain) (train-kind params))
+      (define fresh (matrix params))
+      (define (use-part)
+        (prediction b dtrain #:output output #:range part))
+      (with-check-info (['kind kind] ['part part] ['output output])
+        (for ([use (in-list (list prediction
+                                  (lambda (used dm) (prediction used dm #:output 'margin))
+                                  evaluation))])
+          (use-part)
+          (check-equal? (use b dtrain) (use b fresh)))
+        (check-equal? (use-part) (prediction b fresh #:output output #:range part)))))
+
+  (test-case "training goes on from all the rounds after a prediction from a part"
+    (for* ([(kind params) (in-hash tree-kinds)]
+           [part (in-list parts)]
+           [output (in-list '(value margin))]
+           [step! (in-list (list update! step-with-gradients!))])
+      (define-values (b dtrain) (train-kind params))
+      (define twin (copy-of b))
+      (define twin-train (matrix params))
+      (with-check-info (['kind kind] ['part part] ['output output] ['step step!])
+        (for ([iter (in-range 4 7)])
+          (prediction b dtrain)
+          (prediction b dtrain #:output output #:range part)
+          ;; Contributions are not kept, so these change nothing.
+          (unless (assoc "multi_strategy" params)
+            (booster-predict b dtrain #:output 'contribs))
+          (prediction twin twin-train)
+          (step! b iter dtrain params)
+          (step! twin iter twin-train params))
+        (check-as-fresh b dtrain (matrix params))
+        (check-true (equal? (booster-save-model-to-bytes b) (booster-save-model-to-bytes twin))))))
+
+  ;; Its leaves are quantiles of the labels less the kept predictions, so these
+  ;; also show in the trees of a dart booster, which never predicts from them.
+  (define absolute-error '(("objective" . "reg:absoluteerror")))
+
+  (test-case "the leaves of a round with given gradients come from all the rounds"
+    (for* ([kind (in-list '("gbtree" "approx" "dart"))]
+           [part (in-list parts)])
+      (define params (append absolute-error (hash-ref kinds kind)))
+      (define-values (b dtrain) (train-kind params))
+      (define twin (copy-of b))
+      (define twin-train (matrix params))
+      (prediction b dtrain #:range part)
+      (prediction twin twin-train)
+      (step-with-gradients! b 4 dtrain params)
+      (step-with-gradients! twin 4 twin-train params)
+      (with-check-info (['kind kind] ['part part])
+        (check-equal? (prediction b (matrix params)) (prediction twin (matrix params))))))
+
+  (test-case "given gradients train on a DMatrix that has no predictions"
+    (for* ([kind (in-list '("gbtree" "approx" "dart"))]
+           [rounds (in-list '(0 4))])
+      (define params (append absolute-error (hash-ref kinds kind)))
+      (define-values (b _dtrain) (train-kind params #:rounds rounds))
+      (define twin (copy-of b))
+      (define-values (unused used) (values (matrix params) (matrix params)))
+      (prediction twin used)
+      (step-with-gradients! b rounds unused params)
+      (step-with-gradients! twin rounds used params)
+      (with-check-info (['kind kind] ['rounds rounds])
+        (check-as-fresh b unused (matrix params))
+        (check-equal? (prediction b (matrix params)) (prediction twin (matrix params))))))
+
+  (define (load-saved! b)
+    (define path (make-temporary-file "~a.ubj"))
+    (dynamic-wind void
+                  (lambda ()
+                    (booster-save-model! b (path->string path))
+                    (booster-load-model! b (path->string path)))
+                  (lambda () (delete-file path))))
+
+  (test-case "given gradients train where XGBoost has forgotten the predictions"
+    (for ([forget! (in-list (list booster-reset!
+                                  load-saved!
+                                  (lambda (b)
+                                    (booster-load-model-from-bytes! b (booster-save-model-to-bytes b)))
+                                  (lambda (b)
+                                    (booster-unserialize-from-bytes! b (booster-serialize-to-bytes b)))))])
+      (define-values (b dtrain) (train-kind absolute-error))
+      (prediction b dtrain)
+      (forget! b)
+      (define twin (copy-of b))
+      (define twin-train (matrix absolute-error))
+      (prediction twin twin-train)
+      (step-with-gradients! b 4 dtrain absolute-error)
+      (step-with-gradients! twin 4 twin-train absolute-error)
+      (check-equal? (prediction b (matrix '())) (prediction twin (matrix '())))))
+
+  (test-case "given gradients train on two DMatrices in turn"
+    (for ([(_kind params) (in-hash tree-kinds)])
+      (define-values (b one) (train-kind params))
+      (define two (matrix params))
+      (prediction b one)
+      (evaluation b two)
+      (for ([iter (in-range 4 10)]
+            [dm (in-cycle (list one two two one))])
+        (step-with-gradients! b iter dm params))
+      (for ([dm (in-list (list one two))])
+        (check-as-fresh b dm (matrix params)))))
+
+  (test-case "given gradients follow an update by an updater that keeps nothing"
+    (define-values (b dtrain) (train-kind (hash-ref kinds "exact")))
+    (prediction b dtrain)
+    (booster-update-one-iter! b 4 dtrain)
+    (booster-set-param! b "tree_method" "hist")
+    (step-with-gradients! b 5 dtrain '())
+    (check-as-fresh b dtrain (matrix '())))
+
+  ;; A dart booster starts each prediction from the margin.  The raw setter is not
+  ;; counted, so a prediction before the round would show in the leaves.
+  (test-case "a round after a prediction from all the rounds predicts nothing more"
+    (define params (append absolute-error (hash-ref kinds "dart")))
+    (for ([use (in-list (list prediction evaluation))])
+      (define-values (b dtrain) (train-kind params))
+      (define twin (copy-of b))
+      (define twin-train (matrix params))
+      (use b dtrain)
+      (use twin twin-train)
+      (check-equal? (xgb-dmatrix-set-float-info/raw dtrain "base_margin" (margin 1)) 0)
+      (step-with-gradients! b 4 dtrain params)
+      (step-with-gradients! twin 4 twin-train params)
+      (check-true (equal? (booster-save-model-to-bytes b) (booster-save-model-to-bytes twin)))))
 
   (test-case "a booster does not keep a DMatrix that it used"
     (define-values (trained _dtrain) (train-kind '()))
