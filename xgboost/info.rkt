@@ -25,7 +25,6 @@
 (define pkg-tags '("machine-learning" "statistics" "data-science" "regression" "classification"))
 (define pre-install-collection "private/install-xgboost-native.rkt")
 
-;; tests/docs-tags-test.rkt runs the manual.
 (define test-omit-paths '("scribblings"))
 
 (define test-timeouts
@@ -35,6 +34,7 @@
     ("tests/categorical-options-test.rkt" 300)
     ("tests/categorical-test.rkt" 300)
     ("tests/categorical-training-test.rkt" 300)
+    ("tests/changes-test.rkt" 300)
     ("tests/continue-test.rkt" 300)
     ("tests/core-test.rkt" 300)
     ("tests/cuda-driver-test.rkt" 300)

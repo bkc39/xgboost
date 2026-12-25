@@ -238,7 +238,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   when the manual is built, in the evaluator of `scribblings/utils.rkt`: it starts
   empty, so a chapter shows every `require`, and in a new directory. A native library
   is therefore needed to build the manual. `tests/guide-test.rkt` checks what a chapter
-  says of its results, and `tests/docs-tags-test.rkt` that no tag is lost.
+  says of its results, `tests/changes-test.rkt` the names, calls and errors of "Changes
+  since 0.3", and `tests/docs-tags-test.rkt` that no tag is lost.
 
 Every new public API or user-visible feature should include an
 example-backed E2E test in the same change set unless that is impractical.

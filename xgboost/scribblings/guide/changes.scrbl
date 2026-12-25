@@ -3,7 +3,8 @@
 @(require (for-label (only-in ffi/vector f32vector)
                      (only-in racket/flonum flvector)
                      racket/base
-                     "../../main.rkt"))
+                     "../../main.rkt"
+                     (only-in "../../foreign.rkt" dmatrix-set-float-info!)))
 
 @title[#:tag "changes-since-0.3"]{Changes since 0.3}
 
@@ -52,11 +53,11 @@ The old names are gone:
  @item{@racket[train] with @racket[#:evals] prints the scores of every round.
        @racket[#:verbose-eval #f] turns that off.}
  @item{A model keeps the names of its features. They replace @tt{f0}, @tt{f1} and so on in
-       @racket[booster-dump] and @racket[booster-feature-score], and data with other names,
-       or in another order, is an error in @racket[predict]. See @secref["feature-names"].}
+       @racket[booster-dump] and @racket[booster-feature-score].}
  @item{An @racket[#:objective-fn] gets the scores that XGBoost trains with. For the booster
        @racket["dart"] they leave out the dropped trees.}
- @item{A base margin, set after a prediction from the same DMatrix, counts in the next one.}
+ @item{A base margin counts in a prediction, also if it was set after a training with, or a
+       prediction for, the same DMatrix.}
  @item{A null in a column of Polars is a missing value, and NaN from
        @racket[series->f32vector]. It was an error.}
  @item{@racket[save-model], @racket[load-model], @racket[uri->dmatrix] and
@@ -68,7 +69,19 @@ The old names are gone:
 These calls gave a result, and now raise an exception:
 
 @itemlist[
+ @item{data whose names are not the model's, or in another order, in training, evaluation and
+       prediction. @racket[#:validate-features? #f] turns this off for a prediction.}
+ @item{a feature name with @litchar{[}, @litchar{]} or @litchar{<}, also of a column, and a
+       name that two features have;}
+ @item{two evaluation sets with one name;}
  @item{an evaluation set without labels, or without bounds for a survival metric;}
+ @item{a number of labels other than that of the rows, as for several targets. Set those with
+       @racket[(dmatrix-set-float-info! dm "label" (f32vector 1.0 2.0 3.0 4.0))] from
+       @racketmodname[xgboost/foreign #:indirect], row by row;}
+ @item{@racket['()] to remove the labels, weights or groups of a DMatrix;}
+ @item{a column of the labels that is also in @racket[#:columns];}
+ @item{@racket[#:ncol] with rows;}
+ @item{a URI, such as @tt{file:///tmp/model.ubj}, for @racket[save-model];}
  @item{group sizes that do not sum to the number of rows, in @racket[dmatrix-set-group!];}
  @item{a code of a feature of type @racket["c"] that is not an integer;}
  @item{an infinite number in the data of an in-place prediction;}
@@ -78,24 +91,8 @@ These calls gave a result, and now raise an exception:
        queries.}]
 
 A query without rows, with the objective @racket["rank:map"], could end the process, and is
-an error now.
-
-Other wrong arguments, such as a label that is NaN, were errors already. Now the message
-names the argument, and the row and column of a wrong value. An error of XGBoost in a training
-begins with @tt{train:}, and no longer with @tt{booster-update-one-iter!:}.
-
-@section[#:tag "new-features"]{New}
-
-@itemlist[
- @item{Fits with parameter checks, for regression, classification, ranking and random
-       forests: @secref["choosing"]. @racket[train] and @racket[cv] refuse the parameters of
-       a fit, and raw data to continue the model of a ranker, as it has no queries.}
- @item{Tables of @tt{datasets-core} as data, which is a new dependency, and columns of text:
-       @secref["data"].}
- @item{Early stopping, the scores of each round, metric functions, callbacks,
-       cross-validation and continued training: @secref["training"].}
- @item{Ranges of rounds, base margins, and the shape of the numbers:
-       @secref["prediction"].}]
+an error now. An error of XGBoost in a training begins with @tt{train:}, and no longer with
+@tt{booster-update-one-iter!:}.
 
 @section[#:tag "changed-foreign"]{The foreign interface}
 
@@ -106,5 +103,8 @@ the numbers and their dimensions. They take @racket[#:iteration-range] instead o
 @racketidfont{dmatrix-create-from-csc-array-interface} are gone. The procedures of
 @tt{xgboost/foreign/raw} for training and prediction have other arguments.
 
-The native packages are version 0.4. A library of your own, for
-@envvar{XGBOOST_NATIVE_LIB_PATH}, must be built again from the sources of this version.
+@section[#:tag "changed-packages"]{Packages}
+
+@tt{datasets-core} is a new dependency. The native packages are version 0.4. A library of
+your own, for @envvar{XGBOOST_NATIVE_LIB_PATH}, must be built again from the sources of this
+version.
