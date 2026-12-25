@@ -487,4 +487,13 @@
       (ormap param-problem (params->pairs params))
       "expected a hash or an association list"))
 
-(define params/c (explained 'params/c params-problem))
+;; XGBoost refuses #f for each of these keys, whatever the booster.
+(define (fit-params-problem params)
+  (and (hash? params)
+       (hash-has-key? params 'n-estimators)
+       (ormap (lambda (key) (not (hash-ref params key #t)))
+              '(device learning-rate n-jobs reg-alpha reg-lambda))
+       "this is for xgb-regressor-fit or xgb-classifier-fit; leave out n-estimators and each #f"))
+
+(define params/c
+  (explained 'params/c (lambda (params) (or (fit-params-problem params) (params-problem params)))))

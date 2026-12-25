@@ -187,6 +187,24 @@
         (refused contract xgb-classifier-params ("the #:params argument of" sentence)
                  (xgb-classifier-params #:params params)))))
 
+  (test-case "`train` and `cv` do not take the hyperparameters of a fit"
+    (define sentence
+      "this is for xgb-regressor-fit or xgb-classifier-fit; leave out n-estimators and each #f")
+    (define set-but-one
+      (xgb-regressor-params #:n-jobs 1 #:learning-rate 1 #:reg-alpha 0 #:reg-lambda 1))
+    (for ([params (in-list (list (xgb-regressor-params) (xgb-classifier-params) set-but-one))])
+      (refused contract train ("the #:params argument of" sentence)
+               (train rows #:labels ys #:params params))
+      (refused contract cv ("the #:params argument of" sentence)
+               (cv rows #:labels ys #:params params)))
+    ;; What XGBoost reads, or does not ask for.
+    (define (trained-rounds params)
+      (booster-boosted-rounds (train rows #:labels ys #:rounds 2 #:params params)))
+    (define linear (hash-set* set-but-one 'device "cpu" 'booster "gblinear" 'verbosity 0))
+    (check-equal? (trained-rounds linear) 2)
+    (check-equal? (trained-rounds (hasheq 'n-estimators 5 'max_depth 1 'verbosity 0)) 2)
+    (check-equal? (trained-rounds (hasheq 'validate_parameters #f 'verbosity 0)) 2))
+
   (test-case "a regressor has no ranking objective"
     (for ([objective (in-list '("rank:ndcg" rank:pairwise))])
       (define sentence

@@ -153,7 +153,8 @@ second.}
                                 [#:<hyperparameter> hyperparameter any/c] ...)
          (and/c hash-eq? immutable?)])]{
 The hyperparameters of a fit with these arguments, by name. The keywords are those of the
-fit from @racket[#:n-estimators] on. A fit takes the hash as @racket[#:params].
+fit from @racket[#:n-estimators] on. The hash is for the @racket[#:params] of the fits, not
+for that of @racket[train] and @racket[cv]: XGBoost has no @racket[#f] for a default.
 
 @racketblock[
 (define params (xgb-regressor-params #:learning-rate 0.1 #:max-depth 3))
