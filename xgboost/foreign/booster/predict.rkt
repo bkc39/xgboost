@@ -26,8 +26,8 @@
 ;; A prediction for training may have a second native call only if there are no
 ;; rounds, and that is `untrained`, which draws no random numbers.
 (define (copy-prediction-result who b output rows raw #:untrained [untrained #f])
-  (define (attempt raw buf)
-    (define-values (rc shape dim) (xgb-probe who (raw buf)))
+  (define (attempt predict buf)
+    (define-values (rc shape dim) (xgb-probe who (predict buf)))
     (values rc (prediction-shape shape dim)))
   (define width
     (if untrained
@@ -60,8 +60,8 @@
                          #:training? [training? #f])
   (match-define (cons begin end) iteration-range)
   (define rows (dmatrix-nrow dmat))
-  (define ((raw training?) buf)
-    (xgb-booster-predict/raw h output begin end dmat training? buf))
+  (define ((raw drop-trees?) buf)
+    (xgb-booster-predict/raw h output begin end dmat drop-trees? buf))
   (cond
     ;; XGBoost keeps these only.  Of these only, a dart booster drops trees, and
     ;; draws them again in each call.
