@@ -15,7 +15,7 @@
 (provide classifier-parameters
          forest-classifier-parameters
          forest-regressor-parameters
-         one-round
+         no-early-stopping
          ranker-parameters
          ranking-objective?
          regressor-parameters)
@@ -123,7 +123,8 @@
                          'eval-group "#:eval-group"
                          'eval-qid "#:eval-qid"))
 
-(define one-round "a random forest is trained in one round, so it cannot stop early")
+(define one-round "a random forest is trained in one round")
+(define no-early-stopping (string-append one-round ", so it cannot stop early"))
 (define forest-arguments (hash-set fit-arguments 'num-parallel-tree "#:n-estimators"))
 
 (define-syntax-parse-rule (define-forest-parameters table:id base:id) ;; noqa
@@ -133,7 +134,7 @@
      [subsample 0.8]
      [colsample-bynode 0.8]
      [reg-lambda 1e-5])
-    #:refused ([early-stopping-rounds one-round])
+    #:refused ([early-stopping-rounds no-early-stopping] [num-boost-round one-round])
     #:elsewhere forest-arguments))
 
 (define-forest-parameters forest-regressor-parameters regressor-parameters)

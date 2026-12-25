@@ -126,6 +126,19 @@
     (check-pred xgb-regressor-result?
                 (xgb-rf-regressor-fit X numbers #:early-stopping-rounds #f #:params quiet)))
 
+  (test-case "a forest has no number of rounds"
+    (define sentence "a random forest is trained in one round")
+    (for ([key (in-list '(num_boost_round num-boost-round "num_boost_round"))])
+      (define params (list (cons key 3)))
+      (define (check-sentence who fit-rows targets)
+        (define e
+          (with-handlers ([exn:fail:contract? values])
+            (fit-rows X targets #:params params)))
+        (check-regexp-match (string-append "^" (symbol->string who) ": .*" sentence) (exn-message e))
+        (check-false (regexp-match? "n-estimators" (exn-message e))))
+      (check-sentence 'xgb-rf-regressor-fit xgb-rf-regressor-fit numbers)
+      (check-sentence 'xgb-rf-classifier-fit xgb-rf-classifier-fit labels)))
+
   (test-case "the trees of a forest are its n-estimators"
     (for ([key (in-list '(num_parallel_tree num-parallel-tree "num_parallel_tree"))])
       (define sentence (format "~a is not a hyperparameter here; use #:n-estimators" key))

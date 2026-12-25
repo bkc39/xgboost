@@ -5,7 +5,7 @@
          (only-in racket/match match-define match-lambda)
          (only-in "classes.rkt" classes-problem label-cells labels->classes labels-problem)
          (only-in "evaluation.rkt" evaluation-set-name)
-         (only-in "hyperparameters.rkt" one-round)
+         (only-in "hyperparameters.rkt" no-early-stopping)
          (only-in "input-contracts.rkt"
                   data-problem
                   data-source
@@ -124,7 +124,7 @@
              #:expected "the query ids of each evaluation set"))
 
 (define forest-early-stopping/c
-  (explained #f (lambda (rounds) (and rounds one-round))))
+  (explained #f (lambda (rounds) (and rounds no-early-stopping))))
 
 (define (estimator-params/c table)
   (explained 'estimator-params/c (lambda (params) (hyperparameters-problem table params))))
