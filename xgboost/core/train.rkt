@@ -27,7 +27,7 @@
          "callback.rkt"
          (only-in "categories.rkt" matrix-coding model-coding uncoded)
          "dmatrix.rkt"
-         (only-in "estimator-attribute.rkt" check-marker)
+         (only-in "estimator-attribute.rkt" check-raw-data)
          "evaluation.rkt"
          "features.rkt"
          "input.rkt"
@@ -154,7 +154,7 @@
 
 ;; What the model that training continues says of the features of raw data.
 (define (features-to-continue s model X labels weights columns missing)
-  (check-marker 'train model missing)
+  (check-raw-data 'train model missing)
   (when (named-data? X)
     (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
   (model-coding 'train model))

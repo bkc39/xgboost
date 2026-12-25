@@ -13,7 +13,7 @@
 
 (provide (struct-out estimator)
          booster-estimator
-         check-marker
+         check-raw-data
          estimator-attribute
          refuse-damaged
          set-estimator!)
@@ -84,10 +84,16 @@
   (define y (missing->flonum b))
   (or (= x y) (and (nan? x) (nan? y))))
 
-;; What a fit has as missing is also missing where it predicts, so the training that
-;; continues its model cannot have another marker.
-(define (check-marker who b missing)
+;; Whether training can continue the model of a fit with raw data. That has no queries. What a
+;; fit has as missing is also missing where it predicts, so there cannot be another marker.
+(define (check-raw-data who b missing)
   (define own (booster-estimator who b))
+  (when (and own (eq? (estimator-kind own) 'ranker))
+    (raise-arguments-error
+     who
+     (string-append "#:from is the model of a ranker, and raw data has no queries; "
+                    "give a DMatrix that has them, as (dmatrix X #:labels y #:group sizes)")
+     "attribute" estimator-attribute))
   (unless (or (not own) (same-marker? (estimator-missing own) missing))
     (raise-arguments-error
      who

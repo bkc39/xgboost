@@ -590,7 +590,7 @@ its metrics, before those of @racket[eval-metric]. A file or bytes have only the
 trees, the kind of booster and the objective: give the other parameters again. Another
 @tt{booster} than the model's is an error; Python drops the earlier rounds without
 saying so. The data must have the model's feature names and number of features, and for
-the model of an estimator the missing marker of its fit; see
+the model of an estimator the missing marker of its fit, or a ranker's queries; see
 @secref["reference-estimators-save"]. Rounds are counted from 0 in callbacks
 and printed scores, and @racket[booster-eval-history] has those of this call.
 @racket[booster-best-iteration] counts the earlier rounds too; it is the earlier

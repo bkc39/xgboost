@@ -219,6 +219,23 @@
              ("the model is not a ranker" "objective: \"reg:squarederror\"")
              (booster->xgb-ranker-result (train-with "reg:squarederror"))))
 
+  (test-case "training goes on from a ranker only with its queries"
+    (define b (booster-of ranker))
+    (define (go-on data #:from [from b] #:labels [ys #f])
+      (train data #:labels ys #:rounds 2 #:from from))
+    (for* ([from (in-list (list* b (booster->model-bytes b) (copies b)))]
+           [data (in-list (list X (columns->table (columns X ids))))])
+      (refused read train
+               ("#:from is the model of a ranker, and raw data has no queries"
+                "(dmatrix X #:labels y #:group sizes)")
+               (go-on data #:labels grades #:from from)))
+    (define all-rounds
+      (xgb-ranker-fit X grades #:qid ids #:n-estimators 8 #:params '((max_depth . 2))))
+    (for ([matrix (in-list (list (dmatrix X #:labels grades #:group sizes)
+                                 (dmatrix X #:labels grades #:qid ids)))])
+      (define continued (booster->xgb-ranker-result (go-on matrix)))
+      (check-equal? (xgb-ranker-predict continued X-test) (xgb-ranker-predict all-rounds X-test))))
+
   (test-case "a ranker needs its queries once"
     (refused contract xgb-ranker-fit ("a ranker needs #:group or #:qid") (xgb-ranker-fit X grades))
     (define sentence "#:group and #:qid describe the same thing; give one")

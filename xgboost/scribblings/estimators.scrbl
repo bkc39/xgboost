@@ -430,7 +430,14 @@ Python loads the file too, and predicts the same. Its classes are the integers f
 it needs @tt{missing=} again.
 
 To go on from a model with an attribute, @racket[train] needs data with the same
-@racket[#:missing], and labels that are the numbers of the classes, from 0. What was missing
+@racket[#:missing], and labels that are the numbers of the classes, from 0. For a ranker it
+needs a DMatrix with the queries; raw data has none, and is an error:
+
+@racketblock[
+(train (dmatrix X #:labels y #:group sizes)
+       #:from (xgb-ranker-result-booster ranker))]
+
+What was missing
 for a DMatrix is not known: there the attribute stays, and is wrong if the DMatrix had
 another marker. Nor does Python change the attribute: after
 @racketidfont{set_attr(**other.attributes())} the model has the classes and the marker of
