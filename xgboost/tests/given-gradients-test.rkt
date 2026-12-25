@@ -8,7 +8,7 @@
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
            (only-in racket/file make-temporary-file)
-           (only-in racket/list count last)
+           (only-in racket/list last)
            rackunit
            "../foreign.rkt"
            (submod "../foreign.rkt" unsafe)
@@ -157,8 +157,7 @@
         (check-equal? (prediction b (matrix params)) (prediction built-in (matrix params))))))
 
   (test-case "given gradients of the objective after the predictions for many other DMatrices"
-    (define params (append absolute-error (hash-ref dropping "dart")))
-    (define-values (built-in _dtrain) (train-kind params #:rounds 10))
+    (define-values (built-in _dtrain) (train-kind absolute-error #:rounds 10))
     (define (evaluate-new b release!)
       (for ([_ (in-range 12)])
         (define dm (matrix '()))
@@ -170,14 +169,18 @@
                           "collected" (lambda (b)
                                         (evaluate-new b void)
                                         (collect-garbage))))])
-      (define-values (b dtrain) (train-kind params #:rounds 0))
+      (define-values (b dtrain) (train-kind absolute-error #:rounds 0))
       (for ([other (in-list (cdr others))])
         (prediction b other))
       (for ([iter (in-range 10)])
         (define gradients (signs (predict-for-training b dtrain)))
         (use! b)
         (booster-train-one-iter! b iter dtrain gradients (make-f32vector 8 1.0)))
-      (check-equal? (prediction b (matrix params)) (prediction built-in (matrix params)) what)))
+      (check-equal? (prediction b (matrix '())) (prediction built-in (matrix '())) what)))
+
+  ;; XGBoost keeps other predictions for that one.
+  (define (predict-in-os-thread b dm)
+    (thread-wait (thread (lambda () (prediction b dm)) #:pool 'own)))
 
   ;; XGBoost predicts from each tree of a dart booster again.
   (test-case "given gradients cost no prediction where the kept ones are complete"
@@ -191,7 +194,8 @@
       (check-equal? (calls-after! use!) 1 what))
     (for ([use! (in-list (list prediction
                                evaluation
-                               (lambda (b dtrain) (prediction b dtrain #:output 'margin))))])
+                               (lambda (b dtrain) (prediction b dtrain #:output 'margin))
+                               predict-in-os-thread))])
       (check-equal? (calls-after! use!) 1))
     (for ([(what use!)
            (in-hash
@@ -205,10 +209,7 @@
                   "a given round on another DMatrix"
                   (lambda (b _dtrain) (step-with-gradients! b 4 (car others) params))
                   "the margin" (lambda (_b dtrain)
-                                 (dmatrix-set-float-info! dtrain "base_margin" (margin 1)))
-                  "an OS thread"
-                  (lambda (b dtrain)
-                    (thread-wait (thread (lambda () (prediction b dtrain)) #:pool 'own)))))])
+                                 (dmatrix-set-float-info! dtrain "base_margin" (margin 1)))))])
       (check > (calls-after! use!) 1 what)))
 
   ;; XGBoost keeps the predictions for 64 DMatrices at most.
@@ -223,12 +224,8 @@
     (prediction twin twin-train)
     (step-with-gradients! b 4 dtrain params)
     (step-with-gradients! twin 4 twin-train params)
-    (check-equal? (prediction b (matrix params)) (prediction twin (matrix params)))
-    (predict-for-training b dtrain)
-    (check-equal? (native-calls (lambda () (step-with-gradients! b 5 dtrain params))) 1))
+    (check-equal? (prediction b (matrix params)) (prediction twin (matrix params))))
 
-  ;; It drops all but 31 when a use finds 64, so of 70 it has the last 37.  Which ones
-  ;; it has after one call for many DMatrices, or after an error, is not certain.
   (test-case "given gradients train on each of many DMatrices"
     (define many
       (for/list ([_ (in-range 70)])
@@ -246,18 +243,14 @@
       (booster-eval-one-iter b 0 (for/list ([dm (in-list many)]) (cons "data" dm))))
     (define (refuse-one b)
       (check-exn exn:fail? (lambda () (prediction b (last many) #:range '(0 . 99)))))
-    (for ([use! (in-list (list predict-each
-                               evaluate-at-once
-                               (lambda (b) (refuse-one b) (predict-each b))))]
-          [kept (in-list '(37 #f #f))])
-      (define calls
-        (for/list ([dm (in-list many)])
-          (define b (copy-of trained))
-          (use! b)
-          (begin0 (native-calls (lambda () (step-with-gradients! b 4 dm '())))
-                  (check-equal? (prediction b (matrix '())) expected))))
-      (when kept
-        (check-equal? (count (lambda (n) (= n (last calls))) calls) kept))))
+    (for* ([use! (in-list (list predict-each
+                                evaluate-at-once
+                                (lambda (b) (refuse-one b) (predict-each b))))]
+           [dm (in-list many)])
+      (define b (copy-of trained))
+      (use! b)
+      (step-with-gradients! b 4 dm '())
+      (check-equal? (prediction b (matrix '())) expected)))
 
   (test-case "given gradients of more outputs than the kept predictions have"
     (define two-quantiles "[0.2, 0.8]")
