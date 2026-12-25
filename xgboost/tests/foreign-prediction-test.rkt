@@ -40,8 +40,8 @@
           "gbtree of 2 trees a round" '(("num_parallel_tree" . "2") ("subsample" . "0.7"))
           "gbtree of multi-output trees" `(("multi_strategy" . "multi_output_tree")
                                            ,@three-classes)
-          "dart" `(,@dart ,@dropping)
-          "dart of 3 classes" `(,@dart ,@dropping ,@three-classes)))
+          "dart" (append dart dropping)
+          "dart of 3 classes" (append dart dropping three-classes)))
 
   (define (check-near got want tolerance)
     (match-define (list values shape) got)
@@ -117,10 +117,10 @@
       (for* ([output (in-list '(value margin))]
              [range (in-list '((0 . 0) (0 . 1) (0 . 4) (1 . 3) (3 . 4) (2 . 0)))]
              [(layout predict) (in-hash in-place)])
-        (define (in-place-prediction margin)
+        (define (in-place-prediction base-margin)
           (prediction-as f32vector->list
                          (predict b #:output output #:iteration-range range
-                                  #:base-margin margin)))
+                                  #:base-margin base-margin)))
         (define (matrix-prediction dm)
           (prediction-as f32vector->list
                          (booster-predict b dm #:output output #:iteration-range range)))

@@ -52,7 +52,8 @@
     (check-not-equal? (predict binary rows) (predict short rows)))
 
   (test-case "an #:iteration-end that the model cannot use is refused"
-    (define linear (train rows #:labels ys #:rounds 5 #:params '((booster . "gblinear") (verbosity . 0))))
+    (define linear
+      (train rows #:labels ys #:rounds 5 #:params '((booster . "gblinear") (verbosity . 0))))
     (check-equal? (predict linear rows #:iteration-end 5) (predict linear rows))
     (check-exn #rx"iteration range [(]0, 2[)] leaves out some of the 5 rounds"
                (lambda () (predict linear rows #:iteration-end 2)))

@@ -42,8 +42,8 @@
     (call-with-trip-bytes trip-bytes thunk)
     (kill-thread collector))
 
-  (define-syntax-parse-rule (define-copy copy:id make:id length:id ->cpointer:id _element:id)
-    (define (copy v)
+  (define-syntax-parse-rule (define-copy copy:id make:id length:id ->cpointer:id _element:id) ;; noqa
+    (define (copy v) ;; noqa
       (define n (length v))
       (define new (make n))
       (memcpy (->cpointer new) (->cpointer v) n _element)

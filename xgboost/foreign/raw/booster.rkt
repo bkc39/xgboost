@@ -129,8 +129,8 @@
 ;; Every predict function takes the booster, the output, the first round and the
 ;; one after the last, its `input`s, and the vector for the predictions. rc=2:
 ;; that vector is smaller than the shape says, and untouched.
-(define-syntax-parse-rule (define-predict name:id c-name:id input ...)
-  (define-xgb name
+(define-syntax-parse-rule (define-predict name:id c-name:id input ...) ;; noqa
+  (define-xgb name ;; noqa
     (_fun _Booster _output _uint64 _uint64
           input ...
           (_uint64 = (f32vector-length buf))

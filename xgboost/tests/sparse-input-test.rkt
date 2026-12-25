@@ -7,9 +7,9 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
+           (only-in racket/contract/combinator exn:fail:contract:blame?)
            (only-in racket/math nan?)
            rackunit
-           (only-in racket/contract/combinator exn:fail:contract:blame?)
            (only-in "../foreign.rkt"
                     booster-predict-from-csr
                     dmatrix-create-from-csc
@@ -62,11 +62,10 @@
   (test-case "indices and values of different lengths violate the contract"
     (define-values (indptr indices data)
       (values (u64vector 0 1 2) (u32vector 0) (f32vector 1.0 2.0)))
-    (define (blames-this-module? who problem)
-      (lambda (e)
-        (and (exn:fail:contract:blame? e)
-             (regexp-match? (format "^~a: .*~a.*blaming: [^\n]*sparse-input-test" who problem)
-                            (exn-message e)))))
+    (define ((blames-this-module? who problem) e)
+      (and (exn:fail:contract:blame? e)
+           (regexp-match? (format "^~a: .*~a.*blaming: [^\n]*sparse-input-test" who problem)
+                          (exn-message e))))
     (for ([(who use) (in-hash (hash 'csr->dmatrix (lambda () (csr->dmatrix indptr indices data 2))
                                     'csc->dmatrix (lambda () (csc->dmatrix indptr indices data 2))
                                     'inplace-predict-csr
