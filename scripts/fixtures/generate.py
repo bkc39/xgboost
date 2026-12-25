@@ -104,6 +104,7 @@ CASES = [
             "min_child_weight": 3,
         },
         label=class_label,
+        extras=("dart-objective",),
     ),
     Case(
         name="multiclass-softmax",
@@ -344,6 +345,28 @@ def custom_objective(problem):
     )
 
 
+def softmax(margins, data):
+    exponentials = np.exp(margins.astype(np.float64))
+    probability = exponentials / exponentials.sum(axis=1, keepdims=True)
+    truth = np.eye(margins.shape[1])[data.get_label().astype(int)]
+    return probability - truth, 2 * probability * (1 - probability)
+
+
+DART = {"booster": "dart", "rate_drop": 0.4, "one_drop": 1}
+
+
+def dart_objective(problem):
+    dart = replace(problem, params={**problem.params, **DART})
+    model, scores = dart.train(ROUNDS, obj=softmax)
+    return (
+        "dart-objective",
+        param_field(DART),
+        ("rounds", ROUNDS),
+        ("history", *history(scores)),
+        ("predictions", ("eval", *model.predict(problem.deval).tolist())),
+    )
+
+
 def scheduler(rates):
     return xgb.callback.LearningRateScheduler(rates)
 
@@ -389,6 +412,7 @@ def continued_sampled(problem):
 EXTRAS = {
     "custom-metric": (custom_metric, {}, {}),
     "custom-objective": (custom_objective, {}, {"obj": logistic}),
+    "dart-objective": (dart_objective, DART, {"obj": softmax}),
     "learning-rates": (learning_rates, {}, {"callbacks": [scheduler(RATES)]}),
     "continued-sampled": (continued_sampled, SAMPLED, {"earlier_rounds": EARLIER_ROUNDS}),
 }

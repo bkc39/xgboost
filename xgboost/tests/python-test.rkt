@@ -238,6 +238,15 @@
            #:objective-fn logistic-loss #:metric-fn margin-range))
     (check-trained "binary with a custom objective" fixture 'custom-objective booster evals))
 
+  (test-case "a dart round of several classes drops trees once, as Python's does"
+    (define fixture (read-fixture "multiclass-softprob"))
+    (define evals (fixture->evals fixture))
+    (define booster
+      (fit fixture evals (fixture-value fixture 'dart-objective 'rounds)
+           #:objective-fn softmax-loss
+           #:params (fixture-params (fixture-ref fixture 'dart-objective))))
+    (check-trained "softprob with dart" fixture 'dart-objective booster evals))
+
   (test-case "scheduled learning rates give Python's scores and predictions"
     (define fixture (read-fixture "regression"))
     (define evals (fixture->evals fixture))

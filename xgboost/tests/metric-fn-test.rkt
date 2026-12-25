@@ -27,6 +27,20 @@
     (check-false (python-difference "dart" (dart-predictions #f) (dart-predictions squared-error)
                                     #:tolerance 1e-5)))
 
+  (test-case "with several classes, an objective function trains the built-in one's dart model"
+    (define fixture (read-fixture "multiclass-softprob"))
+    (define classes-evals (fixture->evals fixture))
+    (define (dart-predictions objective-fn)
+      (~> classes-evals
+          (dict-ref "train")
+          (train #:params (append (fixture-params fixture)
+                                  '((booster . "dart") (rate_drop . 0.4) (one_drop . 1)))
+                 #:rounds 8
+                 #:objective-fn objective-fn)
+          (predict (dict-ref classes-evals "eval"))))
+    (check-false (python-difference "dart" (dart-predictions #f) (dart-predictions softmax-loss)
+                                    #:tolerance 1e-5)))
+
   (define (check-metric-input fixture-name objective-fn output #:params [more-params '()])
     (define fixture (read-fixture fixture-name))
     (define evals (fixture->evals fixture))

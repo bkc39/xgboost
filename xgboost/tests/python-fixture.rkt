@@ -2,14 +2,14 @@
 
 ;; test-runtime first: it pins OpenMP before the FFI loads.
 (require "../private/test-runtime.rkt" ;; noqa
-         (only-in ffi/vector f32vector->list)
+         (only-in ffi/vector f32vector->list f32vector-length f32vector-ref)
          (only-in racket/format ~a)
          (only-in racket/list flatten)
          (only-in racket/match match match-lambda)
          (only-in racket/path path-has-extension?)
          racket/runtime-path
          (only-in threading ~>)
-         (only-in "../main.rkt" dmatrix dmatrix-label dmatrix-weight))
+         (only-in "../main.rkt" dmatrix dmatrix-label dmatrix-rows dmatrix-weight))
 
 (provide fixture->evals
          fixture-names
@@ -19,7 +19,8 @@
          fixture-weights
          logistic-loss
          python-difference
-         read-fixture)
+         read-fixture
+         softmax-loss)
 
 (define-runtime-path fixtures "python")
 
@@ -64,6 +65,18 @@
     (define probability (/ 1.0 (+ 1.0 (exp (- margin)))))
     (values (* weight (- probability label))
             (* weight probability (- 1.0 probability)))))
+
+(define (softmax-loss margins dm)
+  (define classes (quotient (f32vector-length margins) (dmatrix-rows dm)))
+  (define (exponential row class)
+    (exp (f32vector-ref margins (+ (* row classes) class))))
+  (for*/lists (_gradient _hessian)
+              ([(label row) (in-indexed (dmatrix-label dm))]
+               [total (in-value (for/sum ([class (in-range classes)]) (exponential row class)))]
+               [class (in-range classes)])
+    (define probability (/ (exponential row class) total))
+    (values (- probability (if (= class label) 1.0 0.0))
+            (* 2.0 probability (- 1.0 probability)))))
 
 (define (matches? expected actual tolerance)
   (or (eqv? expected actual)
