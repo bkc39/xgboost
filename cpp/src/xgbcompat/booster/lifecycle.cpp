@@ -86,6 +86,9 @@ xgb_booster_t xgb_booster_slice(xgb_booster_t handle, int begin_layer,
     xgbcompat::check(XGBoosterSlice(static_cast<BoosterHandle>(handle),
                                     begin_layer, end_layer, step, &out),
                      "XGBoosterSlice");
+    // A copied multi-output tree reads the parameters of the tree it was
+    // copied from until a reset loads it again.
+    xgbcompat::check(XGBoosterReset(out), "XGBoosterReset");
     return static_cast<xgb_booster_t>(out);
   } catch (const std::exception&) {
     if (out)
