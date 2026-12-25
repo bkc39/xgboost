@@ -176,8 +176,8 @@
                       #:format [fmt #f]
                       #:silent? [silent? #t])
   (define base
-    (cond [(path? uri-or-path) (path->string uri-or-path)]
-          [else uri-or-path]))
+    (cond [(and (string? uri-or-path) (regexp-match? #rx"://" uri-or-path)) uri-or-path]
+          [else (path->string (path->complete-path uri-or-path))]))
   (define uri (if fmt (format "~a?format=~a" base fmt) base))
   (define cfg
     (format "{\"uri\":~s,\"silent\":~a}" uri (if silent? 1 0)))
@@ -193,7 +193,7 @@
   (foreign:dmatrix-slice dm indices #:allow-groups? allow-groups?))
 
 (define (dmatrix-save-binary! dm path #:silent? [silent? #t])
-  (foreign:dmatrix-save-binary! dm path #:silent? silent?))
+  (foreign:dmatrix-save-binary! dm (path->complete-path path) #:silent? silent?))
 
 (define-syntax-parse-rule (define-float-setter name:id field:str accept:expr) ;; noqa
   (define (name dm xs) ;; noqa

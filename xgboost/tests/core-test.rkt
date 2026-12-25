@@ -197,6 +197,24 @@
         (check-equal? (dmatrix-cols dm) 3))
       (lambda () (when (file-exists? tmp) (delete-file tmp)))))
 
+  (test-case "the files of a DMatrix are found from the current directory"
+    (define dir (make-temporary-directory))
+    (dynamic-wind
+      void
+      (lambda ()
+        (parameterize ([current-directory dir])
+          (dmatrix-save-binary! (dmatrix '((1.0) (2.0) (3.0))) "rows.dmatrix")
+          (check-true (file-exists? (build-path dir "rows.dmatrix")))
+          (with-output-to-file "rows.txt" (lambda () (displayln "1 0:7")))
+          (check-equal? (map dmatrix-rows (list (uri->dmatrix "rows.dmatrix")
+                                                (uri->dmatrix (string->path "rows.dmatrix"))
+                                                (uri->dmatrix "rows.txt" #:format "libsvm")
+                                                (uri->dmatrix "rows.txt?format=libsvm")))
+                        '(3 3 1 1))
+          (check-exn #rx"unknown filesystem protocol nothing://"
+                     (lambda () (uri->dmatrix "nothing://a/rows.txt" #:format "libsvm")))))
+      (lambda () (delete-directory/files dir))))
+
   (test-case "dmatrix metadata: named info and feature info round-trip"
     (define dm (dmatrix '((1.0 2.0) (3.0 4.0))))
     (dmatrix-set-label! dm '(0.25 0.75))

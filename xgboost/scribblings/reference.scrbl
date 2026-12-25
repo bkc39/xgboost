@@ -318,7 +318,9 @@ the keywords of @racket[csr->dmatrix].
                        [#:format format (or/c #f "libsvm" "csv") #f]
                        [#:silent? silent? any/c #t])
          dmatrix?]{
-Loads a DMatrix from a file path or XGBoost URI. When @racket[#:format] is a
+Loads a DMatrix from a file, or from a URI such as @racket["s3://bucket/days.csv"] if the
+XGBoost library was built for that. A relative path is completed with
+@racket[current-directory]. When @racket[#:format] is a
 string, it is appended as a query parameter (for example, libsvm-format
 files load as @racket[#:format "libsvm"]).
 }
