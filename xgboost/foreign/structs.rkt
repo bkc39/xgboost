@@ -18,10 +18,10 @@
 ;;             in a struct field pins their lifetime to ours, no global
 ;;             retention table required.  `widths` has the number of values for a
 ;;             row by output.  The rest is for booster/kept-predictions.rkt:
-;;             `uses` has the last use of each DMatrix, which it keeps weakly;
-;;             `entries` has a box of what XGBoost keeps predictions for;
-;;             `model` and `params` count their changes; `rounds?` is #t if there
-;;             are rounds for certain.
+;;             `entries` has what XGBoost may keep predictions for, and `uses` the
+;;             same by DMatrix, which it keeps weakly, and OS thread; `version`
+;;             counts what ends complete predictions, and `params` the changes of
+;;             parameters.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -83,10 +83,10 @@
     (xgb-check 'dmatrix-free!
                (xgb-dmatrix-free/raw h))))
 
-(struct booster-impl (handle cache uses widths entries
-                             [model #:mutable]
-                             [params #:mutable]
-                             [rounds? #:auto #:mutable])
+(struct booster-impl (handle cache uses widths
+                             [entries #:mutable]
+                             [version #:mutable]
+                             [params #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -97,7 +97,7 @@
   (and (booster-impl? v) (Booster? v)))
 
 (define (wrap-booster h cache)
-  (booster-impl h cache (make-weak-hasheq) (make-hasheq) (box '()) 0 0))
+  (booster-impl h cache (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0))
 
 (define booster-handle booster-impl-handle)
 (define booster-cache booster-impl-cache)
