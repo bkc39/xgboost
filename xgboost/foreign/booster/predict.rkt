@@ -14,7 +14,7 @@
          (only-in "../dmatrix/ops.rkt" dmatrix-nrow)
          "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" end-use! follow-margin! part-used! start-use!)
+         (only-in "kept-predictions.rkt" follow-margin! use-predictions!)
          (only-in "output-widths.rkt" keep-output-width! learn-output-width! output-width))
 
 (provide booster-predict
@@ -64,23 +64,21 @@
   (define rows (dmatrix-nrow dmat))
   (define ((raw drop-trees?) buf)
     (xgb-booster-predict/raw h output begin end dmat drop-trees? buf))
+  (follow-margin! who h dmat)
   (cond
     ;; XGBoost keeps these only.  Of these only, a dart booster drops trees, and
     ;; draws them again in each call.
     [(memq output '(value margin))
-     (define all? (equal? iteration-range all-rounds))
-     (define use (start-use! who h dmat))
-     (define ((raw-use drop-trees?) buf)
-       (begin0 ((raw drop-trees?) buf)
-               (unless all?
-                 (part-used! h dmat))))
-     (define-values (predictions shape)
-       (copy-prediction-result who h output rows (raw-use training?)
-                               #:untrained (and training? (raw-use #f))))
-     (end-use! use (and all? (output-width h output)))
-     (values predictions shape)]
+     (define (size _status shape dim)
+       (apply * (prediction-shape shape dim)))
+     (define ((use drop-trees?) buf)
+       (use-predictions! h
+                         (list dmat)
+                         (lambda () ((raw drop-trees?) buf))
+                         (and (equal? iteration-range all-rounds) size)))
+     (copy-prediction-result who h output rows (use training?)
+                             #:untrained (and training? (use #f)))]
     [else
-     (follow-margin! who h dmat)
      (copy-prediction-result who h output rows (raw training?))]))
 
 (define (booster-predict-from-dense h data nrow ncol

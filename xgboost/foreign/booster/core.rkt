@@ -9,12 +9,12 @@
          "../structs.rkt"
          (only-in "kept-predictions.rkt"
                   change-params!
-                  complete-predictions!
-                  end-use!
-                  keep-cache!
+                  create-booster
+                  follow-margin!
                   replace-model!
-                  start-use!
-                  train!))
+                  train!
+                  train-with-gradients!
+                  use-predictions!))
 
 (provide booster-create
          booster-reset!
@@ -32,12 +32,9 @@
 ;; booster struct's cache field pins those DMatrices alive for the booster's
 ;; lifetime; no out-of-band retention table is needed.
 (define (booster-create [cache '()])
-  (define b
-    (wrap-booster (xgb-handle 'booster-create
-                              (xgb-booster-create/raw (map dmatrix-handle cache)))
-                  cache))
-  (keep-cache! b)
-  b)
+  (define handles (map dmatrix-handle cache))
+  (xgb-handle 'booster-create
+              (create-booster cache (lambda () (xgb-booster-create/raw handles)))))
 
 (define (booster-reset! b)
   (xgb-check 'booster-reset! (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
@@ -58,15 +55,13 @@
   (define (raw)
     (xgb-booster-set-param/raw h key value))
   (xgb-check 'booster-set-param!
-             (if (member key '("eta" "learning_rate"))
-                 (raw)
-                 (change-params! h raw))))
+             (change-params! h raw #:outputs? (not (member key '("eta" "learning_rate"))))))
 
 (define (booster-update-one-iter! h iter dtrain)
-  (define use (start-use! 'booster-update-one-iter! h dtrain))
-  (xgb-check 'booster-update-one-iter!
-             (train! h (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
-  (end-use! use #f))
+  (define (raw)
+    (train! h (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
+  (follow-margin! 'booster-update-one-iter! h dtrain)
+  (xgb-check 'booster-update-one-iter! (use-predictions! h (list dtrain) raw)))
 
 (define (booster-train-one-iter! h iter dtrain grad hess)
   (unless (= (f32vector-length grad) (f32vector-length hess))
@@ -75,11 +70,9 @@
            (f32vector-length grad)
            (f32vector-length hess)))
   (define-values (nrow n-outputs) (gradient-shape (f32vector-length grad) (dmatrix-rows dtrain)))
-  (complete-predictions! 'booster-train-one-iter! h dtrain n-outputs)
-  (xgb-check 'booster-train-one-iter!
-             (train! h
-                     (lambda ()
-                       (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs)))))
+  (define (raw)
+    (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs))
+  (train-with-gradients! 'booster-train-one-iter! h dtrain n-outputs raw))
 
 (define (gradient-shape len rows)
   (cond
