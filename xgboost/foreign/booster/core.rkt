@@ -10,6 +10,8 @@
          (only-in "kept-predictions.rkt"
                   change-params!
                   complete-predictions!
+                  end-use!
+                  keep-cache!
                   replace-model!
                   start-use!
                   train!))
@@ -30,9 +32,12 @@
 ;; booster struct's cache field pins those DMatrices alive for the booster's
 ;; lifetime; no out-of-band retention table is needed.
 (define (booster-create [cache '()])
-  (wrap-booster (xgb-handle 'booster-create
-                            (xgb-booster-create/raw (map dmatrix-handle cache)))
-                cache))
+  (define b
+    (wrap-booster (xgb-handle 'booster-create
+                              (xgb-booster-create/raw (map dmatrix-handle cache)))
+                  cache))
+  (keep-cache! b)
+  b)
 
 (define (booster-reset! b)
   (xgb-check 'booster-reset! (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
@@ -58,9 +63,10 @@
                  (change-params! h raw))))
 
 (define (booster-update-one-iter! h iter dtrain)
-  (start-use! 'booster-update-one-iter! h dtrain)
+  (define use (start-use! 'booster-update-one-iter! h dtrain))
   (xgb-check 'booster-update-one-iter!
-             (train! h (lambda () (xgb-booster-update-one-iter/raw h iter dtrain)))))
+             (train! h (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
+  (end-use! use #f))
 
 (define (booster-train-one-iter! h iter dtrain grad hess)
   (unless (= (f32vector-length grad) (f32vector-length hess))
@@ -68,15 +74,15 @@
            "gradient length ~a does not match Hessian length ~a"
            (f32vector-length grad)
            (f32vector-length hess)))
-  (complete-predictions! 'booster-train-one-iter! h dtrain)
   (define-values (nrow n-outputs) (gradient-shape (f32vector-length grad) (dmatrix-rows dtrain)))
+  (complete-predictions! 'booster-train-one-iter! h dtrain n-outputs)
   (xgb-check 'booster-train-one-iter!
              (train! h
                      (lambda ()
                        (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs)))))
 
-;; XGBoost refuses the shape of a length that is not a multiple of the rows.
 (define (gradient-shape len rows)
-  (if (and (positive? rows) (positive? len) (zero? (remainder len rows)))
-      (values rows (quotient len rows))
-      (values len 1)))
+  (cond
+    [(zero? rows) (values len 1)]
+    [(and (positive? len) (zero? (remainder len rows))) (values rows (quotient len rows))]
+    [else (error 'booster-train-one-iter! "gradient length ~a does not fit ~a rows" len rows)]))
