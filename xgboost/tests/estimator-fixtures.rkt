@@ -6,7 +6,7 @@
 (require "../private/test-runtime.rkt" ;; noqa
          (only-in racket/dict dict-keys dict-ref in-dict in-dict-values keyword-apply/dict)
          (only-in racket/list flatten remove-duplicates)
-         (only-in racket/match match match-define)
+         (only-in racket/match match match-define struct*)
          (only-in racket/string string-replace)
          rackunit
          (only-in threading ~>)
@@ -66,11 +66,6 @@
 (define (classifier? estimator)
   (and (member estimator '("XGBClassifier" "XGBRFClassifier")) #t))
 
-(define (field-or-false fields key)
-  (match (assq key fields)
-    [(cons _ values) values]
-    [#f #f]))
-
 (define (classes-in estimator labels)
   (and (classifier? estimator)
        (~> labels remove-duplicates (sort <))))
@@ -99,14 +94,14 @@
   (define evals (fixture-ref fixture 'evals))
   (define (for-each-set key)
     (for/list ([fields (in-dict-values evals)])
-      (field-or-false fields key)))
+      (dict-ref fields key #f)))
   (define training (fixture-ref fixture 'train))
   (define queries
     (cond
-      [(field-or-false training 'group)
+      [(dict-ref training 'group #f)
        => (lambda (group)
             (list (cons '#:eval-group (for-each-set 'group)) (cons '#:group group)))]
-      [(field-or-false training 'qid)
+      [(dict-ref training 'qid #f)
        => (lambda (qid)
             (list (cons '#:eval-qid (for-each-set 'qid)) (cons '#:qid qid)))]
       [else '()]))
@@ -138,10 +133,11 @@
                   (predict-rows (fixture-rows fixture set)))))
 
 (define (check-results name fixture result)
-  (match-define (counterpart _ _ _ predict-rows importances booster-of)
+  (match-define (struct* counterpart
+                         ([predict predict-rows] [importances importances] [booster booster-of]))
     (counterpart-of (estimator-name fixture)))
   (define booster (booster-of result))
-  (define best (field-or-false fixture 'best-iteration))
+  (define best (dict-ref fixture 'best-iteration #f))
   (check-sets name fixture 'predictions (lambda (rows) (predict-rows result rows)))
   (when (assq 'probabilities fixture)
     (check-sets name fixture 'probabilities
@@ -214,7 +210,8 @@
 ;; Without hyperparameters `estimator` sends what Python sends, and trains as many rounds.
 ;; name: that of its entry in estimator-defaults.rktd.
 (define (check-defaults name estimator #:queries [queries '()])
-  (match-define (counterpart fit-rows params _ _ _ booster-of) (counterpart-of estimator))
+  (match-define (struct* counterpart ([fit fit-rows] [params params] [booster booster-of]))
+    (counterpart-of estimator))
   (define expected (fixture-ref (read-fixture "other/estimator-defaults") name))
   (define labels (fixture-ref expected 'labels))
   (test-case (format "~a: the defaults are Python's" name)

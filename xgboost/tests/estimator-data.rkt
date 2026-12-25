@@ -19,6 +19,7 @@
          classes
          copies
          labels
+         mark
          numbers
          numbers-test
          predict-with
@@ -54,6 +55,11 @@
   (define renamed (map cons classes names))
   (for/list ([label (in-list labels)])
     (dict-ref renamed label)))
+
+;; `rows` with `marker` where a value is missing.
+(define (mark rows marker)
+  (for/list ([row (in-list rows)])
+    (for/list ([x (in-list row)]) (if (eqv? x +nan.0) marker x))))
 
 ;; Few rounds, and no output.
 (define quiet '((n_estimators . 6) (max_depth . 2) (verbosity . 0)))

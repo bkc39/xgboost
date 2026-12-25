@@ -21,10 +21,6 @@
 
   (define key "xgboost-rkt:estimator")
 
-  (define (mark rows marker)
-    (for/list ([row (in-list rows)])
-      (for/list ([x (in-list row)]) (if (eqv? x +nan.0) marker x))))
-
   (test-case "the missing marker of a fit is that of its predictions, also when it is loaded"
     (define plain (xgb-regressor-fit X numbers #:params quiet))
     (define marked (xgb-regressor-fit (mark X -999) numbers #:missing -999 #:params quiet

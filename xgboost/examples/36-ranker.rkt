@@ -47,7 +47,7 @@ is held out:
     (dataset-table '("grade" "month" "day" "sun" "wind" "temperature")
                    (apply map list some-days)))
   (define-values (august others)
-    (partition (lambda (day) (= (second day) 8)) days))
+    (partition (match-lambda [(list* _ month _) (= month 8)]) days))
   (define test (days->table august))]
 
 @bold{Training.} The column @tt{month} says which days belong together. It is then not a
@@ -67,17 +67,17 @@ one, and its day with the highest score comes first:
 
 @chunk[<r36-predict>
   (match-define (list scores) (xgb-ranker-predict fit test #:qid "month"))
-  (define scored (map cons scores august))
-  (define ranked (map cdr (sort scored > #:key car)))]
+  (match-define (list (cons _ ranked) ...) (sort (map cons scores august) > #:key car))]
 
 @bold{Scoring.} NDCG is 1 for the best order. It counts a day less the later it comes:
 
 @chunk[<r36-ndcg>
   (define (gain order)
     (for/sum ([day (in-list order)] [place (in-naturals 2)])
-      (/ (sub1 (expt 2 (first day))) (log place 2))))
+      (match-define (cons level _) day)
+      (/ (sub1 (expt 2 level)) (log place 2))))
   (define (ndcg order)
-    (/ (gain order) (gain (sort order > #:key first))))]
+    (/ (gain order) (gain (sort order > #:key car))))]
 
 @chunk[<r36-run>
 (define (run-example)
@@ -85,8 +85,9 @@ one, and its day with the highest score comes first:
   <r36-train>
   <r36-predict>
   <r36-ndcg>
-  (hash 'worst-days (map third (take ranked 5))
-        'grades (map first (take ranked 5))
+  (match-define (list (list* levels _ day-numbers _) ...) (take ranked 5))
+  (hash 'worst-days day-numbers
+        'grades levels
         'ndcg (ndcg ranked)
         'ndcg-by-date (ndcg august)))]
 

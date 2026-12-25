@@ -8,8 +8,10 @@
            (only-in racket/dict in-dict)
            (only-in racket/list add-between append* make-list rest)
            (only-in racket/match match-define)
+           (only-in racket/math exact-floor)
            (only-in racket/port with-output-to-string)
            rackunit
+           (only-in threading ~>)
            "../main.rkt"
            (only-in "categorical-table.rkt" columns->dataframe columns->table toy toy-labels)
            "estimator-data.rkt"
@@ -30,7 +32,7 @@
   (define ids-test (sizes->ids sizes-test))
 
   (define (number->grade number)
-    (min 3 (max 0 (inexact->exact (floor number)))))
+    (~> number exact-floor (max 0) (min 3)))
   (define grades (map number->grade numbers))
   (define grades-test (map number->grade numbers-test))
 
@@ -182,12 +184,9 @@
     (check-equal? (xgb-ranker-result-n-features-in ranker) 3))
 
   (test-case "a loaded ranker has its scores and its missing marker"
-    (define (mark rows)
-      (for/list ([row (in-list rows)])
-        (map (lambda (x) (if (eqv? x +nan.0) -999 x)) row)))
     (define marked
-      (xgb-ranker-fit (mark X) grades #:qid ids #:missing -999 #:params quiet))
-    (for ([(fitted data) (in-dict (list (cons ranker X-test) (cons marked (mark X-test))))])
+      (xgb-ranker-fit (mark X -999) grades #:qid ids #:missing -999 #:params quiet))
+    (for ([(fitted data) (in-dict (list (cons ranker X-test) (cons marked (mark X-test -999))))])
       (check-equal? (xgb-ranker-predict fitted data) scores)
       (for ([copy (in-list (copies (booster-of fitted)))])
         (define loaded (booster->xgb-ranker-result copy))

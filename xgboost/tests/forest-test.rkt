@@ -7,6 +7,8 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in racket/dict in-dict)
+           (only-in racket/function negate)
+           (only-in racket/list count)
            (only-in racket/match match-define)
            rackunit
            "../main.rkt"
@@ -96,8 +98,7 @@
     (match-define `(("validation_0" ("merror" ,error)))
       (booster-eval-history (booster-of scored)))
     (define wrong
-      (for/sum ([predicted (in-list (xgb-classifier-predict scored X))] [label (in-list labels)])
-        (if (equal? predicted label) 0 1)))
+      (count (negate equal?) (xgb-classifier-predict scored X) labels))
     (check-= error (/ wrong 90) 1e-6))
 
   (test-case "a loaded forest is a regressor or a classifier"

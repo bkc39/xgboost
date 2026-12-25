@@ -87,7 +87,7 @@ and asserting a high held-out nDCG.
 @section{A ranker from a table}
 
 @racket[xgb-ranker-fit] does all this from a table that has the relevance and the query of
-each row as columns. Rows of a query are together, and the ids ascend:
+each row as columns:
 
 @racketblock[
 (define fit
@@ -98,12 +98,12 @@ each row as columns. Rows of a query are together, and the ids ascend:
                   #:early-stopping-rounds 10))
 ]
 
-@racket[xgb-ranker-predict] gives one score per row, or with the queries a list of scores
-for each. The place of the best document in each query is then:
+With the queries, the scores are divided by them. The place of the best document in each
+is then:
 
 @racketblock[
-(for/list ([scores (in-list (xgb-ranker-predict fit new-table #:qid "query"))])
-  (index-of scores (apply max scores)))
+(map (lambda (scores) (index-of scores (apply max scores)))
+     (xgb-ranker-predict fit new-table #:qid "query"))
 ]
 
 The @secref["ex-ranker"] example ranks the days of a month by the quality of their air.
