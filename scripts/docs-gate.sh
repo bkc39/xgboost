@@ -22,3 +22,7 @@ if [ -n "$warnings$badlinks" ]; then
   exit 1
 fi
 echo "Manual built without warnings: $doc"
+
+here=$(dirname "$0")
+racket "$here/run-readme.rkt" "$here/../README.md"
+echo "The programs of README.md run."
