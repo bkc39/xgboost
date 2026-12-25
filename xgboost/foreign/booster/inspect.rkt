@@ -10,7 +10,7 @@
          "../error.rkt"
          "../raw/booster.rkt"
          (only-in "../structs.rkt" booster-impl-line-capacity set-booster-impl-line-capacity!)
-         (only-in "kept-predictions.rkt" end-use! follow-margin! start-use!))
+         (only-in "kept-predictions.rkt" follow-margin! use-predictions!))
 
 (provide booster-set-attr!
          booster-delete-attr!
@@ -145,20 +145,16 @@
 ;; matching the format XGBoost prints during default training.
 (define (booster-eval-one-iter h iter eval-set)
   (match-define (list (cons names dmats) ...) eval-set) ;; noqa
-  ;; To follow a margin is a use too, so all of that comes before the uses in order.
-  (for ([dm (in-list dmats)])
-    (follow-margin! 'booster-eval-one-iter h dm))
-  (define uses
-    (for/list ([dm (in-list dmats)])
-      (start-use! 'booster-eval-one-iter h dm)))
   (define capacity (booster-impl-line-capacity h))
   (define buf (make-bytes capacity))
+  (define (evaluate)
+    (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf))
+  (for ([dm (in-list dmats)])
+    (follow-margin! 'booster-eval-one-iter h dm))
   (define-values (rc len)
     (xgb-probe 'booster-eval-one-iter
-               (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf)))
-  ;; The line does not tell the width.
-  (for ([use (in-list uses)])
-    (end-use! use 0))
+               ;; The line does not tell how many values the predictions are.
+               (use-predictions! h dmats evaluate (lambda (_status _len) #f))))
   (cond
     [(= rc xgb-ok) (bytes->string/utf-8 buf #f 0 len)]
     [else

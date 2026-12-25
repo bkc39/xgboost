@@ -535,6 +535,10 @@ Runs one XGBoost-built-in objective boosting round on @racket[dtrain].
 Runs one custom-objective boosting round using user-supplied gradient and
 Hessian vectors. Both vectors must have one entry per row of
 @racket[dtrain] (or per row times num-class for multiclass objectives).
+
+With the gradients of an objective that fits its leaves, such as
+@racket["reg:absoluteerror"], a @racket["dart"] booster can train otherwise than
+@racket[booster-update-one-iter!] while it uses 64 or more DMatrices.
 }
 
 @section{Booster Attributes and Configuration}
