@@ -144,8 +144,8 @@
       (define best (predict b X-test #:iteration-range 'best))
       (check-not-equal? best (predict b X-test))
       (check-equal? (predict-rows (make-result b) X-test) best))
-    (define (above limit)
-      (lambda (number) (if (> number limit) 1 0)))
+    (define ((above limit) number)
+      (if (> number limit) 1 0))
     (check-best "reg:squarederror" numbers numbers-test
                 booster->xgb-regressor-result xgb-regressor-predict)
     (check-best "rank:pairwise" (map (above 3) numbers) (map (above 3) numbers-test)
@@ -242,10 +242,9 @@
     (for ([marker (in-list '("#e1e999999999" "1e999999999" "-1.5e-999999999" "1/3e999999999"
                                              "#e1/3e-999999999"))])
       (define b (with-attribute (jsexpr->string (hash-set fields 'missing marker))))
-      (define read-model
-        (lambda ()
-          (with-handlers ([exn:fail:contract? void])
-            (booster->xgb-classifier-result b))))
+      (define (read-model)
+        (with-handlers ([exn:fail:contract? void])
+          (booster->xgb-classifier-result b)))
       (with-check-info (['marker marker])
         (check-not-false (within 20 read-model)))))
 

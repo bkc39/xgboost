@@ -67,7 +67,8 @@ one, and its day with the highest score comes first:
 
 @chunk[<r36-predict>
   (match-define (list scores) (xgb-ranker-predict fit test #:qid "month"))
-  (match-define (list (cons _ ranked) ...) (sort (map cons scores august) > #:key car))]
+  (define ranked
+    (map (match-lambda [(cons _ day) day]) (sort (map cons scores august) > #:key car)))]
 
 @bold{Scoring.} NDCG is 1 for the best order. It counts a day less the later it comes:
 
@@ -85,9 +86,9 @@ one, and its day with the highest score comes first:
   <r36-train>
   <r36-predict>
   <r36-ndcg>
-  (match-define (list (list* levels _ day-numbers _) ...) (take ranked 5))
-  (hash 'worst-days day-numbers
-        'grades levels
+  (define worst (take ranked 5))
+  (hash 'worst-days (map (match-lambda [(list* _ _ day-number _) day-number]) worst)
+        'grades (map (match-lambda [(cons level _) level]) worst)
         'ndcg (ndcg ranked)
         'ndcg-by-date (ndcg august)))]
 

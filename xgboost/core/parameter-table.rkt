@@ -205,5 +205,5 @@
 
 ;; Defines the function that gives the hash of the hyperparameters of `parameters`.
 (define-syntax-parse-rule (define-params name:id parameters:table-of-parameters) ;; noqa
-  (define-with-parameters parameters (name) hyperparameters
+  (define-with-parameters parameters (name) hyperparameters ;; noqa
     hyperparameters))

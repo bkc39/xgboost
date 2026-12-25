@@ -264,14 +264,14 @@
   ;; XGBoost would end the process.
   (define two-grades (map (lambda (grade) (quotient grade 2)) grades))
   (define with-empty-query (append sizes '(0)))
-  (define sentence "query 6 has no rows, and the objective \"rank:map\" cannot train with one")
+  (define no-empty-query "query 6 has no rows, and the objective \"rank:map\" cannot train with one")
 
   (test-case "a fit refuses a query without rows if its objective is \"rank:map\""
     (define (fit keywords)
       (keyword-apply/dict xgb-ranker-fit keywords (list X two-grades)
                           #:group with-empty-query #:n-estimators 2))
     (define (params-with key objective)
-      (cons '#:params (list (cons key objective))))
+      (list '#:params (cons key objective)))
     (for ([keywords (in-list
                      (list '((#:objective . "rank:map"))
                            '((#:objective . rank:map))
@@ -282,7 +282,7 @@
                            (list '(#:objective . "rank:map")
                                  (params-with 'objective "rank:ndcg"))))])
       (with-check-info (['keywords keywords])
-        (refused contract xgb-ranker-fit ("the #:group argument of" sentence) (fit keywords))))
+        (refused contract xgb-ranker-fit ("the #:group argument of" no-empty-query) (fit keywords))))
     (for ([keywords (in-list
                      (list '()
                            '((#:objective . "rank:pairwise"))
