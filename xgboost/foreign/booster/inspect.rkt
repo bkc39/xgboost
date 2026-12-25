@@ -148,7 +148,7 @@
                       dmats
                       (lambda () (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf))
                       ;; The line does not tell how many values they are.
-                      (lambda _ #f)))
+                      (lambda (_status _len) #f)))
   ;; Typical line is well under 256 chars even with several metrics; over-
   ;; allocate to avoid the resize round-trip in the common case.
   (define guess 512)
