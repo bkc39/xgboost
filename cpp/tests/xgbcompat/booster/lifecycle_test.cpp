@@ -160,6 +160,22 @@ TEST(XgbBoosterTest, ASliceHasAllThatXGBoostGivesIt) {
   }
 }
 
+TEST(XgbBoosterTest, ASliceThatEndsAtZeroHasTheRoundsUpToTheLast) {
+  for (const Kind& kind : {Kind{"gbtree", 1, 4}, kMultiOutputTrees,
+                           Kind{"dart", 1, 4, kDropTrees}}) {
+    SCOPED_TRACE(kind.booster);
+    const Model m(kind);
+    xgb_booster_t to_zero = xgb_booster_slice(m.booster, 1, 0, 1);
+    xgb_booster_t to_last = xgb_booster_slice(m.booster, 1, 4, 1);
+    ASSERT_NE(to_zero, nullptr) << xgb_last_error();
+    EXPECT_EQ(contents(to_zero, m), contents(to_last, m));
+    EXPECT_EQ(contents(to_zero, m).predictions[0],
+              predict(m, XGB_OUTPUT_VALUE, {1, 4}).values);
+    xgb_booster_free(to_zero);
+    xgb_booster_free(to_last);
+  }
+}
+
 TEST(XgbBoosterTest, ASliceOutlivesItsSource) {
   const Model reader(1);
   for (int i = 0; i < 20; ++i) {

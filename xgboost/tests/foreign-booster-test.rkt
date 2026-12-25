@@ -72,6 +72,15 @@
     (collect-garbage) (collect-garbage) (collect-garbage)
     (check-true #t))
 
+  (test-case "a slice that ends at 0 has the rounds up to the last"
+    (for ([params (in-list '(() (("booster" . "dart") ("rate_drop" . "0.5") ("one_drop" . "1"))))])
+      (define-values (b dtrain) (train-booster #:params params #:rounds 5))
+      (for ([begin-round (in-list '(0 2))])
+        (check-true (equal? (booster-save-model-to-bytes (booster-slice b begin-round 0))
+                            (booster-save-model-to-bytes (booster-slice b begin-round 5)))))
+      (check-equal? (f32vector->list (predicted (booster-predict (booster-slice b 0 0) dtrain)))
+                    (f32vector->list (predicted (booster-predict b dtrain))))))
+
   (test-case "a slice outlives its source"
     (define classes (f32vector 0.0 1.0 2.0 0.0 1.0 2.0 0.0 1.0))
     (define (train-multi-output)

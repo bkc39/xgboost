@@ -82,12 +82,19 @@ xgb_booster_t xgb_booster_slice(xgb_booster_t handle, int begin_layer,
     return nullptr;
   }
   BoosterHandle out = nullptr;
+  auto* const booster = static_cast<BoosterHandle>(handle);
   try {
-    xgbcompat::check(XGBoosterSlice(static_cast<BoosterHandle>(handle),
-                                    begin_layer, end_layer, step, &out),
-                     "XGBoosterSlice");
+    // XGBoost leaves the tree weights out of a dart slice that ends at 0.
+    if (end_layer == 0) {
+      xgbcompat::check(XGBoosterBoostedRounds(booster, &end_layer),
+                       "XGBoosterBoostedRounds");
+    }
+    xgbcompat::check(
+        XGBoosterSlice(booster, begin_layer, end_layer, step, &out),
+        "XGBoosterSlice");
     // A copied multi-output tree reads the parameters of the tree it was
-    // copied from until a reset loads it again.
+    // copied from until a reset loads it again.  Every slice is reset, as a
+    // model that was loaded does not say that its trees have several outputs.
     xgbcompat::check(XGBoosterReset(out), "XGBoosterReset");
     return static_cast<xgb_booster_t>(out);
   } catch (const std::exception&) {
