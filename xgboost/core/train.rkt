@@ -30,7 +30,8 @@
          (only-in "estimator-attribute.rkt" check-marker)
          "evaluation.rkt"
          "features.rkt"
-         "input.rkt")
+         "input.rkt"
+         (only-in "query-limits.rkt" check-queries))
 
 (provide as-dmatrix
          boost!
@@ -221,7 +222,10 @@
        (foreign:booster-train-one-iter! b round dtrain
                                         (derivatives who "the gradient" gradient)
                                         (derivatives who "the Hessian" hessian))]
-      [else (foreign:booster-update-one-iter! b round dtrain #:who who)]))
+      [else
+       (when (zero? round)
+         (check-queries who b dtrain))
+       (foreign:booster-update-one-iter! b round dtrain #:who who)]))
   (define output (if objective-fn 'margin 'value))
   (define (own-scores)
     (for/list ([(name dm) (in-dict named-sets)])
@@ -344,7 +348,9 @@
           #:from from))
 
 (define (booster-update-one-iter! b iter dtrain)
-  (adopt-features! (subject 'booster-update-one-iter! "dtrain" '()) b dtrain)
+  (define who 'booster-update-one-iter!)
+  (adopt-features! (subject who "dtrain" '()) b dtrain)
+  (check-queries who b dtrain)
   (foreign:booster-update-one-iter! b iter dtrain))
 
 (define (booster-train-one-iter! b iter dtrain gradient hessian)

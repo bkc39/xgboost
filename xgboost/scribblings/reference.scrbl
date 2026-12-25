@@ -225,7 +225,8 @@ named column is not a feature; @racket[columns] selects and orders the features.
 @racket[types]; see @secref["reference-categories"].
 
 Ranking data has @racket[group], the number of rows of each query, or
-@racket[qid], a non-decreasing query id per row, and then one weight per query.
+@racket[qid], a non-decreasing query id per row, and then one weight per query. The
+objective @racket["rank:map"] cannot train with a query that has no rows.
 @racket[base-margin] is the raw score to start from, such as the @racket['margin]
 prediction of another model.
 @racket[upper] is @racket[+inf.0] for a right-censored row.

@@ -3,8 +3,13 @@
 ;; The values are an immutable `hasheq` with every key of the table, and the other
 ;; parameters of #:params as symbols with "-".
 
-(require (for-syntax racket/base)
-         (only-in racket/contract/base contract-name flat-contract-predicate or/c)
+(require (for-syntax racket/base
+                     (only-in racket/syntax format-id))
+         (only-in racket/contract/base
+                  contract-name
+                  flat-contract-predicate
+                  or/c
+                  the-unsupplied-arg)
          (only-in racket/dict in-dict)
          (only-in racket/format ~a)
          (only-in racket/list group-by)
@@ -12,6 +17,7 @@
          (only-in racket/string string-replace)
          syntax/parse/define
          (only-in "booster.rkt" param-key->string params->pairs)
+         (only-in "input-contracts.rkt" given)
          (only-in "training-contracts.rkt" params-problem))
 
 (provide (for-syntax table-of-parameters)
@@ -20,6 +26,7 @@
          define-parameters
          define-params
          define-with-parameters
+         hyperparameter-of
          hyperparameter/c
          hyperparameters->params
          hyperparameters-problem)
@@ -62,6 +69,12 @@
             ([(key value) (in-dict keywords)]
              #:unless (eq? value unsupplied))
     (hash-set merged key value)))
+
+;; The value that a fit with these arguments has for `key`, or #f.
+(define (hyperparameter-of table key params [keyword-value the-unsupplied-arg])
+  (define keywords
+    (if (eq? keyword-value the-unsupplied-arg) '() (list (cons key keyword-value))))
+  (hash-ref (merge-hyperparameters table keywords (given params)) key #f))
 
 ;; The parameters that are sent to XGBoost, by their names there.
 (define (hyperparameters->params table hyperparameters)
@@ -120,23 +133,25 @@
       (ormap violation entries)))
 
 (begin-for-syntax
+  (define (key->keyword key)
+    (datum->syntax key (string->keyword (symbol->string (syntax-e key))) key))
+
   (struct estimator-table (value keys)
     #:property prop:procedure
     (lambda (self stx)
       (syntax-parse stx
         [_:id (estimator-table-value self)])))
 
-  (define ((renamed convert) key)
-    (datum->syntax key (convert (symbol->string (syntax-e key))) key))
-
-  ;; argument: an identifier spelled as the keyword, which `->i` puts into its messages.
+  ;; argument: an identifier spelled as the keyword, which `->i` puts into its messages. It
+  ;; has the scopes of the table's name, so that who writes that can refer to it.
   (define-syntax-class table-of-parameters
     #:attributes ([key 1] [keyword 1] [argument 1])
     (pattern (~var table (static estimator-table? "a table of hyperparameters"))
       #:with (key ...) (estimator-table-keys (attribute table.value))
-      #:with (keyword ...) (map (renamed string->keyword) (attribute key))
+      #:with (keyword ...) (map key->keyword (attribute key))
       #:with (argument ...)
-      (map (renamed (lambda (name) (string->symbol (string-append "#:" name)))) (attribute key)))))
+      (for/list ([key (in-list (attribute key))])
+        (format-id #'table "#:~a" key #:source key)))))
 
 (define-syntax-parse-rule (define-parameters [key:id default:expr contract:expr
                                                      (~or* #f name:id) (alias:id ...)] ...)

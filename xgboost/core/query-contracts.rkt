@@ -3,7 +3,7 @@
 ;; The contracts of queries, and of the weights of data that may have them.
 
 (require (only-in racket/format ~a)
-         (only-in racket/list remove-duplicates)
+         (only-in racket/list index-of remove-duplicates)
          (only-in "input-contracts.rkt"
                   agrees
                   count-problem
@@ -13,7 +13,8 @@
                   row-values-problem
                   source-X
                   source-rows)
-         (only-in "input.rkt" cells->list column-name? integer-cells numbers-length numbers?))
+         (only-in "input.rkt" cells->list column-name? integer-cells numbers-length numbers?)
+         (only-in "query-limits.rkt" needs-rows? no-empty-query))
 
 (provide eval-queries-agree
          group-problem
@@ -24,18 +25,21 @@
          weights-problem
          weights/c)
 
-(define (group-problem src v)
+;; objective: that of a training on these queries, or #f.
+(define (group-problem src v #:objective [objective #f])
   (define cells (and (ids? v) (integer-cells v #f)))
   (define sizes (and cells (cells->list cells)))
   (cond
     [(not (and sizes (andmap exact-nonnegative-integer? sizes)))
      "expected a sequence of group sizes, which are non-negative integers"]
-    [(memv (source-rows src) (list #f (apply + sizes))) #f]
-    [else (~a "the group sizes sum to " (apply + sizes) ", but there are "
-              (source-rows src) " rows")]))
+    [(not (memv (source-rows src) (list #f (apply + sizes))))
+     (~a "the group sizes sum to " (apply + sizes) ", but there are " (source-rows src) " rows")]
+    [(and objective (needs-rows? objective) (index-of sizes 0))
+     => (lambda (query) (~a "query " query " has no rows, and " no-empty-query))]
+    [else #f]))
 
-(define (group/c src)
-  (explained 'group/c (lambda (v) (and v (group-problem src v)))))
+(define (group/c src #:objective [objective #f])
+  (explained 'group/c (lambda (v) (and v (group-problem src v #:objective objective)))))
 
 (define (qid-problem src v)
   (row-values-problem src v #:valid? ids? #:optional? #f))

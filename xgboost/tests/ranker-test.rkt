@@ -5,7 +5,7 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in racket/dict in-dict)
+           (only-in racket/dict in-dict keyword-apply/dict)
            (only-in racket/list add-between append* make-list rest)
            (only-in racket/match match-define)
            (only-in racket/math exact-floor)
@@ -243,6 +243,64 @@
              (xgb-ranker-predict ranker X-test #:qid (reverse ids-test)))
     (refused contract xgb-ranker-predict ("the #:qid argument of" "\"query\"")
              (xgb-ranker-predict ranker X-test #:qid "query")))
+
+  ;; XGBoost would end the process.
+  (define two-grades (map (lambda (grade) (quotient grade 2)) grades))
+  (define with-empty-query (append sizes '(0)))
+  (define sentence "query 6 has no rows, and the objective \"rank:map\" cannot train with one")
+
+  (test-case "a fit refuses a query without rows if its objective is \"rank:map\""
+    (define (fit keywords)
+      (keyword-apply/dict xgb-ranker-fit keywords (list X two-grades)
+                          #:group with-empty-query #:n-estimators 2))
+    (define (params-with key objective)
+      (cons '#:params (list (cons key objective))))
+    (for ([keywords (in-list
+                     (list '((#:objective . "rank:map"))
+                           '((#:objective . rank:map))
+                           (list (params-with 'objective "rank:map"))
+                           (list (params-with "objective" 'rank:map))
+                           (list (params-with '#:objective "rank:map"))
+                           (list (cons '#:params (xgb-ranker-params #:objective "rank:map")))
+                           (list '(#:objective . "rank:map")
+                                 (params-with 'objective "rank:ndcg"))))])
+      (with-check-info (['keywords keywords])
+        (refused contract xgb-ranker-fit ("the #:group argument of" sentence) (fit keywords))))
+    (for ([keywords (in-list
+                     (list '()
+                           '((#:objective . "rank:pairwise"))
+                           (list '(#:objective . "rank:ndcg")
+                                 (params-with 'objective "rank:map"))))])
+      (check-pred xgb-ranker-result? (fit keywords))))
+
+  (test-case "an evaluation set of \"rank:map\" may have a query without rows"
+    (define (scores-with sizes-of-set)
+      (booster-eval-history
+       (booster-of
+        (xgb-ranker-fit X two-grades #:group sizes #:objective "rank:map" #:params quiet
+                        #:eval-set (list (cons X two-grades))
+                        #:eval-group (list sizes-of-set)))))
+    (match-define `(("validation_0" ("map@32" . ,scores))) (scores-with with-empty-query))
+    (check-equal? (length scores) 6))
+
+  (test-case "training on a DMatrix refuses a query without rows if the objective is \"rank:map\""
+    (define dm (dmatrix X #:labels two-grades #:group with-empty-query))
+    (define (params objective)
+      (list (cons 'objective objective) '(verbosity . 0)))
+    (define (check-refused-by who thunk #:query [query 6])
+      (check-refused 'read who (list "a query has no rows, and the objective \"rank:map\""
+                                     (format "query: ~a" query))
+                     thunk))
+    (check-refused-by 'train (lambda () (train dm #:params (params "rank:map") #:rounds 1)))
+    (check-refused-by 'train (lambda () (train dm #:objective "rank:map" #:rounds 1)))
+    (define of-map
+      (train (dmatrix X #:labels two-grades #:group sizes) #:params (params "rank:map") #:rounds 1))
+    (check-refused-by 'train (lambda () (train dm #:from of-map #:rounds 1)))
+    (check-refused-by 'booster-update-one-iter! (lambda () (booster-update-one-iter! of-map 1 dm)))
+    (check-refused-by 'cv
+                      #:query 2
+                      (lambda () (cv dm #:params (params "rank:map") #:rounds 1 #:folds 2)))
+    (check-equal? (booster-boosted-rounds (train dm #:params (params "rank:ndcg") #:rounds 1)) 1))
 
   (test-case "a weight for each query"
     (refused contract xgb-ranker-fit ("the #:sample-weight argument of" "90 values for 6 groups")

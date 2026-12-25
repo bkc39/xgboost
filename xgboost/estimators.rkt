@@ -36,7 +36,8 @@
                                             #:defaults ([early-stopping/c
                                                          #'(or/c #f exact-positive-integer?)]))
                                  (~optional (~seq #:queries
-                                                  (group:id qid:id eval-group:id eval-qid:id)))
+                                                  (group:id qid:id eval-group:id eval-qid:id)
+                                                  #:objective objective-argument:id))
                                  #:result result/c:expr)
   #:with (query ...) #'(~? (qid) ())
   #:with used #'(used-columns y |#:sample-weight| query ...)
@@ -49,7 +50,12 @@
          #:missing [|#:missing| missing/c]
          #:categorical [|#:categorical| (X |#:columns|) (categorical/c X |#:columns|)]
          #:unseen-category [|#:unseen-category| unseen-category/c]
-         (~? (~@ #:group [group (X |#:ncol|) (group/c (data-source X |#:ncol|))]
+         (~? (~@ #:group
+                 [group (X |#:ncol| objective-argument |#:params|)
+                        (group/c (data-source X |#:ncol|)
+                                 #:objective
+                                 (hyperparameter-of table 'objective |#:params|
+                                                    objective-argument))]
                  #:qid [qid (X |#:ncol|) (row-values/c (data-source X |#:ncol|) #:ids? #t)]))
          #:sample-weight
          [|#:sample-weight| (X |#:ncol| (~? (~@ group qid)))
@@ -160,6 +166,7 @@
           #:target regression-target/c
           #:eval-target number-target-problem
           #:queries (|#:group| |#:qid| |#:eval-group| |#:eval-qid|)
+          #:objective |#:objective|
           #:result xgb-ranker-result?)]
   [xgb-ranker-params (params/c xgb-ranker-params ranker-parameters)]
   [xgb-ranker-predict

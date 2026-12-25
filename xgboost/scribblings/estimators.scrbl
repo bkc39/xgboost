@@ -203,7 +203,8 @@ as ids that ascend; one of them is needed. @racket[qid] may be the name of a col
 
 @racket[y] is the relevance of each row: an integer from 0 to 31 for
 @racket["rank:ndcg"], and 0 or 1 for @racket["rank:map"]. @racket[sample-weight] has one
-weight per query.
+weight per query. A size in @racket[group] may be 0, but not for @racket["rank:map"], with
+which XGBoost would end the process.
 
 The queries of the evaluation sets are in @racket[eval-group] or @racket[eval-qid], one
 entry for each set, and their weights are one per query too. The scores are not printed,
@@ -493,6 +494,8 @@ its objective is a ranking one; only NaN is missing.}
   (list @elem{The @racket[#:qid] of a ranker may be any column.}
         @elem{It may be only a column with the name @tt{qid}.})
   (list "A ranker may give its scores by query." "It gives them by row.")
+  (list @elem{A query without rows is an error for @racket["rank:map"].}
+        "It ends the process.")
   (list @elem{@racket[#:params] may have @tt{eta} or @tt{lambda} for a forest.}
         "The default of the forest wins over them.")
   (list @elem{@tt{num_parallel_tree} is an error for a forest: @racket[#:n-estimators] is the
