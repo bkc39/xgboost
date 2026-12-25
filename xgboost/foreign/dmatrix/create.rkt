@@ -61,8 +61,8 @@
 
 ;; The shim is given one length, that of `data`, and checks the rest.
 (define (check-sparse-lengths who indices data)
-  (define-values (n-indices n-data)
-    (values (u32vector-length indices) (f32vector-length data)))
+  (define n-indices (u32vector-length indices))
+  (define n-data (f32vector-length data))
   (unless (= n-indices n-data)
     (raise-arguments-error
      who
