@@ -289,7 +289,7 @@
       (check-equal? (prediction b (matrix '())) (prediction twin (matrix '())))))
 
   (test-case "given gradients train on two DMatrices in turn"
-    (for ([(_kind params) (in-hash tree-kinds)])
+    (for ([params (in-hash-values tree-kinds)])
       (define-values (b one) (train-kind params))
       (define two (matrix params))
       (prediction b one)
