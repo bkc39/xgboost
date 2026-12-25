@@ -291,7 +291,7 @@
     (set-booster-impl-cache! b used))
   (define features (matrix-coding dtrain))
   (define (adopt-all!)
-    (adopt-features! s b dtrain)
+    (adopt-features! s b dtrain #:new? (not start))
     (for ([set-subject (in-list eval-subjects)]
           [dm (in-list eval-sets)])
       (check-evaluation-set set-subject features b dm)))

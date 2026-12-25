@@ -6,8 +6,10 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in racket/dict dict-keys dict-ref in-dict)
+           (only-in racket/list range)
            (only-in racket/match match-lambda)
            rackunit
+           (prefix-in foreign: "../foreign.rkt")
            "../main.rkt"
            "categorical-table.rkt"
            "python-fixture.rkt")
@@ -22,12 +24,13 @@
                           #:labels [labels toy-labels]
                           #:categorical [categorical #f]
                           #:unseen-category [unseen-category 'error]
+                          #:params [params '()]
                           #:callbacks [callbacks '()])
     (cv X
         #:labels (if (dmatrix? X) #f labels)
         #:categorical categorical
         #:unseen-category unseen-category
-        #:params small
+        #:params (append params small)
         #:rounds 3
         #:folds folds
         #:keep-models? #t
@@ -92,6 +95,25 @@
                     (for/list ([model (in-list (cv-result-models result))])
                       (predict model codes #:validate-features? #f
                                #:iteration-range (cons 0 rounds))))))
+
+  ;; XGBoost has one source of random numbers, and a booster seeds it when it is first
+  ;; configured, which in Python is its first round.
+  (test-case "sampled rows are those of boosters whose first round is their first use"
+    (define dtrain (dmatrix table #:labels toy-labels #:categorical #t))
+    (define boosters
+      (for/list ([test (in-list folds)])
+        (define part (dmatrix-slice dtrain (remove* test (range 12))))
+        (define b (foreign:booster-create (list part)))
+        (foreign:booster-set-feature-info! b "feature_type" '("c" "float"))
+        (for ([(key value) (in-dict (cons '(subsample . 0.5) small))])
+          (booster-set-param! b key value))
+        (cons b part)))
+    (for* ([round (in-range 3)] [(b part) (in-dict boosters)])
+      (foreign:booster-update-one-iter! b round part))
+    (define codes (columns->codes toy all-colors))
+    (define result (cross-validate table #:categorical #t #:params '((subsample . 0.5))))
+    (check-equal? (map (lambda (model) (predict model table)) (cv-result-models result))
+                  (map (lambda (b) (predict b codes)) (dict-keys boosters))))
 
   (test-case "the scores are those of Python for the pandas categoricals"
     (for ([name (in-list categorical-fixture-names)])

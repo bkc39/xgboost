@@ -54,6 +54,16 @@
     (check-equal? (booster-categories model) all-colors)
     (check-equal? (predict model table) (by-codes plain #:iteration-range '(0 . 2))))
 
+  (test-case "a hook that trains another model does not change the rows that are sampled"
+    (define params (cons '(subsample . 0.5) small))
+    (define (fit-sampled . callbacks)
+      (train table #:labels toy-labels #:categorical #t #:params params #:rounds 3
+             #:callbacks callbacks))
+    (define (train-another _model)
+      (void (train codes #:labels toy-labels #:params params #:rounds 1)))
+    (check-equal? (predict (fit-sampled (training-callback #:before-training train-another)) table)
+                  (predict (fit-sampled) table)))
+
   (test-case "callbacks: a schedule, the best rounds, and a checkpoint to go on from"
     (call-with-temporary-directory
      (lambda (dir)

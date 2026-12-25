@@ -97,15 +97,19 @@
     [else (void)]))
 
 ;; The types and categories are those of the first data that it trains on. A model with
-;; rounds that does not know its types was trained on numbers.
-(define (adopt-features! s b dm)
+;; rounds that does not know its types was trained on numbers. To ask for the rounds
+;; configures a booster, which seeds the random numbers that all of them share; one that
+;; is `new?` has none.
+(define (adopt-features! s b dm #:new? [new? #f])
   (define who (subject-who s))
   (unless (zero? (foreign:dmatrix-rows dm))
     (define types (foreign:dmatrix-get-feature-info dm "feature_type"))
     (define adopts-types?
       (and (pair? types)
            (null? (foreign:booster-get-feature-info b "feature_type"))
-           (or (null? (types->codes types)) (zero? (booster-boosted-rounds b #:who who)))))
+           (or new?
+               (null? (types->codes types))
+               (zero? (booster-boosted-rounds b #:who who)))))
     (adopt-names! s b dm)
     (cond
       [adopts-types?
