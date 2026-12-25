@@ -149,7 +149,9 @@ TEST(XgbBoosterTest, ASliceHasAllThatXGBoostGivesIt) {
         EXPECT_EQ(expected.predictions[0],
                   predict(m, XGB_OUTPUT_VALUE, {1, 3}).values);
       }
+      // Otherwise the two draw their dropped trees from one generator in turn.
       for (const auto booster : {theirs, ours}) {
+        ASSERT_EQ(xgb_booster_set_param(booster, "seed_per_iteration", "1"), 0);
         ASSERT_EQ(xgb_booster_update_one_iter(booster, 3, m.dtrain), 0)
             << xgb_last_error();
       }

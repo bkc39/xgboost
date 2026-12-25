@@ -411,7 +411,8 @@ def softmax(margins, data):
     return probability - truth, 2 * probability * (1 - probability)
 
 
-DART = {"booster": "dart", "rate_drop": 0.4, "one_drop": 1}
+# With `one_drop`, the C++ library of macOS draws another tree.
+DART = {"booster": "dart", "rate_drop": 0.4}
 
 
 def dart_objective(problem):
