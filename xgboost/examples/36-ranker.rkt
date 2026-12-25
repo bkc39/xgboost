@@ -18,6 +18,7 @@ Which days of a month have the worst air? Each month of New York in 1973 is a qu
                   load-dataset-table)
          racket/list
          racket/match
+         threading
          xgboost)]
 
 @chunk[<r36-provide>
@@ -35,17 +36,17 @@ is held out:
     (count (lambda (limit) (> ozone limit)) '(20 40 80)))
   (define days
     (for/list ([ozone (in-list (cells "ozone"))]
-               [others (in-list (map list
-                                     (cells "month")
-                                     (cells "day")
-                                     (cells "solar-r")
-                                     (cells "wind")
-                                     (cells "temp")))]
+               [measures (in-list (map list
+                                       (cells "month")
+                                       (cells "day")
+                                       (cells "solar-r")
+                                       (cells "wind")
+                                       (cells "temp")))]
                #:unless (eq? ozone dataset-missing))
-      (cons (grade ozone) others)))
-  (define (days->table days)
+      (cons (grade ozone) measures)))
+  (define (days->table some-days)
     (dataset-table '("grade" "month" "day" "sun" "wind" "temperature")
-                   (apply map list days)))
+                   (apply map list some-days)))
   (define-values (august others)
     (partition (lambda (day) (= (second day) 8)) days))
   (define test (days->table august))]
@@ -68,16 +69,16 @@ one, and its day with the highest score comes first:
 @chunk[<r36-predict>
   (match-define (list scores) (xgb-ranker-predict fit test #:qid "month"))
   (define ranked
-    (map cdr (sort (map cons scores august) > #:key car)))]
+    (~> scores (map cons _ august) (sort > #:key car) (map cdr _)))]
 
 @bold{Scoring.} NDCG is 1 for the best order. It counts a day less the later it comes:
 
 @chunk[<r36-ndcg>
-  (define (gain days)
-    (for/sum ([day (in-list days)] [place (in-naturals 2)])
+  (define (gain order)
+    (for/sum ([day (in-list order)] [place (in-naturals 2)])
       (/ (sub1 (expt 2 (first day))) (log place 2))))
-  (define (ndcg days)
-    (/ (gain days) (gain (sort days > #:key first))))]
+  (define (ndcg order)
+    (/ (gain order) (gain (sort order > #:key first))))]
 
 @chunk[<r36-run>
 (define (run-example)

@@ -127,8 +127,8 @@
 (define one-round "a random forest is trained in one round, so it cannot stop early")
 (define forest-arguments (hash-set fit-arguments 'num-parallel-tree "#:n-estimators"))
 
-(define-syntax-parse-rule (define-forest-parameters table:id base:id)
-  (define-derived-parameters table base
+(define-syntax-parse-rule (define-forest-parameters table:id base:id) ;; noqa
+  (define-derived-parameters table base ;; noqa
     ([n-estimators 100 #:sent-as num_parallel_tree]
      [learning-rate 1.0]
      [subsample 0.8]

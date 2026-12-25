@@ -19,9 +19,10 @@
          (only-in "input.rkt" row-values->u32vector subject used-columns)
          (only-in "parameter-table.rkt" define-with-parameters))
 
-(provide (rename-out [estimator-result-booster xgb-ranker-result-booster]
-                     [estimator-result-feature-importances xgb-ranker-result-feature-importances]
-                     [estimator-result-n-features-in xgb-ranker-result-n-features-in])
+(provide (rename-out [estimator-result-booster xgb-ranker-result-booster] ;; noqa
+                     [estimator-result-feature-importances ;; noqa
+                      xgb-ranker-result-feature-importances]
+                     [estimator-result-n-features-in xgb-ranker-result-n-features-in]) ;; noqa
          booster->xgb-ranker-result
          xgb-ranker-fit
          xgb-ranker-params ;; noqa

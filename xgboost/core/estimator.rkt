@@ -177,7 +177,7 @@
              #:qid qid
              #:weights (read-weights (subject who "#:sample-weight" '()) sample-weight X)
              #:subject (subject who "X" '())))
-  (define (evaluation-set name data target #:weights weights #:group group #:qid qid)
+  (define (evaluation-set name data target #:weights weights #:group sizes #:qid ids)
     (define s (evals-subject who name))
     (define (argument keyword)
       (struct-copy subject s [what keyword]))
@@ -189,9 +189,9 @@
                #:unseen-category unseen-category
                #:features (matrix-coding dtrain)
                #:labels (read-target s target data)
-               #:group (and group (row-values->u32vector (argument "#:eval-group") group data))
-               #:qid (and qid
-                          (row-values->u32vector (argument "#:eval-qid") qid data
+               #:group (and sizes (row-values->u32vector (argument "#:eval-group") sizes data))
+               #:qid (and ids
+                          (row-values->u32vector (argument "#:eval-qid") ids data
                                                  #:nondecreasing? #t))
                #:weights (read-weights (argument "#:sample-weight-eval-set") weights data)
                #:subject s))
@@ -202,11 +202,11 @@
   (define evals
     (for/list ([(data target) (in-dict eval-set)]
                [weights (in-list (for-each-set eval-weights))]
-               [group (in-list (for-each-set eval-groups))]
-               [qid (in-list (for-each-set eval-qids))]
+               [sizes (in-list (for-each-set eval-groups))]
+               [ids (in-list (for-each-set eval-qids))]
                [i (in-naturals)])
       (define name (evaluation-set-name i))
-      (cons name (evaluation-set name data target #:weights weights #:group group #:qid qid))))
+      (cons name (evaluation-set name data target #:weights weights #:group sizes #:qid ids))))
   (define b
     (train dtrain
            #:params (sent-params params classes)

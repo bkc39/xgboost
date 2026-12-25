@@ -63,9 +63,9 @@
     (check-not-equal? (xgb-regressor-predict fitted X-test) (xgb-regressor-predict regressor X-test)))
 
   (test-case "without a default of the forest it is XGBoost's"
-    (define fitted (xgb-rf-regressor-fit X numbers #:reg-lambda #f #:learning-rate #f))
-    (check-configured fitted 'reg_lambda 1)
-    (check-configured fitted 'learning_rate 0.3))
+    (define unset (xgb-rf-regressor-fit X numbers #:reg-lambda #f #:learning-rate #f))
+    (check-configured unset 'reg_lambda 1)
+    (check-configured unset 'learning_rate 0.3))
 
   (test-case "the hash of the hyperparameters makes the same forest"
     (for ([params-of (in-list (list xgb-rf-regressor-params xgb-rf-classifier-params))])
@@ -89,14 +89,14 @@
       (check-not-equal? (outcome 7) (outcome 8))))
 
   (test-case "a forest has one round of scores"
-    (define fitted
+    (define scored
       (xgb-rf-classifier-fit X labels #:params quiet #:eval-metric "merror"
                              #:eval-set (list (cons X labels))
                              #:verbose-eval #f))
     (match-define `(("validation_0" ("merror" ,error)))
-      (booster-eval-history (booster-of fitted)))
+      (booster-eval-history (booster-of scored)))
     (define wrong
-      (for/sum ([predicted (in-list (xgb-classifier-predict fitted X))] [label (in-list labels)])
+      (for/sum ([predicted (in-list (xgb-classifier-predict scored X))] [label (in-list labels)])
         (if (equal? predicted label) 0 1)))
     (check-= error (/ wrong 90) 1e-6))
 

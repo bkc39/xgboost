@@ -5,7 +5,7 @@
 
 (require (only-in json string->jsexpr)
          (only-in racket/dict dict-ref)
-         (only-in racket/list append*)
+         (only-in racket/list append-map)
          (only-in racket/match match match-define match-lambda)
          rackunit
          (only-in threading ~>)
@@ -82,7 +82,7 @@
      (for*/list ([(own-key value) (in-hash config)]
                  [found (in-list (if (eq? own-key key) (list value) (config-values value key)))])
        found)]
-    [(? list?) (append* (map (lambda (part) (config-values part key)) config))]
+    [(? list?) (append-map (lambda (part) (config-values part key)) config)]
     [_ '()]))
 
 (define (configured result key)

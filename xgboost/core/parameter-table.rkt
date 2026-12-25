@@ -163,7 +163,7 @@
                             #:refused ([refused-key:id sentence:expr] ...)
                             #:elsewhere elsewhere-of-table:expr)
   (begin
-    (define value
+    (define derived
       (parameter-table
        (change-parameters base
                           (list (struct-copy parameter row
@@ -173,7 +173,7 @@
                                 ...))
        (hash-set* (parameter-table-refused base) (~@ 'refused-key sentence) ...)
        elsewhere-of-table))
-    (define-syntax table (estimator-table #'value #'(base.key ...)))))
+    (define-syntax table (estimator-table #'derived #'(base.key ...)))))
 
 ;; Defines a function with the keywords of `parameters` and #:params after its own formals.
 (define-syntax-parse-rule (define-with-parameters parameters:table-of-parameters ;; noqa

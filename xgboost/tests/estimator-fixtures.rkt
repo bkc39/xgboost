@@ -4,7 +4,7 @@
 
 ;; test-runtime first: it pins OpenMP before the FFI loads.
 (require "../private/test-runtime.rkt" ;; noqa
-         (only-in racket/dict dict-keys dict-ref in-dict keyword-apply/dict)
+         (only-in racket/dict dict-keys dict-ref in-dict in-dict-values keyword-apply/dict)
          (only-in racket/list flatten remove-duplicates)
          (only-in racket/match match match-define)
          (only-in racket/string string-replace)
@@ -98,15 +98,18 @@
 (define (fit fixture)
   (define evals (fixture-ref fixture 'evals))
   (define (for-each-set key)
-    (for/list ([(_name fields) (in-dict evals)])
+    (for/list ([fields (in-dict-values evals)])
       (field-or-false fields key)))
+  (define training (fixture-ref fixture 'train))
   (define queries
-    (match (fixture-ref fixture 'train)
-      [(list-no-order (cons 'group group) _ ...)
-       (list (cons '#:eval-group (for-each-set 'group)) (cons '#:group group))]
-      [(list-no-order (cons 'qid qid) _ ...)
-       (list (cons '#:eval-qid (for-each-set 'qid)) (cons '#:qid qid))]
-      [_ '()]))
+    (cond
+      [(field-or-false training 'group)
+       => (lambda (group)
+            (list (cons '#:eval-group (for-each-set 'group)) (cons '#:group group)))]
+      [(field-or-false training 'qid)
+       => (lambda (qid)
+            (list (cons '#:eval-qid (for-each-set 'qid)) (cons '#:qid qid)))]
+      [else '()]))
   (keyword-apply/dict (counterpart-fit (counterpart-of (estimator-name fixture)))
                       queries
                       (list (fixture-ref fixture 'train 'rows) (fixture-ref fixture 'train 'labels))

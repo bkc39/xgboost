@@ -38,9 +38,9 @@
   (define weights-test '(2 1 0.5))
 
   ;; The features with the ids between them.
-  (define (columns rows ids)
+  (define (columns rows row-ids)
     (match-define (list a b c) (apply map list rows))
-    `(("a" ,@a) ("query" ,@ids) ("b" ,@b) ("c" ,@c)))
+    `(("a" ,@a) ("query" ,@row-ids) ("b" ,@b) ("c" ,@c)))
 
   (define ranker (xgb-ranker-fit X grades #:qid ids #:params quiet))
   (define scores (xgb-ranker-predict ranker X-test))
@@ -64,7 +64,7 @@
                X-test))
     (check-equal? by-id by-group)
     (for ([columns->data (in-list (list columns->table
-                                        (lambda (columns) (columns->dataframe columns 'string))))])
+                                        (lambda (named) (columns->dataframe named 'string))))])
       (define data (columns->data (columns X ids)))
       (define data-test (columns->data (columns X-test ids-test)))
       (define fitted
