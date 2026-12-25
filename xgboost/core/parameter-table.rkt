@@ -3,8 +3,13 @@
 ;; The values are an immutable `hasheq` with every key of the table, and the other
 ;; parameters of #:params as symbols with "-".
 
-(require (for-syntax racket/base)
-         (only-in racket/contract/base contract-name flat-contract-predicate or/c)
+(require (for-syntax racket/base
+                     (only-in racket/syntax format-id))
+         (only-in racket/contract/base
+                  contract-name
+                  flat-contract-predicate
+                  or/c
+                  the-unsupplied-arg)
          (only-in racket/dict in-dict)
          (only-in racket/format ~a)
          (only-in racket/list group-by)
@@ -12,12 +17,16 @@
          (only-in racket/string string-replace)
          syntax/parse/define
          (only-in "booster.rkt" param-key->string params->pairs)
-         (only-in "input-contracts.rkt" params-problem))
+         (only-in "input-contracts.rkt" given)
+         (only-in "training-contracts.rkt" params-problem))
 
 (provide (for-syntax table-of-parameters)
+         define-derived-parameters
          define-estimator-parameters
          define-parameters
+         define-params
          define-with-parameters
+         hyperparameter-of
          hyperparameter/c
          hyperparameters->params
          hyperparameters-problem)
@@ -44,6 +53,11 @@
     (findf (lambda (row) (memq key (parameter-aliases row))) (parameter-table-parameters table)))
   (if aliased (parameter-key aliased) key))
 
+(define (change-parameters table changed)
+  (for/list ([row (in-list (parameter-table-parameters table))])
+    (or (findf (lambda (own) (eq? (parameter-key own) (parameter-key row))) changed)
+        row)))
+
 (define (merge-hyperparameters table keywords params)
   (define defaults
     (for/hasheq ([row (in-list (parameter-table-parameters table))])
@@ -55,6 +69,12 @@
             ([(key value) (in-dict keywords)]
              #:unless (eq? value unsupplied))
     (hash-set merged key value)))
+
+;; The value that a fit with these arguments has for `key`, or #f.
+(define (hyperparameter-of table key params [keyword-value the-unsupplied-arg])
+  (define keywords
+    (if (eq? keyword-value the-unsupplied-arg) '() (list (cons key keyword-value))))
+  (hash-ref (merge-hyperparameters table keywords (given params)) key #f))
 
 ;; The parameters that are sent to XGBoost, by their names there.
 (define (hyperparameters->params table hyperparameters)
@@ -92,9 +112,10 @@
       [(cons spelling _)
        (define key (spelling->key table spelling))
        (define place (hash-ref elsewhere key #f))
-       (if place
-           (~a spelling " is not a hyperparameter here; use " place)
-           (hash-ref refused key #f))]
+       (cond
+         [(hash-ref refused key #f)]
+         [place (~a spelling " is not a hyperparameter here; use " place)]
+         [else #f])]
       [_ #f]))
   (and (or (hash? params) (list? params))
        (ormap refusal (params->pairs params))))
@@ -112,23 +133,25 @@
       (ormap violation entries)))
 
 (begin-for-syntax
+  (define (key->keyword key)
+    (datum->syntax key (string->keyword (symbol->string (syntax-e key))) key))
+
   (struct estimator-table (value keys)
     #:property prop:procedure
     (lambda (self stx)
       (syntax-parse stx
         [_:id (estimator-table-value self)])))
 
-  (define ((renamed convert) key)
-    (datum->syntax key (convert (symbol->string (syntax-e key))) key))
-
-  ;; argument: an identifier spelled as the keyword, which `->i` puts into its messages.
+  ;; argument: an identifier spelled as the keyword, which `->i` puts into its messages. It
+  ;; has the scopes of the table's name, so that who writes that can refer to it.
   (define-syntax-class table-of-parameters
     #:attributes ([key 1] [keyword 1] [argument 1])
     (pattern (~var table (static estimator-table? "a table of hyperparameters"))
       #:with (key ...) (estimator-table-keys (attribute table.value))
-      #:with (keyword ...) (map (renamed string->keyword) (attribute key))
+      #:with (keyword ...) (map key->keyword (attribute key))
       #:with (argument ...)
-      (map (renamed (lambda (name) (string->symbol (string-append "#:" name)))) (attribute key)))))
+      (for/list ([key (in-list (attribute key))])
+        (format-id #'table "#:~a" key #:source key)))))
 
 (define-syntax-parse-rule (define-parameters [key:id default:expr contract:expr
                                                      (~or* #f name:id) (alias:id ...)] ...)
@@ -145,6 +168,28 @@
       (parameter-table (list row ...) (hasheq (~@ 'refused-key sentence) ...) elsewhere))
     (define-syntax table (estimator-table #'value #'(row ...)))))
 
+;; A table with the rows of `base`, of which some have another default, contract or name in
+;; XGBoost. It refuses what `base` refuses.
+(define-syntax-parse-rule (define-derived-parameters table:id base:table-of-parameters ;; noqa
+                            ([row:id new-default:expr
+                                     (~optional (~seq #:contract new-contract:expr))
+                                     (~optional (~seq #:sent-as new-name:id))]
+                             ...)
+                            #:refused ([refused-key:id sentence:expr] ...)
+                            #:elsewhere elsewhere-of-table:expr)
+  (begin
+    (define derived
+      (parameter-table
+       (change-parameters base
+                          (list (struct-copy parameter row
+                                             [default new-default]
+                                             (~? [contract new-contract])
+                                             (~? [name 'new-name]))
+                                ...))
+       (hash-set* (parameter-table-refused base) (~@ 'refused-key sentence) ...)
+       elsewhere-of-table))
+    (define-syntax table (estimator-table #'derived #'(base.key ...)))))
+
 ;; Defines a function with the keywords of `parameters` and #:params after its own formals.
 (define-syntax-parse-rule (define-with-parameters parameters:table-of-parameters ;; noqa
                             (name:id formal ...)
@@ -157,3 +202,8 @@
                              (list (cons 'parameters.key parameters.key) ...)
                              params))
     body ...))
+
+;; Defines the function that gives the hash of the hyperparameters of `parameters`.
+(define-syntax-parse-rule (define-params name:id parameters:table-of-parameters) ;; noqa
+  (define-with-parameters parameters (name) hyperparameters ;; noqa
+    hyperparameters))

@@ -27,10 +27,11 @@
          "callback.rkt"
          (only-in "categories.rkt" matrix-coding model-coding uncoded)
          "dmatrix.rkt"
-         (only-in "estimator-attribute.rkt" check-marker)
+         (only-in "estimator-attribute.rkt" check-raw-data)
          "evaluation.rkt"
          "features.rkt"
-         "input.rkt")
+         "input.rkt"
+         (only-in "query-limits.rkt" check-queries))
 
 (provide as-dmatrix
          boost!
@@ -153,7 +154,7 @@
 
 ;; What the model that training continues says of the features of raw data.
 (define (features-to-continue s model X labels weights columns missing)
-  (check-marker 'train model missing)
+  (check-raw-data 'train model missing)
   (when (named-data? X)
     (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
   (model-coding 'train model))
@@ -213,6 +214,8 @@
                           #:metric-fn metric-fn
                           #:early-stopping-rounds early-stopping-rounds)
   (define (update! round)
+    (when (zero? round)
+      (check-queries who b dtrain #:own-objective? objective-fn))
     (cond
       [objective-fn
        (define-values (preds _shape)
@@ -344,12 +347,15 @@
           #:from from))
 
 (define (booster-update-one-iter! b iter dtrain)
-  (adopt-features! (subject 'booster-update-one-iter! "dtrain" '()) b dtrain)
+  (define who 'booster-update-one-iter!)
+  (adopt-features! (subject who "dtrain" '()) b dtrain)
+  (check-queries who b dtrain)
   (foreign:booster-update-one-iter! b iter dtrain))
 
 (define (booster-train-one-iter! b iter dtrain gradient hessian)
   (define who 'booster-train-one-iter!)
   (adopt-features! (subject who "dtrain" '()) b dtrain)
+  (check-queries who b dtrain #:own-objective? #t)
   (foreign:booster-train-one-iter! b iter dtrain
                                    (derivatives who "gradient" gradient)
                                    (derivatives who "hessian" hessian)))

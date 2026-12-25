@@ -14,6 +14,9 @@
          "core/hyperparameters.rkt"
          "core/input-contracts.rkt"
          "core/parameter-table.rkt"
+         "core/query-contracts.rkt"
+         "core/ranker.rkt"
+         "core/training-contracts.rkt"
          (only-in "core/input.rkt" used-columns)
          (only-in "foreign.rkt" booster?))
 
@@ -29,7 +32,16 @@
 (define-syntax-parse-rule (fit/c name:id table:table-of-parameters
                                  #:target target/c:expr
                                  #:eval-target target-problem:expr
+                                 (~optional (~seq #:early-stopping early-stopping/c:expr)
+                                            #:defaults ([early-stopping/c
+                                                         #'(or/c #f exact-positive-integer?)]))
+                                 (~optional (~seq #:queries
+                                                  (group:id qid:id eval-group:id eval-qid:id)
+                                                  #:objective objective-argument:id))
                                  #:result result/c:expr)
+  #:with (query ...) #'(~? (qid) ())
+  #:with used #'(used-columns y |#:sample-weight| query ...)
+  #:with named #'`(("y" . ,y) ("#:sample-weight" . ,|#:sample-weight|) ("#:qid" . ,query) ...)
   (rename-contract
    (->i ([X data/c]
          [y (X |#:ncol|) (target/c (data-source X |#:ncol|))])
@@ -38,27 +50,49 @@
          #:missing [|#:missing| missing/c]
          #:categorical [|#:categorical| (X |#:columns|) (categorical/c X |#:columns|)]
          #:unseen-category [|#:unseen-category| unseen-category/c]
-         #:sample-weight [|#:sample-weight| (X |#:ncol|) (row-values/c (data-source X |#:ncol|))]
+         (~? (~@ #:group
+                 [group (X |#:ncol| objective-argument |#:params|)
+                        (group/c (data-source X |#:ncol|)
+                                 #:objective
+                                 (hyperparameter-of table 'objective |#:params|
+                                                    objective-argument))]
+                 #:qid [qid (X |#:ncol|) (row-values/c (data-source X |#:ncol|) #:ids? #t)]))
+         #:sample-weight
+         [|#:sample-weight| (X |#:ncol| (~? (~@ group qid |#:params|)))
+                            (~? (weights/c (data-source X |#:ncol|)
+                                           #:group group #:qid qid #:groups 'unknown
+                                           #:booster (hyperparameter-of table 'booster |#:params|))
+                                (row-values/c (data-source X |#:ncol|)))]
          #:eval-set
-         [|#:eval-set| (X y |#:ncol| |#:columns| |#:sample-weight|)
-                       (eval-set/c target-problem
-                                   (data-source X |#:ncol| |#:columns|)
-                                   (used-columns y |#:sample-weight|))]
+         [|#:eval-set| (X y |#:ncol| |#:columns| |#:sample-weight| query ...)
+                       (eval-set/c target-problem (data-source X |#:ncol| |#:columns|) used)]
+         (~? (~@ #:eval-group
+                 [eval-group (X y |#:ncol| |#:columns| |#:sample-weight| |#:eval-set| query ...)
+                             (eval-group/c |#:eval-set| (data-source X |#:ncol| |#:columns|) used)]
+                 #:eval-qid
+                 [eval-qid (X y |#:ncol| |#:columns| |#:sample-weight| |#:eval-set| query ...)
+                           (eval-qid/c |#:eval-set| (data-source X |#:ncol| |#:columns|) used)]))
          #:sample-weight-eval-set
-         [|#:sample-weight-eval-set| (X y |#:ncol| |#:columns| |#:sample-weight| |#:eval-set|)
-                                     (eval-weights/c |#:eval-set|
-                                                     (data-source X |#:ncol| |#:columns|)
-                                                     (used-columns y |#:sample-weight|))]
+         [|#:sample-weight-eval-set|
+          (X y |#:ncol| |#:columns| |#:sample-weight| |#:eval-set| query ...
+             (~? (~@ eval-group eval-qid)))
+          (eval-weights/c |#:eval-set| (data-source X |#:ncol| |#:columns|) used
+                          (~? (~@ #:group eval-group #:qid eval-qid #:groups 'unknown)))]
          #:eval-metric [|#:eval-metric| eval-metric/c]
-         #:early-stopping-rounds [|#:early-stopping-rounds| (or/c #f exact-positive-integer?)]
+         #:early-stopping-rounds [|#:early-stopping-rounds| early-stopping/c]
          #:verbose-eval [|#:verbose-eval| (or/c boolean? exact-positive-integer?)]
          (~@ table.keyword [table.argument (hyperparameter/c table 'table.key)]) ...
          #:params [|#:params| (estimator-params/c table)])
-        #:pre/desc (X y |#:ncol| |#:columns| |#:sample-weight|)
+        #:pre/desc (X y |#:ncol| |#:columns| |#:sample-weight| (~? (~@ group qid)))
         (input-agrees (data-source X |#:ncol| |#:columns|)
-                      #:named `(("y" . ,y) ("#:sample-weight" . ,|#:sample-weight|)))
-        #:pre/desc (y |#:categorical| |#:sample-weight|)
-        (categorical-agrees |#:categorical| `(("y" . ,y) ("#:sample-weight" . ,|#:sample-weight|)))
+                      #:named named
+                      (~? (~@ #:group group #:qid qid)))
+        (~? (~@ #:pre/desc (group qid)
+                (has-queries group qid)
+                #:pre/desc (|#:eval-set| eval-group eval-qid)
+                (eval-queries-agree |#:eval-set| eval-group eval-qid)))
+        #:pre/desc (y |#:categorical| |#:sample-weight| query ...)
+        (categorical-agrees |#:categorical| named)
         #:pre/desc (|#:early-stopping-rounds| |#:eval-set|)
         (needs-evals "#:early-stopping-rounds" |#:early-stopping-rounds| |#:eval-set|
                      "an #:eval-set")
@@ -68,10 +102,19 @@
 (define-syntax-parse-rule (predict/c name:id
                                      #:result result?:id
                                      #:n-features-in n-features-in:id
+                                     (~optional (~seq #:queries (group:id qid:id)))
                                      #:output output/c:expr)
   (rename-contract
    (->i ([result result?] [X (result) (prediction-data/c (n-features-in result))])
-        (#:unseen-category [|#:unseen-category| unseen-category/c])
+        ((~? (~@ #:group [group (result X) (group/c (data-source X (n-features-in result)))]
+                 #:qid [qid (result X)
+                            (row-values/c (data-source X (n-features-in result)) #:ids? #t)]))
+         #:unseen-category [|#:unseen-category| unseen-category/c])
+        (~? (~@ #:pre/desc (result X group qid)
+                (input-agrees (data-source X (n-features-in result))
+                              #:named `(("#:qid" . ,qid))
+                              #:group group
+                              #:qid qid)))
         [_ output/c])
    'name))
 
@@ -80,6 +123,7 @@
 
 (provide
  xgb-classifier-result?
+ xgb-ranker-result?
  xgb-regressor-result?
  (contract-out
   [xgb-regressor-fit
@@ -117,4 +161,36 @@
   [xgb-classifier-result-classes (-> xgb-classifier-result? (listof class-label/c))]
   [xgb-classifier-result-n-features-in (-> xgb-classifier-result? exact-positive-integer?)]
   [xgb-classifier-result-feature-importances (-> xgb-classifier-result? importances/c)]
-  [booster->xgb-classifier-result (-> booster? xgb-classifier-result?)]))
+  [booster->xgb-classifier-result (-> booster? xgb-classifier-result?)]
+  [xgb-ranker-fit
+   (fit/c xgb-ranker-fit ranker-parameters
+          #:target regression-target/c
+          #:eval-target number-target-problem
+          #:queries (|#:group| |#:qid| |#:eval-group| |#:eval-qid|)
+          #:objective |#:objective|
+          #:result xgb-ranker-result?)]
+  [xgb-ranker-params (params/c xgb-ranker-params ranker-parameters)]
+  [xgb-ranker-predict
+   (predict/c xgb-ranker-predict
+              #:result xgb-ranker-result?
+              #:n-features-in xgb-ranker-result-n-features-in
+              #:queries (|#:group| |#:qid|)
+              #:output list?)]
+  [xgb-ranker-result-booster (-> xgb-ranker-result? booster?)]
+  [xgb-ranker-result-n-features-in (-> xgb-ranker-result? exact-positive-integer?)]
+  [xgb-ranker-result-feature-importances (-> xgb-ranker-result? importances/c)]
+  [booster->xgb-ranker-result (-> booster? xgb-ranker-result?)]
+  [xgb-rf-regressor-fit
+   (fit/c xgb-rf-regressor-fit forest-regressor-parameters
+          #:target regression-target/c
+          #:eval-target number-target-problem
+          #:early-stopping forest-early-stopping/c
+          #:result xgb-regressor-result?)]
+  [xgb-rf-regressor-params (params/c xgb-rf-regressor-params forest-regressor-parameters)]
+  [xgb-rf-classifier-fit
+   (fit/c xgb-rf-classifier-fit forest-classifier-parameters
+          #:target classification-target/c
+          #:eval-target label-target-problem
+          #:early-stopping forest-early-stopping/c
+          #:result xgb-classifier-result?)]
+  [xgb-rf-classifier-params (params/c xgb-rf-classifier-params forest-classifier-parameters)]))

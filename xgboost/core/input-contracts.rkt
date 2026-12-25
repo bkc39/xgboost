@@ -4,41 +4,27 @@
 ;; that says what is wrong with the argument.
 
 (require ffi/vector
-         (only-in racket/contract/base
-                  ->
-                  ->i
-                  cons/c
-                  flat-contract-with-explanation
-                  flat-named-contract
-                  if/c
-                  listof
-                  non-empty-listof
-                  or/c
-                  rename-contract
-                  the-unsupplied-arg)
+         (only-in racket/contract/base flat-contract-with-explanation the-unsupplied-arg)
          (only-in racket/contract/combinator raise-blame-error)
          (only-in racket/dict in-dict)
          (only-in racket/format ~a ~s)
          (only-in racket/list check-duplicates)
-         (only-in racket/match match match-define match-lambda)
-         (only-in "../foreign.rkt" booster? dmatrix-cols dmatrix-rows dmatrix?)
-         (only-in "booster.rkt" params->pairs)
+         (only-in racket/match match-define match-lambda)
+         (only-in "../foreign.rkt" dmatrix-cols dmatrix-rows dmatrix?)
          "input.rkt")
 
-(provide base-margin/c
+(provide agrees
+         base-margin/c
          buffer-source
-         checkpoint-name/c
          column-problem
          columns/c
+         count-problem
          data-or-dmatrix/c
          data-problem
          data-source
          data/c
          dataframe-column/c
          entries/c
-         eval-history/c
-         eval-metric/c
-         evals/c
          explained
          f32-columns/c
          feature-count
@@ -47,28 +33,19 @@
          feature-weights/c
          flat-problem
          given
-         group/c
-         hook/c
+         ids?
          indptr/c
          input-agrees
          margin-rows-problem
-         metric-fn/c
          missing/c
          ncol/c
-         needs-evals
          numbers/c
-         params-problem
-         params/c
-         rates/c
          raw-only/c
          row-values-problem
          row-values/c
          source-X
          source-names
-         source-rows
-         trained/c
-         training-input-agrees
-         weights/c)
+         source-rows)
 
 ;; problem: value -> #f, or a sentence.
 (define (explained name problem)
@@ -297,47 +274,6 @@
                  [(and rows n (positive? rows) (positive? n) (zero? (remainder n rows))) #f]
                  [else (row-values-problem src v)]))))
 
-(define (group/c src)
-  (explained
-   'group/c
-   (lambda (v)
-     (define cells (and (ids? v) (integer-cells v #f)))
-     (define sizes (and cells (cells->list cells)))
-     (cond
-       [(not v) #f]
-       [(not (and sizes (andmap exact-nonnegative-integer? sizes)))
-        "expected a sequence of group sizes, which are non-negative integers"]
-       [(memv (source-rows src) (list #f (apply + sizes))) #f]
-       [else (~a "the group sizes sum to " (apply + sizes) ", but there are "
-                 (source-rows src) " rows")]))))
-
-;; The number of queries, or #f where the ids are refused when they are read.
-(define (count-queries src qid)
-  (define cells (integer-cells qid (source-X src)))
-  (define ids (and cells (cells->list cells)))
-  (and ids
-       (andmap exact-integer? ids)
-       (or (null? ids) (apply <= ids))
-       (for/fold ([queries 0] [previous #f] #:result queries) ([id (in-list ids)])
-         (values (if (eqv? id previous) queries (add1 queries)) id))))
-
-;; groups: the number of groups, 'unknown, or #f for a matrix without them.
-(define (weights-problem src groups v)
-  (cond
-    [(or (not v) (not groups)) (row-values-problem src v)]
-    [(column-name? v) "a column has a weight per row; ranking data has one per group"]
-    [(not (numbers? v)) "expected a sequence with one weight per group"]
-    [(eq? groups 'unknown) #f]
-    [else (count-problem (numbers-length v) groups "groups")]))
-
-(define (weights/c src #:group [group #f] #:qid [qid #f] #:groups [groups #f])
-  (define n
-    (cond
-      [(given group) => numbers-length]
-      [(given qid) => (lambda (ids) (or (count-queries src ids) 'unknown))]
-      [else groups]))
-  (explained 'weights/c (lambda (v) (weights-problem src n v))))
-
 ;; used: the names of the columns that are not features.
 (define (feature-count src used)
   (match-define (source X selected _rows width) src)
@@ -378,122 +314,3 @@
                #:when (given v))
         (define problem (count-problem (numbers-length v) features "feature columns"))
         (and problem (~a keyword ": " problem)))])))
-
-(define (training-input-agrees X ncol columns labels weights objective-fn)
-  (if (or (dmatrix? X) (given labels) (given objective-fn))
-      (input-agrees (data-source X ncol columns)
-                    #:named `(("#:labels" . ,labels) ("#:weights" . ,weights)))
-      "#:labels is missing: raw data needs it, or an #:objective-fn"))
-
-(define (evals/c X labels weights columns)
-  (define used (filter column-name? (map given (list labels weights))))
-  (define (named-set-problem set)
-    (cond
-      [(not (named-data? X)) "can be a table or a DataFrame only when X is one; make it a DMatrix"]
-      [(not (column-name? (given labels)))
-       "needs #:labels to name a column; or make it a DMatrix, with its labels"]
-      [(numbers? (given weights))
-       "needs #:weights to name a column; or make it a DMatrix, with its weights"]
-      [else
-       (define names (data-names set))
-       (for/first ([column (in-list (append used (or (given columns) '())))]
-                   #:unless (member (column-name->string column) names))
-         (~a "has no column named " (~s column)))]))
-  (define (set-problem name set)
-    (define problem
-      (cond
-        [(dmatrix? set) #f]
-        [(named-data? set) (named-set-problem set)]
-        [else "has nowhere to carry labels; make it a DMatrix"]))
-    (and problem (~a "evaluation set " (~s name) " " problem)))
-  (define (names-problem names)
-    (cond
-      [(findf (lambda (name) (regexp-match? #rx"[\t\n\0]" name)) names)
-       => (lambda (name) (~a "name " (~s name) " has a tab, a newline or a NUL"))]
-      [(check-duplicates names) => (lambda (name) (~a "name " (~s name) " is there twice"))]
-      [else #f]))
-  (explained 'evals/c
-             (match-lambda
-               [(list (cons (? string? names) sets) ...) ;; noqa
-                (or (names-problem names) (ormap set-problem names sets))]
-               [_ "expected a list of pairs of a name and an evaluation set"])))
-
-(define (needs-evals keyword v evals [needed "an evaluation set in #:evals"])
-  (agrees (and (given v)
-               (null? (or (given evals) '()))
-               (~a keyword " needs " needed))))
-
-(define metric-name/c (or/c string? symbol?))
-(define eval-metric/c (or/c #f metric-name/c (non-empty-listof metric-name/c)))
-(define metric-score/c (cons/c string? real?))
-(define metric-fn/c
-  (-> f32vector? dmatrix? (or/c metric-score/c (non-empty-listof metric-score/c))))
-
-;; In `cv` a hook gets the folds' boosters, and a score is a mean and a deviation.
-(define trained/c (or/c booster? (non-empty-listof booster?)))
-(define score/c (or/c flonum? (cons/c flonum? flonum?)))
-(define round-scores/c (listof (cons/c string? (listof (cons/c string? score/c)))))
-
-(define hook/c
-  (-> trained/c exact-nonnegative-integer? round-scores/c (or/c boolean? void?)))
-
-(define checkpoint-name/c
-  (explained 'checkpoint-name/c
-             (match-lambda
-               [(? string? name)
-                #:when (not (regexp-match? #rx"\0" name))
-                (define-values (base _file _directory?) (split-path (string-append name "_0.ubj")))
-                (and (path? base)
-                     "the name of a checkpoint is not a path; it goes into the directory")]
-               [_ "expected a string without a NUL"])))
-
-;; XGBoost keeps a learning rate as a float32, whose largest is this.
-(define largest-rate 3.4028234663852886e38)
-
-(define (rate-problem rate round)
-  (and (not (and (real? rate) (<= 0 rate largest-rate)))
-       (~a "the rate of round " round ", " (~s rate) ", is not a finite number >= 0")))
-
-(define (rate/c round)
-  (explained 'rate/c (lambda (rate) (rate-problem rate round))))
-
-(define (rates-problem rates)
-  (if (list? rates)
-      (for/or ([rate (in-list rates)]
-               [round (in-naturals)])
-        (rate-problem rate round))
-      "expected a procedure or a list of rates"))
-
-(define rates/c
-  (rename-contract (if/c procedure?
-                         (->i ([round exact-nonnegative-integer?]) [rate (round) (rate/c round)])
-                         (explained 'rates/c rates-problem))
-                   'rates/c))
-
-(define eval-history/c
-  (flat-named-contract 'eval-history/c
-                       (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
-
-(define (param-problem entry)
-  (match entry
-    [(cons (or (? string?) (? symbol?) (? keyword?))
-           (or (? string?) (? symbol?) (? keyword?) (? real?) (? boolean?)))
-     #f]
-    [(list key value) (~a (~s entry) " is a list; write " (~s (cons key value)))]
-    [_ (~a (~s entry) " is not a name paired with a string, symbol, number or boolean")]))
-
-(define (params-problem params)
-  (if (or (not params) (hash? params) (list? params))
-      (ormap param-problem (params->pairs params))
-      "expected a hash or an association list"))
-
-;; XGBoost refuses #f for each of these keys, whatever the booster.
-(define (fit-params-problem params)
-  (and (hash? params)
-       (hash-has-key? params 'n-estimators)
-       (ormap (lambda (key) (not (hash-ref params key #t)))
-              '(device learning-rate n-jobs reg-alpha reg-lambda))
-       "this is for xgb-regressor-fit or xgb-classifier-fit; leave out n-estimators and each #f"))
-
-(define params/c
-  (explained 'params/c (lambda (params) (or (fit-params-problem params) (params-problem params)))))
