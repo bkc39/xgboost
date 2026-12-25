@@ -283,8 +283,8 @@ def ranking_matrix(x, y, sizes, weight=None):
     return data
 
 
-def draw_folds(rng):
-    everything = np.arange(TRAIN_ROWS)
+def draw_folds(rng, rows=TRAIN_ROWS):
+    everything = np.arange(rows)
     tests = np.array_split(rng.permutation(everything), FOLDS)
     return [(np.setdiff1d(everything, test), np.sort(test)) for test in tests]
 
@@ -328,6 +328,10 @@ def history(evals_result):
         for name, metrics in evals_result.items()
         for metric, scores in metrics.items()
     ]
+
+
+def folds_field(folds):
+    return ("folds", *([("train", *a.tolist()), ("test", *b.tolist())] for a, b in folds))
 
 
 def cv_scores(results):
@@ -769,7 +773,7 @@ def generate(case, version):
         ),
         (
             "cv",
-            ("folds", *([("train", *a.tolist()), ("test", *b.tolist())] for a, b in folds)),
+            folds_field(folds),
             ("rounds", ROUNDS),
             ("scores", *cv_scores(cv)),
             (
@@ -895,6 +899,21 @@ def generate_categorical(case, version):
     test = draw_columns(CATEGORICAL_ROWS)
     unseen = {**test, "color": ["mauve", *test["color"][1:-1], "Red"]}
 
+    # The categories are those of all rows, also in a fold that does not have them all.
+    folds = draw_folds(rng, CATEGORICAL_TRAIN_ROWS)
+    cv = xgb.cv(
+        params,
+        categorical_matrix(frame, y, None),
+        CATEGORICAL_ROUNDS,
+        folds=folds,
+        as_pandas=False,
+        verbose_eval=False,
+    )
+    for rows, _ in folds:
+        refuse_fragile(
+            params, frame.iloc[rows], y[rows], None, CATEGORICAL_ROUNDS, rng, make=categorical_matrix
+        )
+
     def cells(columns):
         return ([name, *values] for name, values in columns.items())
 
@@ -910,6 +929,7 @@ def generate_categorical(case, version):
         ("predictions", *predict(test).tolist()),
         ("unseen", *cells(unseen)),
         ("unseen-as-missing", *predict(unseen).tolist()),
+        ("cv", folds_field(folds), ("scores", *cv_scores(cv))),
     ]
 
 

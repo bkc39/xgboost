@@ -697,6 +697,8 @@ included.
              [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
              [#:ncol ncol (or/c #f exact-positive-integer?) #f]
              [#:missing missing real? +nan.0]
+             [#:categorical categorical categorical/c #f]
+             [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
              [#:params params (or/c hash? (listof pair?)) '()]
              [#:rounds rounds exact-nonnegative-integer? 10]
              [#:folds folds (or/c exact-integer? (non-empty-listof fold/c)) 3]
@@ -745,8 +747,12 @@ Or give the folds. Each @racketidfont{fold/c} is a list or vector of the rows to
 where the others are trained on, or a pair of two: the rows to train on, and those to
 test. The two of a pair may overlap, and repeat rows.
 
-A DMatrix has its rows' weights, margins and bounds, and the features' names, types and
-weights, in every fold. Ranking data is divided by query: a number of @racket[folds]
+The @racket[categorical] columns of a table are coded before the rows are divided. So
+every fold, and its booster, has the categories of the whole table, also those that none
+of its rows has.
+
+A DMatrix has its rows' weights, margins and bounds, and the features' names, types,
+categories and weights, in every fold. Ranking data is divided by query: a number of @racket[folds]
 counts queries, a fold that is given must have whole queries, with their rows in order,
 and @racket[stratified?] is an error. The weights of the queries are kept, and must be
 one for each query. Python loses them, and refuses folds that are given for ranking data.

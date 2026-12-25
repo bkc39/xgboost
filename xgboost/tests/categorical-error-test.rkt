@@ -26,9 +26,10 @@
       (define in-categorical (cons "the #:categorical argument of" patterns))
       (check-refused 'contract 'dmatrix in-categorical
                      (lambda () (dmatrix X #:categorical categorical #:columns columns)))
-      (check-refused 'contract 'train in-categorical
-                     (lambda ()
-                       (train X #:labels toy-labels #:categorical categorical #:columns columns))))
+      (for ([(who train) (in-dict (list (cons 'train train) (cons 'cv cv)))])
+        (check-refused 'contract who in-categorical
+                       (lambda ()
+                         (train X #:labels toy-labels #:categorical categorical #:columns columns)))))
     (check '("z") "X has no column named \"z\"")
     (check '("color" color) "column \"color\" is there twice")
     (check '("color" ("color" "a")) "column \"color\" is there twice")
@@ -45,6 +46,7 @@
       (refused contract dmatrix (codes) (dmatrix '((1 2)) #:categorical categorical))
       (refused contract dmatrix (codes) (dmatrix (f32vector 1.0) #:ncol 1 #:categorical categorical))
       (refused contract train (codes) (train '((1 2)) #:labels '(1) #:categorical categorical))
+      (refused contract cv (codes) (cv '((1 2)) #:labels '(1) #:categorical categorical))
       (refused contract dmatrix ("#:categorical and #:feature-types both say")
                (dmatrix (dataset-table '("a") '(("u"))) #:categorical categorical
                         #:feature-types '("c")))))
@@ -63,7 +65,9 @@
     (refused contract train ("#:categorical has \"y\", the column of #:labels")
              (train X #:labels "y" #:categorical '(y)))
     (refused contract train ("#:categorical has \"size\", the column of #:weights")
-             (train X #:labels "y" #:weights "size" #:categorical '("size"))))
+             (train X #:labels "y" #:weights "size" #:categorical '("size")))
+    (refused contract cv ("#:categorical has \"y\", the column of #:labels")
+             (cv X #:labels "y" #:categorical '(y))))
 
   (test-case "a DMatrix has its categories already"
     (define dm (dmatrix table #:categorical #t #:labels toy-labels))
@@ -72,6 +76,9 @@
     (refused contract train ("the #:categorical argument of" made) (train dm #:categorical #t))
     (refused contract train ("the #:unseen-category argument of" made)
              (train dm #:unseen-category 'missing))
+    (refused contract cv ("the #:categorical argument of" made) (cv dm #:categorical #t))
+    (refused contract cv ("the #:unseen-category argument of" made)
+             (cv dm #:unseen-category 'missing))
     (refused contract predict ("the #:unseen-category argument of" made)
              (predict model dm #:unseen-category 'missing))
     (check-equal? (length (predict model dm #:unseen-category 'error)) 12)
