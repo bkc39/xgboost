@@ -33,6 +33,12 @@
                   booster? booster-cache)
          (only-in polars dataframe? series?)
          "core/booster.rkt"
+         (only-in "core/callback.rkt"
+                  early-stopping
+                  learning-rate-scheduler
+                  training-callback
+                  training-callback?
+                  training-checkpoint)
          "core/dmatrix.rkt"
          (only-in "core/evaluation.rkt" eval-history->dataframe)
          "core/global.rkt"
@@ -257,13 +263,40 @@
           #:early-stopping-rounds [|#:early-stopping-rounds| (or/c #f exact-positive-integer?)]
           #:maximize? [|#:maximize?| (or/c 'auto boolean?)]
           #:verbose-eval [|#:verbose-eval| (or/c boolean? exact-positive-integer?)]
+          #:metric-fn [|#:metric-fn| (or/c #f metric-fn/c)]
+          #:callbacks [|#:callbacks| (listof training-callback?)]
+          #:from [|#:from| (or/c #f booster? path-string? bytes?)]
           #:verbosity [|#:verbosity| any/c])
          #:pre/desc (X |#:ncol| |#:columns| |#:labels| |#:weights| |#:objective-fn|)
          (training-input-agrees X |#:ncol| |#:columns| |#:labels| |#:weights| |#:objective-fn|)
          #:pre/desc (|#:early-stopping-rounds| |#:evals|)
-         (early-stopping-agrees |#:early-stopping-rounds| |#:evals|)
+         (needs-evals "#:early-stopping-rounds" |#:early-stopping-rounds| |#:evals|)
+         #:pre/desc (|#:metric-fn| |#:evals|)
+         (needs-evals "#:metric-fn" |#:metric-fn| |#:evals|)
          [result booster?])
     'train)]
+  [training-callback? (-> any/c boolean?)]
+  [training-callback
+   (->* ()
+        (#:before-training (-> booster? any)
+         #:before-iteration hook/c
+         #:after-iteration hook/c
+         #:after-training (-> booster? (or/c booster? void?)))
+        training-callback?)]
+  [early-stopping
+   (->* (#:rounds exact-positive-integer?)
+        (#:data-name (or/c #f string?)
+         #:metric-name (or/c #f string?)
+         #:maximize? (or/c 'auto boolean?)
+         #:min-delta (>=/c 0)
+         #:save-best? any/c)
+        training-callback?)]
+  [learning-rate-scheduler
+   (-> (or/c (-> exact-nonnegative-integer? (>=/c 0)) (listof (>=/c 0))) training-callback?)]
+  [training-checkpoint
+   (->* (path-string?)
+        (#:name string? #:interval exact-positive-integer?)
+        training-callback?)]
   [booster-set-param! (-> booster? any/c any/c void?)]
   [booster-update-one-iter! (-> booster? exact-integer? dmatrix? void?)]
   [booster-train-one-iter!

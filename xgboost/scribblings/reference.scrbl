@@ -6,6 +6,7 @@
                      racket/contract
                      racket/dict
                      (only-in racket/flonum flvector flvector?)
+                     (only-in racket/list last)
                      (only-in polars dataframe? series?)
                      "../main.rkt"))
 
@@ -369,7 +370,15 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
                                          (or/c #f exact-positive-integer?)
                                          #f]
                 [#:maximize? maximize? (or/c 'auto boolean?) 'auto]
-                [#:verbose-eval verbose-eval (or/c boolean? exact-positive-integer?) #t])
+                [#:verbose-eval verbose-eval (or/c boolean? exact-positive-integer?) #t]
+                [#:metric-fn metric-fn
+                             (or/c #f
+                                   (-> f32vector? dmatrix?
+                                       (or/c (cons/c string? real?)
+                                             (non-empty-listof (cons/c string? real?)))))
+                             #f]
+                [#:callbacks callbacks (listof training-callback?) '()]
+                [#:from from (or/c #f booster? path-string? bytes?) #f])
          booster?]{
 Trains a Booster for @racket[rounds] boosting rounds.
 
@@ -438,6 +447,48 @@ to construct an untrained Booster bound to the DMatrix (and any
 @racket[#:evals] entries) for manual stepping with
 @racket[booster-update-one-iter!] or @racket[booster-train-one-iter!].
 
+A @racket[metric-fn] is called after each round for each evaluation set, with the
+predictions and the DMatrix, and returns a name and a number, or a list of them:
+
+@racketblock[
+(define (mean-bias predictions dm)
+  (define errors (map - (f32vector->list predictions) (dmatrix-label dm)))
+  (cons "bias" (/ (apply + errors) (length errors))))
+(train dtrain
+       #:evals `(("valid" . ,dvalid))
+       #:metric-fn mean-bias)]
+
+The predictions are those of @racket[predict], one row after another for several
+classes; with an @racket[objective-fn] they are margins. The scores come after
+XGBoost's own, so the last of them decides early stopping. Give @racket[maximize?]
+then: @racket['auto] minimizes a metric named @racket["accuracy"]. The names must be
+the same after every round, and differ from those of XGBoost's metrics. Scores are
+recorded as they are; Python rounds them to six decimals.
+
+The @racket[callbacks] are called around training and each round; see
+@secref["reference-callbacks"].
+
+With @racket[from], training continues: the rounds are added to those of a booster, a
+file of @racket[save-model] or the bytes of @racket[booster->model-bytes], which is not
+changed. The result is that of one training with all the rounds, unless rows or
+columns are sampled, or trees dropped.
+
+@racketblock[
+(define first-model
+  (train dtrain #:rounds 10 #:max-depth 3))
+(train dtrain #:rounds 10 #:from first-model)
+(save-model first-model "model.ubj")
+(train dtrain #:rounds 10 #:from "model.ubj" #:max-depth 3)]
+
+A booster brings its parameters, which @racket[params] and the keywords change, and
+its metrics, before those of @racket[eval-metric]. A file or bytes have only the
+trees and the objective: give the other parameters again. The data must have the
+model's feature names and number of features. Rounds are counted from 0 in callbacks
+and printed scores, and @racket[booster-eval-history] has those of this call.
+@racket[booster-best-iteration] counts the earlier rounds too; it is the earlier
+model's until early stopping runs again, which begins with the first new round, even
+if an earlier one was better.
+
 The Booster keeps its DMatrices, those made from other data too, alive;
 @racket[booster-cache] returns them.
 }
@@ -501,7 +552,7 @@ Releases internal training caches without resetting the trained model.
 Returns a fresh Booster containing only the trees in the half-open layer
 range from @racket[begin-layer] (inclusive) to @racket[end-layer]
 (exclusive). The result is independent of @racket[booster] and shares no
-XGBoost-internal state; it has neither attributes nor an evaluation history.
+XGBoost-internal state; it has neither a best round nor an evaluation history.
 }
 
 @defproc[(booster-set-param! [booster booster?] [key any/c] [value any/c])
@@ -527,6 +578,111 @@ Runs one custom-objective boosting round using user-supplied gradient and
 Hessian vectors. Both vectors must have one entry per row of
 @racket[dtrain] (or per row times num-class for multiclass objectives).
 }
+
+@subsection[#:tag "reference-callbacks"]{Callbacks}
+
+@defproc[(training-callback? [v any/c]) boolean?]{
+Returns @racket[#t] when @racket[v] is a callback for the @racket[#:callbacks] of
+@racket[train].
+}
+
+@defproc[(training-callback
+          [#:before-training before-training (-> booster? any) void]
+          [#:before-iteration before-iteration
+                              (-> booster? exact-nonnegative-integer? list?
+                                  (or/c boolean? void?))
+                              void]
+          [#:after-iteration after-iteration
+                             (-> booster? exact-nonnegative-integer? list?
+                                 (or/c boolean? void?))
+                             void]
+          [#:after-training after-training (-> booster? (or/c booster? void?)) void])
+         training-callback?]{
+Makes a callback of procedures. Those of a round get the model, the round, counted
+from 0, and the scores so far, as @racket[booster-eval-history] returns them. Training
+stops when one returns @racket[#t]; @racket[#f] and void go on.
+
+@racketblock[
+(train dtrain
+       #:evals `(("valid" . ,dvalid))
+       #:callbacks
+       (list (training-callback
+              #:after-iteration
+              (lambda (model round history)
+                (< (last (dict-ref (dict-ref history "valid") "rmse")) 0.1)))))]
+
+All callbacks are called, in the order of the list, even after one of them stops;
+printing and @racket[#:early-stopping-rounds] come last. Python has no fixed order,
+and skips the others.
+
+After @racket[before-iteration] stops, the round does not run. The history is empty
+without evaluation sets. A booster that @racket[after-training] returns replaces the
+model and gets its history. An exception or an escape from a procedure ends the
+training, and calls no other.
+}
+
+@defproc[(early-stopping [#:rounds rounds exact-positive-integer?]
+                         [#:data-name data-name (or/c #f string?) #f]
+                         [#:metric-name metric-name (or/c #f string?) #f]
+                         [#:maximize? maximize? (or/c 'auto boolean?) 'auto]
+                         [#:min-delta min-delta (>=/c 0) 0]
+                         [#:save-best? save-best? any/c #f])
+         training-callback?]{
+Stops as @racket[#:early-stopping-rounds] does, by the given evaluation set and
+metric, or the last ones. An improvement must be larger than @racket[min-delta]. With
+@racket[save-best?], @racket[train] returns the rounds up to the best only, in a model
+that keeps no DMatrix alive; a @tt{gblinear} model cannot do this.
+
+@racketblock[
+(train dtrain
+       #:rounds 1000
+       #:evals `(("train" . ,dtrain) ("valid" . ,dvalid))
+       #:eval-metric '("mae" "rmse")
+       #:callbacks
+       (list (early-stopping #:rounds 20 #:metric-name "mae" #:save-best? #t)))]
+}
+
+@defproc[(learning-rate-scheduler
+          [rates (or/c (-> exact-nonnegative-integer? (>=/c 0)) (listof (>=/c 0)))])
+         training-callback?]{
+Sets the learning rate after each round, to a round's entry in a list or what a
+procedure returns for the round. As in Python, rate @math{i} takes effect in round
+@math{i + 1}, and round 0 uses @racket[#:eta]; a list needs an entry for the last
+round too. To set the rate of the round itself, use a procedure before it:
+
+@racketblock[
+(define (rate round)
+  (* 0.3 (expt 0.99 round)))
+(train dtrain #:rounds 100 #:callbacks (list (learning-rate-scheduler rate)))
+(train dtrain
+       #:rounds 100
+       #:callbacks
+       (list (training-callback
+              #:before-iteration
+              (lambda (model round history)
+                (booster-set-param! model 'eta (rate round))))))]
+}
+
+@defproc[(training-checkpoint [directory path-string?]
+                              [#:name name string? "model"]
+                              [#:interval interval exact-positive-integer? 100])
+         training-callback?]{
+Saves the model in @racket[directory], which must exist, after every
+@racket[interval] rounds. With an interval of 2, the files of 7 rounds are
+@filepath{model_2.ubj}, @filepath{model_4.ubj} and @filepath{model_6.ubj}, with 3, 5
+and 7 rounds; the number counts the earlier rounds of @racket[#:from] too. A file
+appears when it is complete.
+
+@racketblock[
+(train dtrain
+       #:rounds 1000
+       #:max-depth 3
+       #:callbacks (list (training-checkpoint "checkpoints")))
+(train dtrain #:rounds 99 #:max-depth 3 #:from "checkpoints/model_900.ubj")]
+}
+
+The last three callbacks can be used for one training after another, but not for two
+at once.
 
 @section{Booster Attributes and Configuration}
 

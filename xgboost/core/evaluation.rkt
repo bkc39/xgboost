@@ -5,16 +5,19 @@
 ;; `booster-eval-history` returns it.
 
 (require (only-in polars dataframe series)
-         (only-in racket/dict dict-keys in-dict in-dict-values)
-         (only-in racket/list remove-duplicates)
+         (only-in racket/dict dict-keys dict-ref in-dict in-dict-values)
+         (only-in racket/list check-duplicates remove-duplicates)
          (only-in racket/match match match-define)
          (only-in racket/sequence in-slice)
          (only-in racket/string string-append*)
          (only-in "../foreign/booster/inspect.rkt" parse-metric)
          (only-in "booster.rkt" score->string))
 
-(provide eval-history->dataframe
+(provide add-scores
+         check-same-metrics
+         eval-history->dataframe
          log->history
+         metric-fn-scores
          parse-scores
          scores->string)
 
@@ -34,6 +37,36 @@
         (cons set
               (remove-duplicates (for/list ([part (in-list own)]) (without-set set part))
                                  #:key car)))))
+
+;; What a metric function returns for one set, as '(("mape" . 0.1) ...).
+(define (metric-fn-scores metric-fn predictions dm)
+  (define result (metric-fn predictions dm))
+  (for/list ([(name score) (in-dict (if (list? result) result (list result)))])
+    (cons name (real->double-flonum score))))
+
+;; Puts the scores of a metric function, '(("train" ("mape" . 0.1)) ...), after
+;; those of XGBoost, which may have none.
+(define (add-scores scores own)
+  (for/list ([(set own-metrics) (in-dict own)])
+    (define metrics (append (dict-ref scores set '()) own-metrics))
+    (define repeated (check-duplicates (dict-keys metrics)))
+    (when repeated
+      (raise-arguments-error 'train
+                             "#:metric-fn returned a metric twice, or one that XGBoost computes"
+                             "metric" repeated
+                             "evaluation set" set))
+    (cons set metrics)))
+
+(define (check-same-metrics round first-scores scores)
+  (for ([(set metrics) (in-dict scores)]
+        [first-metrics (in-dict-values first-scores)])
+    (unless (equal? (dict-keys metrics) (dict-keys first-metrics))
+      (raise-arguments-error 'train
+                             "#:metric-fn, or a callback, changed the metrics after round 0"
+                             "evaluation set" set
+                             "metrics of round 0" (dict-keys first-metrics)
+                             "metrics" (dict-keys metrics)
+                             "round" round))))
 
 (define (log->history log)
   (define (prepend scores history)

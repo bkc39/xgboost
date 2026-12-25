@@ -29,6 +29,7 @@ ROUNDS = 12
 ROUND_LIMIT = 200
 PATIENCE = 5
 PRINT_PERIOD = 5
+EARLIER_ROUNDS = 6
 NOISE = 1e-6
 NOISE_TRIALS = 5
 WIDTH = 100
@@ -42,6 +43,7 @@ class Case:
     label: object
     missing: float = 0.0
     weighted: bool = False
+    extras: tuple = ()
 
 
 def regression_label(x, rng):
@@ -73,6 +75,7 @@ CASES = [
         },
         label=regression_label,
         missing=0.1,
+        extras=("custom-metric", "learning-rates"),
     ),
     Case(
         name="binary",
@@ -87,6 +90,7 @@ CASES = [
         label=binary_label,
         missing=0.1,
         weighted=True,
+        extras=("custom-metric", "custom-objective"),
     ),
     Case(
         name="multiclass-softprob",
@@ -188,14 +192,14 @@ def splits(booster):
     return [shape(json.loads(tree)) for tree in booster.get_dump(dump_format="json")]
 
 
-def refuse_fragile(params, x, y, weight, stopped_rounds, rng):
+def refuse_fragile(params, x, y, weight, stopped_rounds, rng, **options):
     """Another platform rounds differently; it must still choose the same splits."""
     rounds = max(ROUNDS, stopped_rounds)
     weight = np.ones(len(x)) if weight is None else weight
-    expected = splits(xgb.train(params, matrix(x, y, weight), rounds))
+    expected = splits(xgb.train(params, matrix(x, y, weight), rounds, **options))
     for _ in range(NOISE_TRIALS):
         noisy = weight * (1 + NOISE * rng.normal(0, 1, len(x)))
-        if splits(xgb.train(params, matrix(x, y, noisy), rounds)) != expected:
+        if splits(xgb.train(params, matrix(x, y, noisy), rounds, **options)) != expected:
             raise Unsuitable("rounding changes a split")
 
 
@@ -233,6 +237,134 @@ def generate_stopping(version):
         ("xgboost", version),
         ("sequences", *([*case, *stopping(*case)] for case in STOPPING)),
     ]
+
+
+@dataclass(frozen=True)
+class Problem:
+    params: dict
+    dtrain: xgb.DMatrix
+    deval: xgb.DMatrix
+
+    def train(self, rounds, **options):
+        """The model and its scores."""
+        scores = {}
+        evals = [(self.dtrain, "train"), (self.deval, "eval")]
+        model = xgb.train(
+            self.params,
+            self.dtrain,
+            rounds,
+            evals=evals,
+            evals_result=scores,
+            verbose_eval=False,
+            **options,
+        )
+        return model, scores
+
+
+class Recorder:
+    """A custom metric, with its scores before Python rounds them to six decimals."""
+
+    def __init__(self, problem, metric):
+        self.metric = metric
+        self.names = {id(problem.dtrain): "train", id(problem.deval): "eval"}
+        self.scores = {}
+
+    def __call__(self, predictions, data):
+        result = self.metric(predictions.astype(np.float64), data.get_label())
+        for name, score in result:
+            self.scores.setdefault((self.names[id(data)], name), []).append(score)
+        return result
+
+    def exact(self, scores):
+        return [
+            [name, metric, *self.scores.get((name, metric), rounded)]
+            for name, metric, *rounded in history(scores)
+        ]
+
+
+def errors(predictions, labels):
+    error = np.abs(predictions - labels)
+    return [("brier", float(np.mean(error**2))), ("worst", float(np.max(error)))]
+
+
+def custom_metric(problem):
+    recorder = Recorder(problem, errors)
+    model, scores = problem.train(
+        ROUND_LIMIT, custom_metric=recorder, early_stopping_rounds=PATIENCE
+    )
+    recorded = recorder.exact(scores)
+    *_, (name, metric, *deciding) = recorded
+    best = min(range(len(deciding)), key=deciding.__getitem__)
+    if best != model.best_iteration or best >= ROUND_LIMIT - PATIENCE:
+        raise Unsuitable(f"{name}-{metric} is best in round {best} before it is rounded")
+    return (
+        "custom-metric",
+        ("rounds", ROUND_LIMIT),
+        ("patience", PATIENCE),
+        ("history", *recorded),
+        ("best-iteration", best),
+        ("best-score", deciding[best]),
+    )
+
+
+def logistic(margins, data):
+    probability = 1 / (1 + np.exp(-margins.astype(np.float64)))
+    weight = data.get_weight().astype(np.float64)
+    return (probability - data.get_label()) * weight, probability * (1 - probability) * weight
+
+
+def margin_range(margins, _labels):
+    return [("lowest", float(np.min(margins))), ("highest", float(np.max(margins)))]
+
+
+def custom_objective(problem):
+    recorder = Recorder(problem, margin_range)
+    model, scores = problem.train(ROUNDS, custom_metric=recorder, obj=logistic)
+    return (
+        "custom-objective",
+        ("rounds", ROUNDS),
+        ("history", *recorder.exact(scores)),
+        ("predictions", ("eval", *model.predict(problem.deval).tolist())),
+    )
+
+
+def scheduler(rates):
+    return xgb.callback.LearningRateScheduler(rates)
+
+
+RATES = [round(0.8 - 0.05 * i, 2) for i in range(ROUNDS)]
+
+
+def learning_rates(problem):
+    model, scores = problem.train(ROUNDS, callbacks=[scheduler(RATES)])
+    return (
+        "learning-rates",
+        ("rates", *RATES),
+        ("history", *history(scores)),
+        ("predictions", ("eval", *model.predict(problem.deval).tolist())),
+    )
+
+
+EXTRAS = {
+    "custom-metric": (custom_metric, {}),
+    "custom-objective": (custom_objective, {"obj": logistic}),
+    "learning-rates": (learning_rates, {"callbacks": [scheduler(RATES)]}),
+}
+
+
+def continued(problem):
+    earlier, _ = problem.train(EARLIER_ROUNDS)
+    model, scores = problem.train(ROUND_LIMIT, early_stopping_rounds=PATIENCE, xgb_model=earlier)
+    return model, (
+        "continued",
+        ("earlier-rounds", EARLIER_ROUNDS),
+        ("rounds", ROUND_LIMIT),
+        ("patience", PATIENCE),
+        ("history", *history(scores)),
+        ("best-iteration", model.best_iteration),
+        ("best-score", float(model.best_score)),
+        ("predictions", ("eval", *model.predict(problem.deval).tolist())),
+    )
 
 
 def generate(case, version):
@@ -291,6 +423,16 @@ def generate(case, version):
         fold_weight = None if weight is None else weight[train]
         refuse_fragile(params, x[train], y[train], fold_weight, stopped_cv_rounds + PATIENCE, rng)
 
+    problem = Problem(params, dtrain, deval)
+    continued_model, continued_field = continued(problem)
+    refuse_fragile(params, x, y, weight, continued_model.num_boosted_rounds(), rng)
+    extras = []
+    for extra in case.extras:
+        make, options = EXTRAS[extra]
+        extras.append(make(problem))
+        if options:
+            refuse_fragile(params, x, y, weight, ROUNDS, rng, **options)
+
     return [
         ("case", case.name),
         ("xgboost", version),
@@ -344,6 +486,8 @@ def generate(case, version):
                 ("scores", *cv_scores(stopped_cv)),
             ),
         ),
+        continued_field,
+        *extras,
     ]
 
 

@@ -1,16 +1,23 @@
 #lang racket/base
 
-(require (only-in racket/format ~a)
+;; test-runtime first: it pins OpenMP before the FFI loads.
+(require "../private/test-runtime.rkt" ;; noqa
+         (only-in ffi/vector f32vector->list)
+         (only-in racket/format ~a)
          (only-in racket/list flatten)
-         (only-in racket/match match)
+         (only-in racket/match match match-lambda)
          (only-in racket/path path-has-extension?)
          racket/runtime-path
-         (only-in threading ~>))
+         (only-in threading ~>)
+         (only-in "../main.rkt" dmatrix dmatrix-label dmatrix-weight))
 
-(provide fixture-names
+(provide fixture->evals
+         fixture-names
+         fixture-params
          fixture-ref
          fixture-value
          fixture-weights
+         logistic-loss
          python-difference
          read-fixture)
 
@@ -37,6 +44,28 @@
 (define (fixture-value fixture . path)
   (match (apply fixture-ref fixture path)
     [(list value) value]))
+
+(define (fixture->evals fixture)
+  (for/list ([set (in-list '("train" "eval"))])
+    (define field (string->symbol set))
+    (cons set
+          (dmatrix (fixture-ref fixture field 'rows)
+                   #:labels (fixture-ref fixture field 'labels)
+                   #:weights (fixture-weights fixture field)))))
+
+(define (fixture-params fixture)
+  (map (match-lambda [(list key value) (cons key value)]) (fixture-ref fixture 'params)))
+
+;; The derivatives of the logistic loss, with the weights of the data: the custom
+;; objective of the fixtures.
+(define (logistic-loss margins dm)
+  (for/lists (gradient hessian)
+             ([margin (in-list (f32vector->list margins))]
+              [label (in-list (dmatrix-label dm))]
+              [weight (in-list (dmatrix-weight dm))])
+    (define probability (/ 1.0 (+ 1.0 (exp (- margin)))))
+    (values (* weight (- probability label))
+            (* weight probability (- 1.0 probability)))))
 
 (define (matches? expected actual tolerance)
   (or (eqv? expected actual)

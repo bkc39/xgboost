@@ -5,10 +5,12 @@
 
 (require ffi/vector
          (only-in racket/contract/base
+                  ->
                   cons/c
                   flat-contract-with-explanation
                   flat-named-contract
                   listof
+                  non-empty-listof
                   or/c
                   the-unsupplied-arg)
          (only-in racket/contract/combinator raise-blame-error)
@@ -16,7 +18,7 @@
          (only-in racket/format ~a ~s)
          (only-in racket/list check-duplicates)
          (only-in racket/match match match-define match-lambda)
-         (only-in "../foreign.rkt" dmatrix-cols dmatrix-rows dmatrix?)
+         (only-in "../foreign.rkt" booster? dmatrix-cols dmatrix-rows dmatrix?)
          (only-in "booster.rkt" booster-best-iteration booster-boosted-rounds gblinear?)
          "input.rkt")
 
@@ -26,7 +28,6 @@
          data-or-dmatrix/c
          data-source
          data/c
-         early-stopping-agrees
          dataframe-column/c
          entries/c
          eval-history/c
@@ -36,12 +37,15 @@
          feature-types/c
          feature-weights/c
          group/c
+         hook/c
          indptr/c
          input-agrees
          iteration-end/c
+         metric-fn/c
          metric-name/c
          missing/c
          ncol/c
+         needs-evals
          numbers/c
          params/c
          raw-only/c
@@ -376,12 +380,18 @@
                 (or (names-problem names) (ormap set-problem names sets))]
                [_ "expected a list of pairs of a name and an evaluation set"])))
 
-(define (early-stopping-agrees early-stopping-rounds evals)
-  (agrees (and (given early-stopping-rounds)
+(define (needs-evals keyword v evals)
+  (agrees (and (given v)
                (null? (or (given evals) '()))
-               "#:early-stopping-rounds needs an evaluation set in #:evals")))
+               (~a keyword " needs an evaluation set in #:evals"))))
 
 (define metric-name/c (or/c string? symbol?))
+(define metric-score/c (cons/c string? real?))
+(define metric-fn/c
+  (-> f32vector? dmatrix? (or/c metric-score/c (non-empty-listof metric-score/c))))
+
+(define hook/c
+  (-> booster? exact-nonnegative-integer? list? (or/c boolean? void?)))
 
 (define eval-history/c
   (flat-named-contract 'eval-history/c

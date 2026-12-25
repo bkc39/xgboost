@@ -1,8 +1,10 @@
 #lang scribble/manual
 
-@(require (for-label racket/base
+@(require (for-label ffi/vector
+                     racket/base
                      racket/contract
                      racket/dict
+                     (only-in racket/list last)
                      "../../main.rkt"))
 
 @title[#:tag "training"]{Training}
@@ -73,9 +75,8 @@ reverses either:
 A model loaded by any of these routes produces the same predictions as the
 original booster.
 
-@margin-note{@racket[save-model] persists only the trained trees. To checkpoint
-mid-training and resume per-iteration updates in lockstep, use the full-state
-snapshots described in @secref["config"].}
+@margin-note{@racket[save-model] persists only the trained trees. The full-state
+snapshots described in @secref["config"] have the parameters too.}
 
 @section[#:tag "early-stopping"]{Scores and early stopping}
 
@@ -118,9 +119,81 @@ DataFrame with a column for each:
 (~> model booster-eval-history eval-history->dataframe)
 ]
 
+@section[#:tag "metric-functions"]{Your own metric}
+
+A @racket[#:metric-fn] scores the predictions for each evaluation set after each
+round. It returns a name and a number, which is printed, recorded and used by early
+stopping as XGBoost's scores are:
+
+@racketblock[
+(define (accuracy predictions dm)
+  (define right
+    (for/sum ([p (in-list (f32vector->list predictions))]
+              [label (in-list (dmatrix-label dm))])
+      (if (= label (if (> p 0.5) 1 0)) 1 0)))
+  (cons "accuracy" (/ right (dmatrix-rows dm))))
+
+(train dtrain
+       #:objective "binary:logistic"
+       #:rounds 1000
+       #:evals (list (cons "valid" dvalid))
+       #:metric-fn accuracy
+       #:early-stopping-rounds 20
+       #:maximize? #t)
+]
+
+Without @racket[#:maximize?], this would stop at the lowest accuracy.
+
+@section[#:tag "callbacks"]{Callbacks}
+
+A callback is called around the training and each round. This one stops when the score
+is good enough:
+
+@racketblock[
+(define good-enough
+  (training-callback
+   #:after-iteration
+   (lambda (model round history)
+     (< (last (dict-ref (dict-ref history "valid") "rmse")) 0.1))))
+
+(train dtrain
+       #:rounds 1000
+       #:evals (list (cons "valid" dvalid))
+       #:callbacks (list good-enough))
+]
+
+Three come with the package. @racket[early-stopping] does what
+@racket[#:early-stopping-rounds] does, by a metric that you choose, and can return the
+model of the best round. @racket[learning-rate-scheduler] changes the learning rate.
+@racket[training-checkpoint] saves the model every so many rounds:
+
+@racketblock[
+(train dtrain
+       #:rounds 1000
+       #:evals (list (cons "train" dtrain) (cons "valid" dvalid))
+       #:eval-metric '("mae" "rmse")
+       #:callbacks
+       (list (early-stopping #:rounds 20 #:metric-name "mae" #:save-best? #t)
+             (learning-rate-scheduler (lambda (round) (* 0.3 (expt 0.99 round))))
+             (training-checkpoint "checkpoints" #:interval 50)))
+]
+
+@section[#:tag "continuing"]{Continuing}
+
+@racket[#:from] adds rounds to a model, or to the file or bytes of one, which stays as
+it is:
+
+@racketblock[
+(define longer
+  (train dtrain #:rounds 50 #:from model))
+(train dtrain #:rounds 50 #:from "model.ubj" #:max-depth 3 #:eta 0.1)
+]
+
+A booster brings its parameters along. A file does not have them, so give them again.
+
 @section[#:tag "own-loop"]{Your own loop}
 
-To do something else between rounds, build an untrained booster with
+For full control, build an untrained booster with
 @racket[#:rounds 0] and step it with @racket[booster-update-one-iter!].
 @racket[booster-eval-one-iter] returns XGBoost's line of metrics, which
 @racket[parse-eval-line] turns into a hash:
