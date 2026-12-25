@@ -70,9 +70,9 @@
 
 ;; Defines a function that creates a DMatrix and gives it the metadata of its
 ;; keywords. `s` is bound to the subject of errors about the matrix, which are of
-;; the argument `about`, and `types` to the value of #:feature-types. With #:columns-of, the keywords may name columns of `X`:
-;; `used` is bound to those, and `create` gives the names and types of the others
-;; after the matrix.
+;; the argument `about`, and `types` to the value of #:feature-types. With
+;; #:columns-of, the keywords may name columns of `X`: `used` is bound to those, and
+;; `create` gives the names and types of the others after the matrix.
 (define-syntax-parse-rule (define-constructor (name:id formal ...) ;; noqa
                             #:subject (s:id about:str)
                             #:feature-types types:id
