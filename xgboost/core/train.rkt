@@ -8,7 +8,7 @@
 ;; `#:objective-fn` supplying gradient and Hessian — with callbacks around them.
 ;; The remaining procedures are thin per-step training calls.
 
-(require (only-in racket/dict in-dict)
+(require (only-in racket/dict dict-keys in-dict)
          (only-in racket/match match match-define)
          (only-in threading ~>)
          (prefix-in foreign: "../foreign.rkt")
@@ -24,8 +24,14 @@
          "features.rkt"
          "input.rkt")
 
-(provide boost!
+(provide as-dmatrix
+         boost!
+         log-scores!
+         round-procedures
+         run-rounds!
+         set-params!
          train
+         training-params
          booster-update-one-iter!
          booster-train-one-iter!
          booster-eval-one-iter)
@@ -48,20 +54,63 @@
       (for/list ([metric (in-list metrics)]) (cons 'eval_metric metric))
       (maybe-param 'eval_metric metrics)))
 
+(define (training-params params
+                         #:objective objective
+                         #:eta eta
+                         #:max-depth max-depth
+                         #:num-class num-class
+                         #:eval-metric eval-metric
+                         #:verbosity verbosity)
+  (append (params->pairs params)
+          (maybe-param 'objective objective)
+          (maybe-param 'eta eta)
+          (maybe-param 'max_depth max-depth)
+          (maybe-param 'num_class num-class)
+          (metric-params eval-metric)
+          (maybe-param 'verbosity verbosity)))
+
+(define (set-params! b pairs)
+  (for ([(key value) (in-dict pairs)])
+    (booster-set-param! b key value)))
+
+(define (as-dmatrix s data
+                    #:labels labels
+                    #:weights weights
+                    #:columns columns
+                    #:ncol [ncol #f]
+                    #:missing missing
+                    #:categorical [categorical #f]
+                    #:unseen-category unseen-category
+                    #:features [features uncoded])
+  (if (foreign:dmatrix? data)
+      data
+      (dmatrix data
+               #:labels labels
+               #:weights weights
+               #:columns columns
+               #:ncol ncol
+               #:missing missing
+               #:categorical categorical
+               #:unseen-category unseen-category
+               #:features features
+               #:subject s)))
+
 ;; A table is read as the training data was.
-(define (evaluation-set s data dtrain labels weights columns missing unseen-category)
-  (cond
-    [(foreign:dmatrix? data) data]
-    [else
-     (check-names s (matrix-names dtrain) (feature-names data columns (used-columns labels weights)))
-     (dmatrix data
+(define (evaluation-set s data dtrain
+                        #:labels labels
+                        #:weights weights
+                        #:columns columns
+                        #:missing missing
+                        #:unseen-category unseen-category)
+  (unless (foreign:dmatrix? data)
+    (check-names s (matrix-names dtrain) (feature-names data columns (used-columns labels weights))))
+  (as-dmatrix s data
               #:labels labels
               #:weights weights
               #:columns columns
               #:missing missing
               #:unseen-category unseen-category
-              #:features (matrix-coding dtrain)
-              #:subject s)]))
+              #:features (matrix-coding dtrain)))
 
 (define (evals-subject who name)
   (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
@@ -101,10 +150,10 @@
   (model-coding 'train model))
 
 ;; XGBoost makes a booster of another kind anew, without the rounds that it has.
-(define (call-keeping-rounds b set-params!)
+(define (call-keeping-rounds b change-params!)
   (define rounds (booster-boosted-rounds b))
   (define kind (booster-kind b #:who 'train))
-  (set-params!)
+  (change-params!)
   (define new-kind (booster-kind b #:who 'train))
   (unless (or (zero? rounds) (equal? new-kind kind))
     (raise-arguments-error 'train
@@ -113,25 +162,34 @@
                            "booster of the parameters" new-kind
                            "rounds of #:from" rounds)))
 
-;; Without `scores`, a round has none. The model that training continues, `from`, is
-;; the caller's, and is not given the log even if a hook returns it.
-(define (boost! model rounds callbacks #:update! update! #:scores scores #:from [from #f])
+;; Does not call the hooks after the training. -> #t if a hook stopped it after a round,
+;; not before one.
+(define (run-rounds! model rounds callbacks #:update! update! #:scores scores)
   (define (stops? hook round newest)
     (for/fold ([stop? #f]) ([callback (in-list callbacks)])
       (or (eq? ((hook callback) model round newest) #t) stop?)))
-  (define (score! round)
-    (define newest (scores round))
-    (set-booster-impl-log! model (cons newest (booster-impl-log model)))
-    newest)
   (for ([callback (in-list callbacks)])
     ((training-callback-before-training callback) model))
   (let loop ([round 0] [newest '()])
-    (unless (or (= round rounds)
-                (stops? training-callback-before-iteration round newest))
-      (update! round)
-      (define scored (if scores (score! round) '()))
-      (unless (stops? training-callback-after-iteration round scored)
-        (loop (add1 round) scored))))
+    (cond
+      [(or (= round rounds) (stops? training-callback-before-iteration round newest)) #f]
+      [else
+       (update! round)
+       (define scored (if scores (scores round) '()))
+       (or (stops? training-callback-after-iteration round scored)
+           (loop (add1 round) scored))])))
+
+(define (log-scores! b scores)
+  (set-booster-impl-log! b (cons scores (booster-impl-log b))))
+
+;; The model that training continues, `from`, is the caller's, and is not given the
+;; log even if a hook returns it.
+(define (boost! model rounds callbacks #:update! update! #:scores scores #:from [from #f])
+  (define (score! round)
+    (define newest (scores round))
+    (log-scores! model newest)
+    newest)
+  (run-rounds! model rounds callbacks #:update! update! #:scores (and scores score!))
   (define log (booster-impl-log model))
   (for/fold ([model model]) ([callback (in-list callbacks)])
     (match ((training-callback-after-training callback) model)
@@ -140,6 +198,40 @@
          (set-booster-impl-log! replacement log))
        replacement]
       [_ model])))
+
+(define (round-procedures who b dtrain named-sets
+                          #:objective-fn objective-fn
+                          #:metric-fn metric-fn
+                          #:early-stopping-rounds early-stopping-rounds)
+  (define (update! round)
+    (cond
+      [objective-fn
+       (define-values (preds _shape)
+         (foreign:booster-predict b dtrain #:output 'margin #:training? #t))
+       (define-values (gradient hessian) (objective-fn preds dtrain))
+       (foreign:booster-train-one-iter! b round dtrain
+                                        (derivatives who "the gradient" gradient)
+                                        (derivatives who "the Hessian" hessian))]
+      [else (foreign:booster-update-one-iter! b round dtrain)]))
+  (define output (if objective-fn 'margin 'value))
+  (define (own-scores)
+    (for/list ([(name dm) (in-dict named-sets)])
+      (define-values (preds _shape) (foreign:booster-predict b dm #:output output))
+      (cons name (metric-fn-scores metric-fn preds dm))))
+  (define names (dict-keys named-sets))
+  (define first-scores #f)
+  (define (scores round)
+    (define built-in (parse-scores (foreign:booster-eval-one-iter b round named-sets) names))
+    (define all (if metric-fn (add-scores who built-in (own-scores)) built-in))
+    (when (and early-stopping-rounds (null? all))
+      (raise-arguments-error who
+                             "#:early-stopping-rounds has no metric to go by"
+                             "rounds" early-stopping-rounds))
+    (if first-scores
+        (check-same-metrics who round first-scores all)
+        (set! first-scores all))
+    all)
+  (values update! scores))
 
 (define (train X
                #:labels [labels #f]
@@ -168,20 +260,17 @@
   (define s (subject 'train "X" '()))
   (define start (and from (start-from from)))
   (define dtrain
-    (if (foreign:dmatrix? X)
-        X
-        (dmatrix X
-                 #:labels labels
-                 #:weights weights
-                 #:columns columns
-                 #:ncol ncol
-                 #:missing missing
-                 #:categorical categorical
-                 #:unseen-category unseen-category
-                 #:features (if start
-                                (features-to-continue s start X labels weights columns)
-                                uncoded)
-                 #:subject s)))
+    (as-dmatrix s X
+                #:labels labels
+                #:weights weights
+                #:columns columns
+                #:ncol ncol
+                #:missing missing
+                #:categorical categorical
+                #:unseen-category unseen-category
+                #:features (if (and start (not (foreign:dmatrix? X)))
+                               (features-to-continue s start X labels weights columns)
+                               uncoded)))
   (match-define (list (cons eval-names eval-data) ...) evals) ;; noqa
   (define eval-subjects
     (for/list ([name (in-list eval-names)])
@@ -189,7 +278,12 @@
   (define eval-sets
     (for/list ([set-subject (in-list eval-subjects)]
                [data (in-list eval-data)])
-      (evaluation-set set-subject data dtrain labels weights columns missing unseen-category)))
+      (evaluation-set set-subject data dtrain
+                      #:labels labels
+                      #:weights weights
+                      #:columns columns
+                      #:missing missing
+                      #:unseen-category unseen-category)))
   (define used (cons dtrain eval-sets))
   (define b (or start (foreign:booster-create used)))
   ;; XGBoost forgets the DMatrices of a booster that it loads a model into.
@@ -211,49 +305,22 @@
         [dm (in-list eval-sets)])
     (check-width set-subject (foreign:dmatrix-cols dtrain) (foreign:dmatrix-cols dm)
                  #:narrower? #t))
-  (define all-params
-    (append (params->pairs params)
-            (maybe-param 'objective objective)
-            (maybe-param 'eta eta)
-            (maybe-param 'max_depth max-depth)
-            (maybe-param 'num_class num-class)
-            (metric-params eval-metric)
-            (maybe-param 'verbosity verbosity)))
-  (define (set-params!)
-    (for ([param (in-list all-params)])
-      (match-define (cons key value) param)
-      (booster-set-param! b key value)))
+  (define pairs
+    (training-params params
+                     #:objective objective
+                     #:eta eta
+                     #:max-depth max-depth
+                     #:num-class num-class
+                     #:eval-metric eval-metric
+                     #:verbosity verbosity))
   (if from
-      (call-keeping-rounds b set-params!)
-      (set-params!))
-  (define (update! round)
-    (cond
-      [objective-fn
-       (define-values (preds _shape)
-         (foreign:booster-predict b dtrain #:output 'margin #:training? #t))
-       (define-values (gradient hessian) (objective-fn preds dtrain))
-       (foreign:booster-train-one-iter! b round dtrain
-                                        (derivatives 'train "the gradient" gradient)
-                                        (derivatives 'train "the Hessian" hessian))]
-      [else (foreign:booster-update-one-iter! b round dtrain)]))
-  (define named-sets (map cons eval-names eval-sets))
-  (define output (if objective-fn 'margin 'value))
-  (define (own-scores)
-    (for/list ([(name dm) (in-dict named-sets)])
-      (define-values (preds _shape) (foreign:booster-predict b dm #:output output))
-      (cons name (metric-fn-scores metric-fn preds dm))))
-  (define first-scores #f)
-  (define (scores round)
-    (define built-in (parse-scores (foreign:booster-eval-one-iter b round named-sets) eval-names))
-    (define all (if metric-fn (add-scores built-in (own-scores)) built-in))
-    (when (and early-stopping-rounds (null? all))
-      (raise-arguments-error 'train
-                             "#:early-stopping-rounds has no metric to go by"
-                             "rounds" early-stopping-rounds))
-    (if first-scores
-        (check-same-metrics round first-scores all)
-        (set! first-scores all))
-    all)
+      (call-keeping-rounds b (lambda () (set-params! b pairs)))
+      (set-params! b pairs))
+  (define-values (update! scores)
+    (round-procedures 'train b dtrain (map cons eval-names eval-sets)
+                      #:objective-fn objective-fn
+                      #:metric-fn metric-fn
+                      #:early-stopping-rounds early-stopping-rounds))
   (define evaluates? (pair? evals))
   (define callbacks
     (append own-callbacks

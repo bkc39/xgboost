@@ -60,6 +60,7 @@
          row-values/c
          source-names
          source-rows
+         trained/c
          training-input-agrees
          weights/c)
 
@@ -413,11 +414,13 @@
 (define metric-fn/c
   (-> f32vector? dmatrix? (or/c metric-score/c (non-empty-listof metric-score/c))))
 
-(define round-scores/c
-  (listof (cons/c string? (listof (cons/c string? flonum?)))))
+;; In `cv` a hook gets the folds' boosters, and a score is a mean and a deviation.
+(define trained/c (or/c booster? (non-empty-listof booster?)))
+(define score/c (or/c flonum? (cons/c flonum? flonum?)))
+(define round-scores/c (listof (cons/c string? (listof (cons/c string? score/c)))))
 
 (define hook/c
-  (-> booster? exact-nonnegative-integer? round-scores/c (or/c boolean? void?)))
+  (-> trained/c exact-nonnegative-integer? round-scores/c (or/c boolean? void?)))
 
 (define checkpoint-name/c
   (explained 'checkpoint-name/c

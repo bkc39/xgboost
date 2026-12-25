@@ -41,8 +41,10 @@
                   training-checkpoint)
          (only-in "core/categories.rkt" booster-categories dmatrix-categories)
          "core/category-contracts.rkt"
+         "core/cv.rkt"
          "core/dmatrix.rkt"
          (only-in "core/evaluation.rkt" booster-eval-history eval-history->dataframe)
+         (only-in "core/folds.rkt" folds-agree folds/c)
          "core/global.rkt"
          "core/input-contracts.rkt"
          (only-in "core/input.rkt" dataframe-column->f32vector series->f32vector)
@@ -159,6 +161,45 @@
                 #:base-margin
                 [|#:base-margin| (b arg ...)
                  (prediction-margin/c name b (buffer-source rows #f) #:in-place? #t)])))
+
+;; The contract of `train` and of `cv`, whose own options and preconditions may use `X`
+;; and the arguments bound for them here.
+(define-syntax-parse-rule (trainer/c name:id (option ...) clause ...)
+  #:with (X labels weights columns ncol categorical metric-fn early-stopping-rounds)
+  (datum->syntax #'name
+                 '(X |#:labels| |#:weights| |#:columns| |#:ncol| |#:categorical|
+                     |#:metric-fn| |#:early-stopping-rounds|))
+  (rename-contract
+   (->i ([X data-or-dmatrix/c])
+        (#:labels [labels (X ncol) (raw-only/c X (row-values/c (data-source X ncol)))]
+         #:weights [weights (X ncol) (raw-only/c X (row-values/c (data-source X ncol)))]
+         #:columns [columns (X) (raw-only/c X (columns/c X))]
+         #:ncol [ncol (X) (raw-only/c X (ncol/c X))]
+         #:missing [|#:missing| (X) (raw-only/c X missing/c)]
+         #:categorical [categorical (X columns) (raw-only/c X (categorical/c X columns))]
+         #:unseen-category [|#:unseen-category| (X) (raw-only/c X unseen-category/c 'error)]
+         #:params [|#:params| params/c]
+         #:rounds [|#:rounds| exact-nonnegative-integer?]
+         #:objective [|#:objective| any/c]
+         #:objective-fn [|#:objective-fn| (or/c #f objective/c)]
+         #:eta [|#:eta| any/c]
+         #:max-depth [|#:max-depth| any/c]
+         #:num-class [|#:num-class| any/c]
+         #:eval-metric [|#:eval-metric|
+                        (or/c #f metric-name/c (non-empty-listof metric-name/c))]
+         #:early-stopping-rounds [early-stopping-rounds (or/c #f exact-positive-integer?)]
+         #:maximize? [|#:maximize?| (or/c 'auto boolean?)]
+         #:verbose-eval [|#:verbose-eval| (or/c boolean? exact-positive-integer?)]
+         #:metric-fn [metric-fn (or/c #f metric-fn/c)]
+         #:callbacks [|#:callbacks| (listof training-callback?)]
+         #:verbosity [|#:verbosity| any/c]
+         option ...)
+        #:pre/desc (X ncol columns labels weights |#:objective-fn|)
+        (training-input-agrees X ncol columns labels weights |#:objective-fn|)
+        #:pre/desc (categorical labels weights)
+        (categorical-agrees categorical `(("#:labels" . ,labels) ("#:weights" . ,weights)))
+        clause ...)
+   'name))
 
 (provide
  (contract-out
@@ -279,54 +320,39 @@
                        ([columns f32-columns/c])
                        #:rows (f32vector-length (car columns)))]
   [train
-   (rename-contract
-    (->i ([X data-or-dmatrix/c])
-         (#:labels [|#:labels| (X |#:ncol|)
-                               (raw-only/c X (row-values/c (data-source X |#:ncol|)))]
-          #:weights [|#:weights| (X |#:ncol|)
-                                 (raw-only/c X (row-values/c (data-source X |#:ncol|)))]
-          #:columns [|#:columns| (X) (raw-only/c X (columns/c X))]
-          #:ncol [|#:ncol| (X) (raw-only/c X (ncol/c X))]
-          #:missing [|#:missing| (X) (raw-only/c X missing/c)]
-          #:categorical [|#:categorical| (X |#:columns|)
-                                         (raw-only/c X (categorical/c X |#:columns|))]
-          #:unseen-category [|#:unseen-category| (X) (raw-only/c X unseen-category/c 'error)]
-          #:evals [|#:evals| (X |#:labels| |#:weights| |#:columns|)
-                             (evals/c X |#:labels| |#:weights| |#:columns|)]
-          #:params [|#:params| params/c]
-          #:rounds [|#:rounds| exact-nonnegative-integer?]
-          #:objective [|#:objective| any/c]
-          #:objective-fn [|#:objective-fn| (or/c #f objective/c)]
-          #:eta [|#:eta| any/c]
-          #:max-depth [|#:max-depth| any/c]
-          #:num-class [|#:num-class| any/c]
-          #:eval-metric [|#:eval-metric|
-                         (or/c #f metric-name/c (non-empty-listof metric-name/c))]
-          #:early-stopping-rounds [|#:early-stopping-rounds| (or/c #f exact-positive-integer?)]
-          #:maximize? [|#:maximize?| (or/c 'auto boolean?)]
-          #:verbose-eval [|#:verbose-eval| (or/c boolean? exact-positive-integer?)]
-          #:metric-fn [|#:metric-fn| (or/c #f metric-fn/c)]
-          #:callbacks [|#:callbacks| (listof training-callback?)]
-          #:from [|#:from| (or/c #f booster? path-string? bytes?)]
-          #:verbosity [|#:verbosity| any/c])
-         #:pre/desc (X |#:ncol| |#:columns| |#:labels| |#:weights| |#:objective-fn|)
-         (training-input-agrees X |#:ncol| |#:columns| |#:labels| |#:weights| |#:objective-fn|)
-         #:pre/desc (|#:categorical| |#:labels| |#:weights|)
-         (categorical-agrees |#:categorical| `(("#:labels" . ,|#:labels|)
-                                               ("#:weights" . ,|#:weights|)))
-         #:pre/desc (|#:early-stopping-rounds| |#:evals|)
-         (needs-evals "#:early-stopping-rounds" |#:early-stopping-rounds| |#:evals|)
-         #:pre/desc (|#:metric-fn| |#:evals|)
-         (needs-evals "#:metric-fn" |#:metric-fn| |#:evals|)
-         [result booster?])
-    'train)]
+   (trainer/c train
+              (#:evals [|#:evals| (X |#:labels| |#:weights| |#:columns|)
+                                  (evals/c X |#:labels| |#:weights| |#:columns|)]
+               #:from [|#:from| (or/c #f booster? path-string? bytes?)])
+              #:pre/desc (|#:early-stopping-rounds| |#:evals|)
+              (needs-evals "#:early-stopping-rounds" |#:early-stopping-rounds| |#:evals|)
+              #:pre/desc (|#:metric-fn| |#:evals|)
+              (needs-evals "#:metric-fn" |#:metric-fn| |#:evals|)
+              [result booster?])]
+  [cv
+   (trainer/c cv
+              (#:folds [|#:folds| (X |#:ncol|) (folds/c X |#:ncol|)]
+               #:stratified? [|#:stratified?| any/c]
+               #:shuffle? [|#:shuffle?| any/c]
+               #:random-state [|#:random-state| (integer-in 0 2147483647)]
+               #:keep-models? [|#:keep-models?| any/c])
+              #:pre/desc (X |#:ncol| |#:folds| |#:stratified?|)
+              (folds-agree X |#:ncol| |#:folds| |#:stratified?|)
+              [result cv-result?])]
+  [struct cv-result ([scores (listof (cons/c string? (listof flonum?)))]
+                     [best-iteration (or/c #f exact-nonnegative-integer?)]
+                     [best-score (or/c #f flonum?)]
+                     [folds list?]
+                     [models (or/c #f (listof booster?))])
+    #:omit-constructor]
+  [cv-result->dataframe (-> cv-result? dataframe?)]
   [training-callback? (-> any/c boolean?)]
   [training-callback
    (->* ()
-        (#:before-training (-> booster? any)
+        (#:before-training (-> trained/c any)
          #:before-iteration hook/c
          #:after-iteration hook/c
-         #:after-training (-> booster? (or/c booster? void?)))
+         #:after-training (-> trained/c (or/c booster? void?)))
         training-callback?)]
   [early-stopping
    (->* (#:rounds exact-positive-integer?)

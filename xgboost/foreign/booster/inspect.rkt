@@ -8,10 +8,11 @@
          (only-in racket/match match match-define)
          racket/string
          "../error.rkt"
+         (only-in "../pointer.rkt" cblock->f32vector)
          "../raw/booster.rkt"
          (only-in "../structs.rkt" booster-impl-line-capacity set-booster-impl-line-capacity!)
          (only-in "derived.rkt" change-info!)
-         (only-in "kept-predictions.rkt" end-use! follow-margin! start-use!))
+         (only-in "kept-predictions.rkt" follow-margin! use-predictions!))
 
 (provide booster-set-attr!
          booster-delete-attr!
@@ -36,19 +37,11 @@
              (change-info! h (lambda () (xgb-booster-delete-attr/raw h key)))))
 
 (define (booster-get-attr h key)
-  (define-values (rc len found)
-    (xgb-probe 'booster-get-attr
-               (xgb-booster-get-attr/raw h key 0 (make-bytes 0))))
-  (cond
-    [(and (= rc xgb-ok) (zero? found)) #f]
-    [(= rc xgb-ok) ""]
-    [else
-     (define buf (make-bytes len))
-     (define-values (len2 found2)
-       (xgb-check 'booster-get-attr (xgb-booster-get-attr/raw h key len buf)))
-     (cond
-       [(zero? found2) #f]
-       [else (bytes->string/utf-8 buf #f 0 len2)])]))
+  (define-values (value found)
+    (copy-bytes-result 'booster-get-attr
+                       (lambda (capacity buf)
+                         (xgb-booster-get-attr/raw h key capacity buf))))
+  (and (positive? found) (bytes->string/utf-8 value)))
 
 (define (booster-get-attr-names h)
   (copy-nul-separated-result
@@ -100,8 +93,8 @@
         ""))
   (format "{~a~a}" base names))
 
-(define (u64vector->list vec)
-  (for/list ([i (in-range (u64vector-length vec))])
+(define (first-u64s vec n)
+  (for/list ([i (in-range n)])
     (u64vector-ref vec i)))
 
 (define (booster-feature-score h
@@ -109,36 +102,23 @@
                                #:feature-names [feature-names #f]
                                #:config [config #f])
   (define cfg (or config (feature-score-config importance-type feature-names)))
-  (define-values (rc feature-len n-features dim n-scores)
-    (xgb-probe 'booster-feature-score
-               (xgb-booster-feature-score/raw h cfg
-                                              0 (make-bytes 0)
-                                              0 (make-u64vector 0)
-                                              0 (make-f32vector 0))))
-  (cond
-    [(= rc xgb-ok)
-     (hash 'features '()
-           'shape '()
-           'scores (make-f32vector 0))]
-    [else
-     (define feature-buf (make-bytes feature-len))
-     (define shape-buf (make-u64vector dim))
-     (define score-buf (make-f32vector n-scores))
-     (define-values (feature-len2 n-features2 dim2 n-scores2)
-       (xgb-check 'booster-feature-score
-                  (xgb-booster-feature-score/raw h cfg
-                                                 feature-len feature-buf
-                                                 dim shape-buf
-                                                 n-scores score-buf)))
-     (unless (and (= feature-len2 feature-len)
-                  (= n-features2 n-features)
-                  (= dim2 dim)
-                  (= n-scores2 n-scores))
-       (error 'booster-feature-score
-              "feature score output shape changed during copy"))
-     (hash 'features (nul-separated-bytes->strings feature-buf n-features2)
-           'shape (u64vector->list shape-buf)
-           'scores score-buf)]))
+  ;; As in `copy-bytes-result`, there are calls until one fits.
+  (let loop ([feature-capacity 0] [shape-capacity 0] [score-capacity 0])
+    (define features (make-bytes feature-capacity))
+    (define shape (make-u64vector shape-capacity))
+    (define scores (make-f32vector score-capacity))
+    (define-values (rc feature-len n-features dim n-scores)
+      (xgb-probe 'booster-feature-score
+                 (xgb-booster-feature-score/raw h cfg
+                                                feature-capacity features
+                                                shape-capacity shape
+                                                score-capacity scores)))
+    (cond
+      [(= rc xgb-ok)
+       (hash 'features (nul-separated-bytes->strings (subbytes features 0 feature-len) n-features)
+             'shape (first-u64s shape dim)
+             'scores (cblock->f32vector (f32vector->cpointer scores) n-scores))]
+      [else (loop feature-len dim n-scores)])))
 
 ;; `eval-set` is a list of (name . dmatrix) pairs, in the order their
 ;; metrics should appear in the result line.  Returns a string like
@@ -146,26 +126,21 @@
 ;; matching the format XGBoost prints during default training.
 (define (booster-eval-one-iter h iter eval-set)
   (match-define (list (cons names dmats) ...) eval-set) ;; noqa
-  ;; To follow a margin is a use too, so all of that comes before the uses in order.
-  (for ([dm (in-list dmats)])
-    (follow-margin! 'booster-eval-one-iter h dm))
-  (define uses
-    (for/list ([dm (in-list dmats)])
-      (start-use! 'booster-eval-one-iter h dm)))
+  (define (evaluate capacity buf)
+    (for ([dm (in-list dmats)])
+      (follow-margin! 'booster-eval-one-iter h dm))
+    (use-predictions! h
+                      dmats
+                      (lambda () (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf))
+                      ;; The line does not tell how many values they are.
+                      (lambda (_status _len) #f)))
   (define capacity (booster-impl-line-capacity h))
-  (define buf (make-bytes capacity))
-  (define-values (rc len)
-    (xgb-probe 'booster-eval-one-iter
-               (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf)))
-  ;; The line does not tell the width.
-  (for ([use (in-list uses)])
-    (end-use! use 0))
-  (cond
-    [(= rc xgb-ok) (bytes->string/utf-8 buf #f 0 len)]
-    [else
-     ;; Another call computes every metric again, so leave room for later lines.
-     (set-booster-impl-line-capacity! h (* 2 len))
-     (booster-eval-one-iter h iter eval-set)]))
+  (define line (copy-bytes-result 'booster-eval-one-iter evaluate capacity))
+  (define len (bytes-length line))
+  ;; Another call computes every metric again, so leave room for later lines.
+  (when (> len capacity)
+    (set-booster-impl-line-capacity! h (* 2 len)))
+  (bytes->string/utf-8 line))
 
 ;; A number as C++, Python or Racket prints it, or #f.
 (define (string->score text)

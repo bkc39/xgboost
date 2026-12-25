@@ -22,11 +22,11 @@
 ;;             the buffer size its evaluation lines need.  `widths` has the number
 ;;             of values for a row by output.  The rest is for
 ;;             booster/kept-predictions.rkt:
-;;             `uses` has the last use of each DMatrix, which it keeps weakly;
-;;             `entries` has a box of what XGBoost keeps predictions for;
-;;             `model` and `params` count their changes; `rounds?` is #t if there
-;;             are rounds for certain.  `derived` is for booster/derived.rkt: a box
-;;             of what was worked out from the attributes and feature info, or #f.
+;;             `entries` has what XGBoost may keep predictions for, and `uses` the
+;;             same by DMatrix, which it keeps weakly, and OS thread; `version`
+;;             counts what ends complete predictions, and `params` the changes of
+;;             parameters.  `derived` is for booster/derived.rkt: a box of what was
+;;             worked out from the attributes and feature info, or #f.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -96,11 +96,10 @@
                              [line-capacity #:mutable]
                              uses
                              widths
-                             entries
-                             [model #:mutable]
+                             [entries #:mutable]
+                             [version #:mutable]
                              [params #:mutable]
-                             [derived #:mutable]
-                             [rounds? #:auto #:mutable])
+                             [derived #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -114,7 +113,7 @@
 (define booster-cache booster-impl-cache)
 
 (define (wrap-booster h cache)
-  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) (box '()) 0 0 (box #f)))
+  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 (box #f)))
 
 (define (booster-free! b)
   (define h (booster-handle b))

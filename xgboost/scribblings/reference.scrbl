@@ -360,8 +360,10 @@ Writes a human-readable rendering of @racket[dm] to @racket[port].
          dmatrix?]{
 Returns a fresh DMatrix containing the rows of @racket[dm] selected by
 @racket[indices]. Pass @racket[#:allow-groups? #t] to slice a DMatrix that
-carries ranking group information. An index outside @racket[dm]'s rows raises
-@racket[exn:fail:contract].
+carries ranking group information; the result has neither the groups nor the
+weights of the queries, so set them again. An index outside @racket[dm]'s rows raises
+@racket[exn:fail:contract], and so do weights that are neither one for each row nor one
+for each query.
 }
 
 @defproc[(dmatrix-save-binary! [dm dmatrix?]
@@ -679,30 +681,146 @@ Runs one XGBoost-built-in objective boosting round on @racket[dtrain].
 Runs one custom-objective boosting round using user-supplied gradient and
 Hessian vectors. Both vectors must have one entry per row of
 @racket[dtrain] (or per row times num-class for multiclass objectives).
+
+With the gradients of an objective that fits its leaves, such as
+@racket["reg:absoluteerror"], a @racket["dart"] booster can train otherwise than
+@racket[booster-update-one-iter!] while it uses 64 or more DMatrices.
+Each counts once for every OS thread that uses it, training and evaluation sets
+included.
+}
+
+@subsection[#:tag "reference-cv"]{Cross-Validation}
+
+@defproc[(cv [X (or/c dmatrix? data/c)]
+             [#:labels labels row-values/c #f]
+             [#:weights weights row-values/c #f]
+             [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
+             [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+             [#:missing missing real? +nan.0]
+             [#:params params (or/c hash? (listof pair?)) '()]
+             [#:rounds rounds exact-nonnegative-integer? 10]
+             [#:folds folds (or/c exact-integer? (non-empty-listof fold/c)) 3]
+             [#:stratified? stratified? any/c #f]
+             [#:shuffle? shuffle? any/c #t]
+             [#:random-state random-state (integer-in 0 2147483647) 0]
+             [#:keep-models? keep-models? any/c #f]
+             [#:early-stopping-rounds early-stopping-rounds
+                                      (or/c #f exact-positive-integer?)
+                                      #f]
+             [#:maximize? maximize? (or/c 'auto boolean?) 'auto]
+             [#:verbose-eval verbose-eval (or/c boolean? exact-positive-integer?) #f]
+             [#:objective objective (or/c #f any/c) #f]
+             [#:objective-fn objective-fn
+                             (or/c #f (-> f32vector? dmatrix? (values numbers/c numbers/c)))
+                             #f]
+             [#:metric-fn metric-fn
+                          (or/c #f
+                                (-> f32vector? dmatrix?
+                                    (or/c (cons/c string? real?)
+                                          (non-empty-listof (cons/c string? real?)))))
+                          #f]
+             [#:callbacks callbacks (listof training-callback?) '()]
+             [#:eta eta (or/c #f any/c) #f]
+             [#:max-depth max-depth (or/c #f any/c) #f]
+             [#:num-class num-class (or/c #f any/c) #f]
+             [#:eval-metric eval-metric
+                            (or/c #f string? symbol?
+                                  (non-empty-listof (or/c string? symbol?)))
+                            #f]
+             [#:verbosity verbosity (or/c #f any/c) #f])
+         cv-result?]{
+Trains a booster for each fold on the rows outside it, and scores all of them after each
+round. The keywords that @racket[train] has mean the same here, but nothing is printed
+unless @racket[verbose-eval] asks for it. See @secref["cross-validation"] for examples.
+
+With a number of @racket[folds], from 2 to the number of rows, the rows are shuffled and
+divided into parts whose sizes differ by at most one, the larger first. The same
+@racket[random-state] draws the same folds. With @racket[stratified?], each class has
+its share in each fold, by scikit-learn's rule; the labels must be the numbers of
+classes. Without @racket[shuffle?], the rows are taken in order, for stratified folds
+too, which Python shuffles anyway. Python's random numbers are others, so the same seed
+gives other folds there.
+
+Or give the folds. Each @racketidfont{fold/c} is a list or vector of the rows to test,
+where the others are trained on, or a pair of two: the rows to train on, and those to
+test. The two of a pair may overlap, and repeat rows.
+
+A DMatrix has its rows' weights, margins and bounds, and the features' names, types and
+weights, in every fold. Ranking data is divided by query: a number of @racket[folds]
+counts queries, a fold that is given must have whole queries, with their rows in order,
+and @racket[stratified?] is an error. The weights of the queries are kept, and must be
+one for each query. Python loses them, and refuses folds that are given for ranking data.
+
+With @racket[early-stopping-rounds], training stops when the mean over the folds of the
+last metric for the held-out rows has not improved for that many rounds. The scores
+after the best round are then left out, also when another @racket[#:after-iteration]
+procedure stops first. If the rounds run out, or a @racket[#:before-iteration] procedure
+stops, all are kept. Without early stopping a procedure can stop the training too, and
+all scores are kept; Python raises an error after such a stop.
+
+The metrics of @racket[eval-metric] are added to those of @racket[params], and come after
+them, so its last one decides early stopping if there is no @racket[metric-fn]. Python's
+@tt{metrics} replaces those of the parameters.
+
+A @racket[metric-fn] is called for the rows that each fold trains on and for those that
+it tests, and must give every fold the same names. As in @racket[train], its scores are
+not rounded, and come after XGBoost's own of the same set; Python has those of both sets
+at the end.
+
+Python's @tt{fpreproc} and @tt{show_stdv} have no counterpart.
+
+The folds are trained in turn, round by round. XGBoost has one source of random numbers,
+so with sampled rows or columns, a fold's model is not the one that @racket[train] gives
+for its rows alone. See @secref["reference-callbacks"] for what the
+@racket[callbacks] get.
+}
+
+@defstruct*[cv-result ([scores (listof (cons/c string? (listof flonum?)))]
+                       [best-iteration (or/c #f exact-nonnegative-integer?)]
+                       [best-score (or/c #f flonum?)]
+                       [folds list?]
+                       [models (or/c #f (listof booster?))])
+            #:transparent #:omit-constructor]{
+What @racket[cv] returns. The @racket[scores] are an association list from Python's
+names to a number for each round: the mean over the folds, and the standard deviation as
+NumPy computes it. Two such names are @racket["test-rmse-mean"] and
+@racket["test-rmse-std"].
+
+The best round is counted from 0; it and its mean score are @racket[#f] without early
+stopping. The @racket[folds] are the rows tested in each, or the folds that were given,
+and can be the @racket[#:folds] of another @racket[cv]. The @racket[models] are the
+folds' boosters with @racket[#:keep-models?], and otherwise @racket[#f]. Each has all its
+rounds, its fold's scores in @racket[booster-eval-history], and its two DMatrices in
+@racket[booster-cache]; @racket[booster-best-iteration] and @racket[booster-best-score]
+are the result's, for all folds.
+}
+
+@defproc[(cv-result->dataframe [result cv-result?]) dataframe?]{
+Returns a DataFrame with a column for each entry of the scores, and a row for each round.
 }
 
 @subsection[#:tag "reference-callbacks"]{Callbacks}
 
 @defproc[(training-callback? [v any/c]) boolean?]{
 Returns @racket[#t] when @racket[v] is a callback for the @racket[#:callbacks] of
-@racket[train].
+@racket[train] and @racket[cv].
 }
 
 @defproc[(training-callback
-          [#:before-training before-training (-> booster? any) void]
+          [#:before-training before-training (-> model/c any) void]
           [#:before-iteration before-iteration
-                              (-> booster?
+                              (-> model/c
                                   exact-nonnegative-integer?
-                                  (listof (cons/c string? (listof (cons/c string? flonum?))))
+                                  (listof (cons/c string? (listof (cons/c string? score/c))))
                                   (or/c boolean? void?))
                               void]
           [#:after-iteration after-iteration
-                             (-> booster?
+                             (-> model/c
                                  exact-nonnegative-integer?
-                                 (listof (cons/c string? (listof (cons/c string? flonum?))))
+                                 (listof (cons/c string? (listof (cons/c string? score/c))))
                                  (or/c boolean? void?))
                              void]
-          [#:after-training after-training (-> booster? (or/c booster? void?)) void])
+          [#:after-training after-training (-> model/c (or/c booster? void?)) void])
          training-callback?]{
 Makes a callback of procedures. Those of a round get the model, the round, counted
 from 0, and scores: an association list from the name of each evaluation set to one from
@@ -722,6 +840,20 @@ Training stops when one returns @racket[#t]; @racket[#f] and void go on.
 For the scores so far, call @racket[booster-eval-history] on the model. It takes time in
 proportion to the rounds.
 
+In @racket[train], @racketidfont{model/c} is a @racket[booster?] and
+@racketidfont{score/c} a @racket[flonum?]. In @racket[cv], the model is the list of the
+folds' boosters, and a score the pair of the mean and the standard deviation over them;
+the sets are @racket["train"] and @racket["test"]:
+
+@racketblock[
+(cv dtrain
+    #:callbacks
+    (list (training-callback
+           #:after-iteration
+           (lambda (models round scores)
+             (define score (~> scores (dict-ref "test") (dict-ref "rmse")))
+             (< (car score) 0.1)))))]
+
 All callbacks are called, in the order of the list, even after one of them stops;
 printing and @racket[#:early-stopping-rounds] come last. Python has no fixed order,
 and skips the others.
@@ -729,8 +861,8 @@ and skips the others.
 After @racket[before-iteration] stops, the round does not run. The scores are empty
 without evaluation sets. A booster that @racket[after-training] returns replaces the
 model. It keeps its own evaluation history; one without gets that of the training,
-except the model of @racket[#:from], which never changes. An exception or an escape from
-a procedure ends the training, and calls no other.
+except the model of @racket[#:from], which never changes. In @racket[cv] it returns
+void. An exception or an escape from a procedure ends the training, and calls no other.
 }
 
 @defproc[(early-stopping [#:rounds rounds exact-positive-integer?]
@@ -744,7 +876,8 @@ Stops as @racket[#:early-stopping-rounds] does, by the given evaluation set and
 metric, or the last ones. An improvement must be larger than @racket[min-delta]. With
 @racket[save-best?], @racket[train] returns the rounds up to the best by that set and
 metric only, in a model that keeps no DMatrix alive; a @tt{gblinear} model cannot do
-this. If no round runs, it returns the whole model.
+this. If no round runs, it returns the whole model. In @racket[cv] it goes by the mean,
+and @racket[save-best?] is an error.
 
 @racketblock[
 (train dtrain
@@ -761,8 +894,8 @@ this. If no round runs, it returns the whole model.
 Sets the learning rate after each round, to a round's entry in a list or what a
 procedure returns for the round. As in Python, rate @math{i} takes effect in round
 @math{i + 1}, and round 0 uses @racket[#:eta]; a list needs an entry for the last
-round too. A rate must be finite. To set the rate of the round itself, use a procedure
-before it:
+round too. A rate must be finite. In @racket[cv] it is set for every fold. To set the
+rate of the round itself, use a procedure before it:
 
 @racketblock[
 (define (rate round)
@@ -788,6 +921,7 @@ interval of 2, the files of 7 rounds are
 and 7 rounds; with the default interval, 100 rounds write no file, and 101 write the
 first. The number in the name counts the earlier rounds of @racket[#:from] too. The
 @racket[name] cannot have a directory or a NUL. A file appears when it is complete.
+In @racket[cv] it is an error.
 
 @racketblock[
 (train dtrain

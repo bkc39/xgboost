@@ -76,7 +76,13 @@ CASES = [
         },
         label=regression_label,
         missing=0.1,
-        extras=("custom-metric", "learning-rates", "continued-sampled"),
+        extras=(
+            "custom-metric",
+            "cv-custom-metric",
+            "cv-sampled",
+            "learning-rates",
+            "continued-sampled",
+        ),
     ),
     Case(
         name="binary",
@@ -269,6 +275,14 @@ def matrix(x, y, weight):
     )
 
 
+def ranking_matrix(x, y, sizes, weight=None):
+    data = matrix(x, y, None)
+    data.set_group(sizes)
+    if weight is not None:
+        data.set_weight(weight)
+    return data
+
+
 def draw_folds(rng):
     everything = np.arange(TRAIN_ROWS)
     tests = np.array_split(rng.permutation(everything), FOLDS)
@@ -291,20 +305,20 @@ def splits(booster):
 
 
 def refuse_fragile(
-    params, x, y, weight, stopped_rounds, rng, earlier_rounds=0, make=matrix, **options
+    params, x, y, weight, stopped_rounds, rng, earlier_rounds=0, make=matrix, sizes=None, **options
 ):
     """Another platform rounds differently; it must still choose the same splits."""
     rounds = max(ROUNDS, stopped_rounds)
-    weight = np.ones(len(x)) if weight is None else weight
+    weight = np.ones(len(x) if sizes is None else len(sizes)) if weight is None else weight
 
     def train(weight):
-        data = make(x, y, weight)
+        data = make(x, y, weight) if sizes is None else ranking_matrix(x, y, sizes, weight)
         earlier = xgb.train(params, data, earlier_rounds) if earlier_rounds else None
         return splits(xgb.train(params, data, rounds, xgb_model=earlier, **options))
 
     expected = train(weight)
     for _ in range(NOISE_TRIALS):
-        if train(weight * (1 + NOISE * rng.normal(0, 1, len(x)))) != expected:
+        if train(weight * (1 + NOISE * rng.normal(0, 1, len(weight)))) != expected:
             raise Unsuitable("rounding changes a split")
 
 
@@ -355,11 +369,72 @@ def generate_stopping(version):
     ]
 
 
+RANKING_SEED = 0
+RANKING_QUERIES = 41
+QUERY_ROWS = (3, 12)
+RANKING_PARAMS = {
+    "objective": "rank:ndcg",
+    "eval_metric": ["ndcg@5"],
+    "eta": 0.3,
+    "max_depth": 2,
+    "nthread": 1,
+    "seed": 0,
+}
+
+
+def generate_ranking(version):
+    rng = np.random.default_rng(RANKING_SEED)
+    sizes = rng.integers(*QUERY_ROWS, RANKING_QUERIES, endpoint=True)
+    x = rng.choice(LEVELS, (sizes.sum(), COLUMNS))
+    signal = 2 * x[:, 0] + x[:, 1] * x[:, 2] + rng.normal(0, 0.5, len(x))
+    y = np.digitize(signal, [-1, 0.5, 2])
+    data = ranking_matrix(x, y, sizes)
+
+    def cross_validate(rounds, patience=None):
+        return xgb.cv(
+            RANKING_PARAMS,
+            data,
+            rounds,
+            nfold=FOLDS,
+            shuffle=False,
+            early_stopping_rounds=patience,
+            as_pandas=False,
+        )
+
+    scores, stopped = cross_validate(ROUNDS), cross_validate(ROUND_LIMIT, PATIENCE)
+    stopped_rounds = len(next(iter(stopped.values())))
+    if not 1 < stopped_rounds < ROUND_LIMIT - PATIENCE:
+        raise Unsuitable(f"cv stops at round {stopped_rounds}")
+    query = np.repeat(np.arange(RANKING_QUERIES), sizes)
+    for test in np.array_split(np.arange(RANKING_QUERIES), FOLDS):
+        rows = ~np.isin(query, test)
+        train_sizes = np.delete(sizes, test)
+        rounds = stopped_rounds + PATIENCE
+        refuse_fragile(RANKING_PARAMS, x[rows], y[rows], None, rounds, rng, sizes=train_sizes)
+    return [
+        ("xgboost", version),
+        param_field(RANKING_PARAMS),
+        ("sizes", *sizes.tolist()),
+        ("labels", *y.tolist()),
+        ("rows", *x.tolist()),
+        ("folds", FOLDS),
+        ("rounds", ROUNDS),
+        ("scores", *cv_scores(scores)),
+        (
+            "early-stopping",
+            ("rounds", ROUND_LIMIT),
+            ("patience", PATIENCE),
+            ("scores", *cv_scores(stopped)),
+        ),
+    ]
+
+
 @dataclass(frozen=True)
 class Problem:
     params: dict
     dtrain: xgb.DMatrix
     deval: xgb.DMatrix
+    folds: list
 
     def train(self, rounds, **options):
         """The model and its scores."""
@@ -420,6 +495,43 @@ def custom_metric(problem):
         ("history", *recorded),
         ("best-iteration", best),
         ("best-score", deciding[best]),
+    )
+
+
+def cv_custom_metric(problem):
+    recorded = []
+
+    def metric(predictions, data):
+        result = errors(predictions.astype(np.float64), data.get_label())
+        recorded.append(result)
+        return result
+
+    scores = xgb.cv(
+        problem.params,
+        problem.dtrain,
+        ROUND_LIMIT,
+        folds=problem.folds,
+        custom_metric=metric,
+        early_stopping_rounds=PATIENCE,
+        as_pandas=False,
+    )
+    # By round, fold, set and metric, before Python rounds them.
+    exact = np.array([[score for _, score in result] for result in recorded])
+    exact = exact.reshape(-1, len(problem.folds), 2, 2)
+    kept = len(scores["test-worst-mean"])
+    best = int(np.argmin(exact[:, :, 1, 1].mean(axis=1)))
+    if kept != best + 1 or best >= ROUND_LIMIT - PATIENCE:
+        raise Unsuitable(f"the worst error is least in round {best} before it is rounded")
+    for i, name in enumerate(["train", "test"]):
+        for j, (metric_name, _) in enumerate(recorded[0]):
+            by_fold = exact[:kept, :, i, j]
+            scores[f"{name}-{metric_name}-mean"] = by_fold.mean(axis=1)
+            scores[f"{name}-{metric_name}-std"] = by_fold.std(axis=1)
+    return (
+        "cv-custom-metric",
+        ("rounds", ROUND_LIMIT),
+        ("patience", PATIENCE),
+        ("scores", *cv_scores(scores)),
     )
 
 
@@ -508,11 +620,48 @@ def continued_sampled(problem):
     return "continued-sampled", param_field(SAMPLED), *fields
 
 
+class KeepSplits(xgb.callback.TrainingCallback):
+    def after_training(self, model):
+        self.splits = [splits(fold.bst) for fold in model.cvfolds]
+        return model
+
+
+# The folds draw rows in turn from the one generator of XGBoost.
+CV_SAMPLED = {"subsample": 0.5}
+
+
+def cv_sampled(problem):
+    params = {**problem.params, **CV_SAMPLED}
+
+    def cross_validate(data):
+        kept = KeepSplits()
+        scores = xgb.cv(
+            params, data, ROUNDS, folds=problem.folds, callbacks=[kept], as_pandas=False
+        )
+        return scores, kept.splits
+
+    scores, expected = cross_validate(problem.dtrain)
+    rng = np.random.default_rng(0)
+    for _ in range(NOISE_TRIALS):
+        noisy = problem.dtrain.slice(range(TRAIN_ROWS))
+        noisy.set_weight(1 + NOISE * rng.normal(0, 1, TRAIN_ROWS))
+        if cross_validate(noisy)[1] != expected:
+            raise Unsuitable("rounding changes a split of a sampled fold")
+    return (
+        "cv-sampled",
+        param_field(CV_SAMPLED),
+        ("rounds", ROUNDS),
+        ("scores", *cv_scores(scores)),
+    )
+
+
 # How to make it, and the parameters and options with which no split may be fragile.
 EXTRAS = {
     "custom-metric": (custom_metric, {}, {}),
+    "cv-custom-metric": (cv_custom_metric, {}, {}),
     "custom-objective": (custom_objective, {}, {"obj": logistic}),
     "dart-objective": (dart_objective, DART, {"obj": softmax}),
+    "cv-sampled": (cv_sampled, {}, {}),
     "learning-rates": (learning_rates, {}, {"callbacks": [scheduler(RATES)]}),
     "continued-sampled": (continued_sampled, SAMPLED, {"earlier_rounds": EARLIER_ROUNDS}),
 }
@@ -574,7 +723,7 @@ def generate(case, version):
         fold_weight = None if weight is None else weight[train]
         refuse_fragile(params, x[train], y[train], fold_weight, stopped_cv_rounds + PATIENCE, rng)
 
-    problem = Problem(params, dtrain, deval)
+    problem = Problem(params, dtrain, deval, folds)
     continued_model, continued_field = continued(problem)
     refuse_fragile(params, x, y, weight, continued_model.num_boosted_rounds(), rng)
     extras = []
@@ -828,6 +977,11 @@ def main():
     other = fixtures / "other"
     other.mkdir(exist_ok=True)
     save(other / "stopping.rktd", generate_stopping(version))
+    try:
+        ranking = generate_ranking(version)
+    except Unsuitable as problem:
+        sys.exit(f"{other / 'ranking'}: {problem}; use another seed")
+    save(other / "ranking.rktd", ranking)
 
 
 if __name__ == "__main__":
