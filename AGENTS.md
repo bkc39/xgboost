@@ -123,14 +123,14 @@ continued training, also on sampled rows, custom metrics, custom objectives and
 scheduled learning rates, as Python XGBoost gives them.
 `python-test.rkt` compares every file there. `python/predictions/` holds a small model's
 training data, and the shape and values of each of its outputs, of ranges of its rounds
-and from a base margin, for `prediction-shape-test.rkt`. `python/categorical/` holds tables
-with text and integer categories, as columns, and what Python predicts for them from
-pandas categoricals, for `categorical-test.rkt`, with its `xgb.cv` output, for
-`categorical-cv-test.rkt`. `python/other/` holds results of another shape: `stopping.rktd` has scripted scores, and where Python's early stopping
-ends them, for `training-test.rkt`, and `ranking.rktd` has `xgb.cv` output for folds of
-whole queries. No test or CI job needs Python. The files ship in the
-package, as every test does. To write them again, from the repository root on
-x86_64-linux:
+and from a base margin, for `prediction-shape-test.rkt`. `python/categorical/` holds
+tables with text and integer categories, as columns, and what Python predicts for them
+from pandas categoricals, for `categorical-test.rkt`, with its `xgb.cv` output, for
+`categorical-cv-test.rkt`. `python/other/` holds results of another shape:
+`stopping.rktd` has scripted scores, and where Python's early stopping ends them, for
+`training-test.rkt`, and `ranking.rktd` has `xgb.cv` output for folds of whole queries.
+No test or CI job needs Python. The files ship in the package, as every test does. To
+write them again, from the repository root on x86_64-linux:
 
 ```bash
 nix run .#python-fixtures    # writes the same bytes; a changed file is a changed result
