@@ -46,12 +46,14 @@
            #:labels labels
            #:weights weights
            #:evals evals
+           #:verbose-eval #f
            #:params (append '((verbosity . 0) (max_depth . 3)) params)
            #:rounds rounds))
 
   (define (fit-matrix dm #:params [params '()] #:rounds [rounds 5] #:evals [evals '()])
     (train dm
            #:evals evals
+           #:verbose-eval #f
            #:params (append '((verbosity . 0) (max_depth . 3)) params)
            #:rounds rounds))
 
@@ -445,7 +447,7 @@
       (define model
         (train X #:labels "y" #:weights "w" #:columns '("c" "a") #:rounds 3 #:max-depth 2
                #:params '((verbosity . 0) (eval_metric . "rmse"))
-               #:evals (list (cons "same" X) (cons "matrix" by-hand))))
+               #:evals (list (cons "same" X) (cons "matrix" by-hand)) #:verbose-eval #f))
       (define cached (second (booster-cache model)))
       (check-equal? (dmatrix-feature-names cached) '("c" "a"))
       (check-equal? (dmatrix-weight cached) (dmatrix-weight by-hand))

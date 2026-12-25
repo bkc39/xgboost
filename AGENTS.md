@@ -117,10 +117,13 @@ racket scripts/release/build.rkt dist && scripts/release/test-install.sh dist
 ### Results of Python XGBoost
 
 `xgboost/tests/python/*.rktd` holds inputs, weights (`binary`), parameters,
-predictions, scores by round, the best iteration and `xgb.cv` output with its
-folds, as Python XGBoost gives them. `python-test.rkt` compares every file there;
-no test or CI job needs Python. They ship in the package, as every test does. To
-write them again, from the repository root on x86_64-linux:
+predictions, scores by round, lines as Python prints them, the best iteration with
+its attributes, and `xgb.cv` output with its folds, as Python XGBoost gives them.
+`python-test.rkt` compares every file there. `python/other/` holds results of
+another shape: `stopping.rktd` has scripted scores, and where Python's early stopping
+ends them, for `training-test.rkt`. No test or CI job needs Python. The files ship in
+the package, as every test does. To write them again, from the repository root on
+x86_64-linux:
 
 ```bash
 nix run .#python-fixtures    # writes the same bytes; a changed file is a changed result
@@ -162,11 +165,11 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/info.rkt` - package metadata and native-library pre-install hook.
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
-  `input-contracts`, `features`, `global`, `dmatrix`, `booster`, `train`,
-  `predict`, `persist`. Every input to `dmatrix`, `train`, `predict` and the
-  setters goes through `core/input.rkt`. It never makes array-interface JSON;
-  `foreign/array-interface.rkt` does, from a pinned copy, for columns and for
-  the `xgb_*` functions that take JSON.
+  `input-contracts`, `features`, `global`, `dmatrix`, `booster`, `evaluation`,
+  `callback`, `train`, `predict`, `persist`. Every input to `dmatrix`, `train`,
+  `predict` and the setters goes through `core/input.rkt`. It never makes
+  array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
+  for columns and for the `xgb_*` functions that take JSON.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,

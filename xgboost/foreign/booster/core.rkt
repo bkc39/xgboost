@@ -24,7 +24,7 @@
 ;; booster struct's cache field pins those DMatrices alive for the booster's
 ;; lifetime; no out-of-band retention table is needed.
 (define (booster-create [cache '()])
-  (booster-impl (xgb-handle 'booster-create
+  (wrap-booster (xgb-handle 'booster-create
                             (xgb-booster-create/raw (map dmatrix-handle cache)))
                 cache))
 
@@ -33,7 +33,7 @@
 
 (define (booster-slice b begin-layer end-layer [step 1])
   ;; A sliced booster is C-side independent and needs no Racket-side cache.
-  (booster-impl (xgb-handle 'booster-slice
+  (wrap-booster (xgb-handle 'booster-slice
                             (xgb-booster-slice/raw b begin-layer end-layer step))
                 '()))
 

@@ -9,6 +9,7 @@
 (require (only-in ffi/vector f32vector f32vector->list)
          syntax/parse/define
          (prefix-in foreign: "../foreign.rkt")
+         (only-in "booster.rkt" booster-best-iteration)
          "dmatrix.rkt"
          "features.rkt"
          "input.rkt")
@@ -42,14 +43,19 @@
     [else
      (dense->dmatrix (read-for-model s b X ncol columns missing validate-features?) missing)]))
 
+;; The number of rounds that predict; 0 for all.
+(define (rounds-used b end)
+  (if (eq? end 'best) (add1 (booster-best-iteration b)) end))
+
 (define (predict b X
                  #:ncol [ncol #f]
                  #:columns [columns #f]
                  #:missing [missing +nan.0]
                  #:validate-features? [validate-features? #t]
                  #:output [output 'value]
-                 #:iteration-end [iteration-end 0]
+                 #:iteration-end [end 0]
                  #:as [as 'list])
+  (define iteration-end (rounds-used b end))
   (define dm
     (matrix-for-model (subject 'predict "X" '()) b X ncol columns missing validate-features?))
   (shaped (foreign:booster-predict b dm
@@ -63,8 +69,9 @@
                          #:missing [missing +nan.0]
                          #:validate-features? [validate-features? #t]
                          #:output [output 'value]
-                         #:iteration-end [iteration-end 0]
+                         #:iteration-end [end 0]
                          #:as [as 'list])
+  (define iteration-end (rounds-used b end))
   (define s (subject 'inplace-predict "X" '()))
   (define data (read-for-model s b X ncol columns missing validate-features?))
   (shaped (if (zero? (dense-nrow data))
@@ -81,9 +88,10 @@
 (define (inplace-predict-csr b indptr indices values ncol
                              #:missing [missing +nan.0]
                              #:output [output 'value]
-                             #:iteration-end [iteration-end 0]
+                             #:iteration-end [end 0]
                              #:as [as 'list])
   (define who 'inplace-predict-csr)
+  (define iteration-end (rounds-used b end))
   (check-values (subject who "values" '()) values missing)
   (check-width (subject who "the matrix" '()) (foreign:booster-num-feature b) ncol)
   (shaped (foreign:booster-predict-from-csr b indptr indices values ncol
@@ -95,8 +103,9 @@
 (define (inplace-predict-columns b columns
                                  #:missing [missing +nan.0]
                                  #:output [output 'value]
-                                 #:iteration-end [iteration-end 0]
+                                 #:iteration-end [end 0]
                                  #:as [as 'list])
+  (define iteration-end (rounds-used b end))
   (define s (subject 'inplace-predict-columns "columns" '()))
   (check-columns s columns missing)
   (check-width s (foreign:booster-num-feature b) (length columns))

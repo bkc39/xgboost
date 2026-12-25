@@ -15,7 +15,8 @@
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
 ;;             in a struct field pins their lifetime to ours, no global
-;;             retention table required.
+;;             retention table required.  Also the scores of the training
+;;             that made it, and the buffer size its evaluation lines need.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -46,6 +47,7 @@
          booster?
          booster-handle
          booster-cache
+         wrap-booster
          booster-free!)
 
 (struct dmatrix-impl (handle rows cols)
@@ -76,7 +78,7 @@
                (begin0 (xgb-dmatrix-free/raw h)
                        (set-cpointer-tag! h 'DMatrix-freed)))))
 
-(struct booster-impl (handle cache)
+(struct booster-impl (handle cache [history #:mutable] [line-capacity #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -88,6 +90,9 @@
 
 (define booster-handle booster-impl-handle)
 (define booster-cache booster-impl-cache)
+
+(define (wrap-booster h cache)
+  (booster-impl h cache '() 512))
 
 (define (booster-free! b)
   (define h (booster-handle b))

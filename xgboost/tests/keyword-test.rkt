@@ -40,6 +40,10 @@
           (lambda (b output end)
             (inplace-predict-columns b columns #:output output #:iteration-end end))))
 
+  (define predictors
+    (hash-set in-place 'predict
+              (lambda (b output end) (predict b rows #:output output #:iteration-end end))))
+
   (test-case "in-place prediction honours #:output and #:iteration-end"
     (for* ([output (in-list '(value margin))]
            [(name predict-in-place) (in-hash in-place)])
@@ -57,12 +61,34 @@
     (check-equal? (predict linear rows #:iteration-end 5) (predict linear rows))
     (check-exn #rx"iteration range [(]0, 2[)] leaves out some of the 5 rounds"
                (lambda () (predict linear rows #:iteration-end 2)))
-    (define predictors
-      (hash-set in-place 'predict
-                (lambda (b output end) (predict b rows #:output output #:iteration-end end))))
     (for ([predict (in-hash-values predictors)])
       (check-exn #rx"iteration range [(]0, 6[)] is empty or past the last of 5 boosted rounds"
                  (lambda () (predict binary 'value 6)))))
+
+  (test-case "'best is refused for a gblinear model, unless its best round is the last"
+    (define dtrain (dmatrix rows #:labels ys))
+    (define (fit-linear maximize?)
+      (train dtrain
+             #:rounds 4
+             #:evals (list (cons "train" dtrain))
+             #:early-stopping-rounds 4
+             #:maximize? maximize?
+             #:verbose-eval #f
+             #:params '((booster . "gblinear") (updater . "coord_descent") (verbosity . 0))))
+    (define last-is-best (fit-linear #f))
+    (check-equal? (booster-best-iteration last-is-best) 3)
+    (check-equal? (predict last-is-best rows #:iteration-end 'best) (predict last-is-best rows))
+    (define first-is-best (fit-linear #t))
+    (check-equal? (booster-best-iteration first-is-best) 0)
+    (for* ([model (in-list (list first-is-best
+                                 (model-bytes->booster (booster->model-bytes first-is-best))))]
+           [(name predict-with) (in-hash predictors)])
+      (check-exn (regexp (format (string-append "^~a: contract violation.*"
+                                                "a gblinear model has only its last round, 3, "
+                                                "and its best is 0.*"
+                                                "in: the #:iteration-end argument of")
+                                 name))
+                 (lambda () (predict-with model 'value 'best)))))
 
   (test-case "a column that a keyword names is not a feature"
     (define cells (append (apply map list rows) (list (range 8))))
@@ -93,7 +119,7 @@
       (define X (convert weighted '("a" "b" "c" "w" "y")))
       (define model
         (train X #:labels "y" #:weights "w" #:evals (list (cons "same" X))
-               #:rounds 1 #:verbosity 0))
+               #:rounds 1 #:verbosity 0 #:verbose-eval #f))
       (for ([dm (in-list (booster-cache model))])
         (check-equal? (dmatrix-feature-names dm) names))
       (check-equal? (booster-feature-names model) names)))
@@ -105,7 +131,8 @@
     (for ([convert (in-list converters)])
       (define X (convert marked '("a" "b" "c" "y")))
       (define model
-        (train X #:labels "y" #:missing -1 #:evals (list (cons "same" X)) #:rounds 1 #:verbosity 0))
+        (train X #:labels "y" #:missing -1 #:evals (list (cons "same" X)) #:rounds 1 #:verbosity 0
+               #:verbose-eval #f))
       (for ([dm (in-list (booster-cache model))])
         (check-equal? (dmatrix->list dm) rows))
       (check-equal? (length (booster-cache model)) 2)))

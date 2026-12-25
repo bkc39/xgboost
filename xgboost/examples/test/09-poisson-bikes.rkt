@@ -32,7 +32,11 @@
 
 (module+ test
   (require rackunit)
-  (define r (run-example))
+  (define printed (open-output-string))
+  (define r
+    (parameterize ([current-output-port printed])
+      (run-example)))
+  (check-equal? (get-output-string printed) "")
   (check-equal? (hash-ref r 'n-test) 146)
   ;; Poisson predicts via exp(margin): structurally nonnegative.
   (check-equal? (hash-ref (hash-ref r 'poisson) 'neg) 0)

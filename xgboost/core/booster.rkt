@@ -1,10 +1,13 @@
 #lang racket/base
 
 ;; High-level Booster inspection: shape queries, lifecycle (slice / reset),
-;; attributes, feature names/types, JSON config, model dumps, and feature
-;; importance scores.
+;; attributes, the training's scores, feature names/types, JSON config, model
+;; dumps, and feature importance scores.
 
-(require (prefix-in foreign: "../foreign.rkt"))
+(require (only-in racket/math infinite? nan?)
+         (prefix-in foreign: "../foreign.rkt")
+         (only-in "../foreign/booster/inspect.rkt" string->score)
+         (only-in "../foreign/structs.rkt" booster-impl-history))
 
 (provide booster-num-feature
          booster-boosted-rounds
@@ -14,6 +17,12 @@
          booster-attr
          booster-attr-names
          booster-delete-attr!
+         booster-eval-history
+         booster-best-iteration
+         booster-best-score
+         booster-set-best!
+         gblinear?
+         score->string
          booster-set-feature-names!
          booster-set-feature-types!
          booster-feature-names
@@ -47,6 +56,41 @@
 (define (booster-delete-attr! b key)
   (foreign:booster-delete-attr! b key))
 
+(define booster-eval-history booster-impl-history)
+
+;; The best round and its score are attributes, spelled as Python's, so that
+;; either language reads them from a saved model.
+(define best-iteration-key "best_iteration")
+(define best-score-key "best_score")
+
+(define (attribute-value who b key convert expected)
+  (define text (booster-attr b key))
+  (and text
+       (or (convert text)
+           (raise-arguments-error who
+                                  (string-append "the model's attribute " key " is not " expected)
+                                  "value" text))))
+
+(define (string->round text)
+  (and (regexp-match? #rx"^[0-9]+$" text) (string->number text)))
+
+(define (booster-best-iteration b)
+  (attribute-value 'booster-best-iteration b best-iteration-key string->round "a round's number"))
+
+(define (booster-best-score b)
+  (attribute-value 'booster-best-score b best-score-key string->score "a number"))
+
+(define (booster-set-best! b round score)
+  (booster-set-attr! b best-iteration-key (number->string round))
+  (booster-set-attr! b best-score-key (score->string score number->string)))
+
+;; NaN and the infinities as Python and C++ print them.
+(define (score->string score finite->string)
+  (cond
+    [(nan? score) "nan"]
+    [(infinite? score) (if (positive? score) "inf" "-inf")]
+    [else (finite->string score)]))
+
 (define (booster-set-feature-names! b names)
   (foreign:booster-set-feature-info! b "feature_name" names))
 
@@ -61,6 +105,11 @@
 
 (define (booster-config b)
   (foreign:booster-save-json-config b))
+
+;; XGBoost escapes the quotes in a string of its config, so only the parameter
+;; itself matches.
+(define (gblinear? b)
+  (regexp-match? #rx"\"booster\":\"gblinear\"" (booster-config b)))
 
 (define (booster-set-config! b cfg)
   (foreign:booster-load-json-config! b cfg))

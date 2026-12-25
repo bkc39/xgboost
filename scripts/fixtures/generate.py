@@ -28,6 +28,7 @@ FOLDS = 4
 ROUNDS = 12
 ROUND_LIMIT = 200
 PATIENCE = 5
+PRINT_PERIOD = 5
 NOISE = 1e-6
 NOISE_TRIALS = 5
 WIDTH = 100
@@ -116,6 +117,35 @@ CASES = [
 ]
 
 
+NAN, INFINITY = math.nan, math.inf
+
+# metric, maximize (None: by the name), patience, min_delta, scores
+STOPPING = [
+    ("rmse", None, 2, 0, [3.0, 2.0, 1.0, 1.5, 1.25, 0.5]),
+    ("rmse", None, 3, 0, [3.0, 2.0, 2.5, 2.25, 1.0, 1.5]),
+    ("rmse", None, 2, 0, [1.0, 1.0, 1.0, 0.5]),
+    ("rmse", True, 2, 0, [1.0, 2.0, 1.5, 1.0, 3.0]),
+    ("auc", False, 1, 0, [0.5, 0.25, 0.75, 0.125]),
+    ("rmse", None, 2, 0, [NAN, 1.0, 0.5, 0.25]),
+    ("rmse", None, 2, 0, [2.0, NAN, 1.0, NAN, NAN, 0.5]),
+    ("rmse", None, 2, 0, [INFINITY, INFINITY, 1.0, 2.0, INFINITY, 0.5]),
+    ("auc", None, 2, 0, [-INFINITY, 0.5, INFINITY, INFINITY, 1.0, 2.0]),
+    ("rmse", None, 2, 0.25, [1.0, 0.875, 0.75, 0.5]),
+    ("rmse", None, 2, 0.25, [1.0, 0.75, 0.5, 0.375, 0.25, 0.0]),
+    ("auc", None, 1, 0.1, [0.5, 0.75, 0.8, 0.95]),
+    ("auc", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("aucpr", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("pre@2", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("map@3-", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("ndcg@5", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("mape", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("precision", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("accuracy", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("AUC", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("my-auc", None, 1, 0, [0.5, 0.75, 0.625]),
+]
+
+
 class Unsuitable(Exception):
     """A seed whose data makes a poor fixture."""
 
@@ -186,6 +216,25 @@ def data(name, x, y, weight):
     return (name, ("labels", *y.tolist()), *weights, ("rows", *x.tolist()))
 
 
+def stopping(metric, maximize, patience, min_delta, scores):
+    """The rounds run, the best iteration and the best score."""
+    data = xgb.DMatrix(np.zeros((1, 1)))
+    model = xgb.Booster(cache=[data])
+    callback = xgb.callback.EarlyStopping(rounds=patience, maximize=maximize, min_delta=min_delta)
+    model = callback.before_training(model)
+    for i in range(len(scores)):
+        if callback.after_iteration(model, i, {"valid": {metric: scores[: i + 1]}}):
+            break
+    return i + 1, model.best_iteration, model.best_score
+
+
+def generate_stopping(version):
+    return [
+        ("xgboost", version),
+        ("sequences", *([*case, *stopping(*case)] for case in STOPPING)),
+    ]
+
+
 def generate(case, version):
     rng = np.random.default_rng(case.seed)
     x, y, weight = draw(case, rng, TRAIN_ROWS)
@@ -195,8 +244,17 @@ def generate(case, version):
     dtrain, deval = matrix(x, y, weight), matrix(eval_x, eval_y, eval_weight)
     evals = [(dtrain, "train"), (deval, "eval")]
 
-    scores = {}
-    booster = xgb.train(params, dtrain, ROUNDS, evals=evals, evals_result=scores, verbose_eval=False)
+    scores, printed = {}, []
+    monitor = xgb.callback.EvaluationMonitor(period=PRINT_PERIOD, logger=printed.append)
+    booster = xgb.train(
+        params,
+        dtrain,
+        ROUNDS,
+        evals=evals,
+        evals_result=scores,
+        verbose_eval=False,
+        callbacks=[monitor],
+    )
 
     stopped_scores = {}
     stopped = xgb.train(
@@ -250,6 +308,7 @@ def generate(case, version):
             "training",
             ("rounds", ROUNDS),
             ("history", *history(scores)),
+            ("printed", PRINT_PERIOD, *(line.removesuffix("\n") for line in printed)),
             (
                 "predictions",
                 ("train", *booster.predict(dtrain).tolist()),
@@ -263,6 +322,7 @@ def generate(case, version):
             ("history", *history(stopped_scores)),
             ("best-iteration", best),
             ("best-score", float(stopped.best_score)),
+            ("attributes", *([key, value] for key, value in sorted(stopped.attributes().items()))),
             (
                 "predictions",
                 (
@@ -288,6 +348,10 @@ def generate(case, version):
 
 
 def atom(value):
+    if value is None:
+        return "auto"
+    if isinstance(value, bool):
+        return "#t" if value else "#f"
     if isinstance(value, str):
         return json.dumps(value)
     if isinstance(value, float) and not math.isfinite(value):
@@ -328,14 +392,20 @@ def main():
     stale = {file.stem for file in directory.glob("*.rktd")} - {case.name for case in CASES}
     if stale:
         sys.exit(f"{directory}: no case is named {', '.join(sorted(stale))}; delete the files")
+    other = directory / "other"
+    other.mkdir(exist_ok=True)
+
+    def save(file, fixture):
+        file.write_text(write(fixture) + "\n")
+        print(f"{file}: {file.stat().st_size} bytes")
+
     for case in CASES:
         try:
             fixture = generate(case, version)
         except Unsuitable as problem:
             sys.exit(f"{case.name}: {problem}; use another seed")
-        file = directory / f"{case.name}.rktd"
-        file.write_text(write(fixture) + "\n")
-        print(f"{file}: {file.stat().st_size} bytes")
+        save(directory / f"{case.name}.rktd", fixture)
+    save(other / "stopping.rktd", generate_stopping(version))
 
 
 if __name__ == "__main__":

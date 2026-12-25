@@ -5,16 +5,21 @@
 ;; `train` builds a booster, applies parameters (from a hash/alist plus
 ;; convenience keywords), and runs `#:rounds` boosting iterations — either
 ;; the built-in objective or a Racket `#:objective-fn` supplying gradient and
-;; Hessian.  The remaining procedures are thin per-step training calls.
+;; Hessian — with callbacks around them.  The remaining procedures are thin
+;; per-step training calls.
 
 (require (only-in racket/match match-define)
          (only-in racket/string string-replace)
          (prefix-in foreign: "../foreign.rkt")
+         (only-in "../foreign/structs.rkt" set-booster-impl-history!)
+         "callback.rkt"
          "dmatrix.rkt"
+         "evaluation.rkt"
          "features.rkt"
          "input.rkt")
 
-(provide train
+(provide boost!
+         train
          booster-set-param!
          booster-update-one-iter!
          booster-train-one-iter!
@@ -50,6 +55,11 @@
 (define (maybe-param key value)
   (if value (list (cons key value)) '()))
 
+(define (metric-params metrics)
+  (if (list? metrics)
+      (for/list ([metric (in-list metrics)]) (cons 'eval_metric metric))
+      (maybe-param 'eval_metric metrics)))
+
 (define (evaluation-set s data labels weights columns missing)
   (if (foreign:dmatrix? data)
       data
@@ -63,6 +73,29 @@
 (define (evals-subject who name)
   (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
 
+(define (stops? hook callbacks model round log)
+  (for/fold ([stop? #f]) ([callback (in-list callbacks)])
+    (or (eq? ((hook callback) model round log) #t) stop?)))
+
+(define (boost! model rounds callbacks #:update! update! #:scores scores)
+  (for ([callback (in-list callbacks)])
+    ((training-callback-before-training callback) model))
+  (define log
+    (let loop ([round 0] [log '()])
+      (cond
+        [(or (= round rounds)
+             (stops? training-callback-before-iteration callbacks model round log))
+         log]
+        [else
+         (update! round)
+         (define scored (if scores (cons (scores round) log) log))
+         (if (stops? training-callback-after-iteration callbacks model round scored)
+             scored
+             (loop (add1 round) scored))])))
+  (set-booster-impl-history! model (log->history log))
+  (for ([callback (in-list callbacks)])
+    ((training-callback-after-training callback) model)))
+
 (define (train X
                #:labels [labels #f]
                #:weights [weights #f]
@@ -72,6 +105,9 @@
                #:params [params '()]
                #:rounds [rounds 10]
                #:evals [evals '()]
+               #:early-stopping-rounds [early-stopping-rounds #f]
+               #:maximize? [maximize? 'auto]
+               #:verbose-eval [verbose-eval #t]
                #:objective [objective #f]
                #:objective-fn [objective-fn #f]
                #:eta [eta #f]
@@ -117,23 +153,30 @@
             (maybe-param 'eta eta)
             (maybe-param 'max_depth max-depth)
             (maybe-param 'num_class num-class)
-            (maybe-param 'eval_metric eval-metric)
+            (metric-params eval-metric)
             (maybe-param 'verbosity verbosity)))
   (for ([param (in-list all-params)])
     (match-define (cons key value) param)
     (booster-set-param! b key value))
-  (cond
-    [objective-fn
-     (for ([iter (in-range rounds)])
+  (define (update! round)
+    (cond
+      [objective-fn
        (define-values (preds _shape)
          (foreign:booster-predict b dtrain #:output 'margin))
        (define-values (gradient hessian) (objective-fn preds dtrain))
-       (foreign:booster-train-one-iter! b iter dtrain
+       (foreign:booster-train-one-iter! b round dtrain
                                         (derivatives 'train "the gradient" gradient)
-                                        (derivatives 'train "the Hessian" hessian)))]
-    [else
-     (for ([iter (in-range rounds)])
-       (foreign:booster-update-one-iter! b iter dtrain))])
+                                        (derivatives 'train "the Hessian" hessian))]
+      [else (foreign:booster-update-one-iter! b round dtrain)]))
+  (define named-sets (map cons eval-names eval-sets))
+  (define (scores round)
+    (parse-scores (foreign:booster-eval-one-iter b round named-sets) eval-names))
+  (define evaluates? (pair? evals))
+  (define callbacks
+    (built-in-callbacks #:verbose-eval (and evaluates? verbose-eval)
+                        #:early-stopping-rounds early-stopping-rounds
+                        #:maximize? maximize?))
+  (boost! b rounds callbacks #:update! update! #:scores (and evaluates? scores))
   b)
 
 (define (booster-set-param! b key value)

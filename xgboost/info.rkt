@@ -40,4 +40,5 @@
     ("tests/keyword-test.rkt" 300)
     ("tests/native-test.rkt" 300)
     ("tests/python-test.rkt" 300)
+    ("tests/training-test.rkt" 300)
     ("private/lifetime-test.rkt" 300)))

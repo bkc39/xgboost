@@ -18,7 +18,8 @@
   (define converters (list rows->table rows->dataframe))
 
   (define (fit X #:labels [labels #f] #:rounds [rounds 2] #:evals [evals '()])
-    (train X #:labels labels #:rounds rounds #:evals evals #:max-depth 2 #:verbosity 0))
+    (train X #:labels labels #:rounds rounds #:evals evals #:max-depth 2 #:verbosity 0
+           #:verbose-eval #f))
 
   (test-case "a named evaluation set does not name a model that is trained on unnamed data"
     (define unnamed (dmatrix rows #:labels ys))
