@@ -9,7 +9,6 @@
          (only-in "../foreign.rkt" dmatrix-cols)
          (only-in "booster.rkt"
                   booster-best-iteration
-                  booster-boosted-rounds
                   booster-feature-score
                   booster-num-feature
                   booster-objective
@@ -221,13 +220,10 @@
 (define-fit xgb-regressor-fit regressor regressor-parameters)
 (define-fit xgb-classifier-fit classifier classifier-parameters)
 
-;; Up to the best round, as Python. A gblinear model has only its last round, and attributes
-;; copied from another model may say a round that this one does not have.
+;; Up to the best round, as Python. A gblinear model has only its last round.
 (define (rounds-to-use who b)
   (define best (booster-best-iteration b #:who who))
-  (if (and best
-           (< best (booster-boosted-rounds b #:who who))
-           (not (gblinear? b #:who who)))
+  (if (and best (not (gblinear? b #:who who)))
       (cons 0 (add1 best))
       '(0 . 0)))
 

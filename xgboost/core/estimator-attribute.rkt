@@ -80,7 +80,8 @@
            (refuse-damaged who b))))
 
 (define (same-marker? a b)
-  (define-values (x y) (values (missing->flonum a) (missing->flonum b)))
+  (define x (missing->flonum a))
+  (define y (missing->flonum b))
   (or (= x y) (and (nan? x) (nan? y))))
 
 ;; What a fit has as missing is also missing where it predicts, so the training that

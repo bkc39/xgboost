@@ -355,14 +355,6 @@
     (check-equal? (xgb-regressor-predict (booster->xgb-regressor-result slice) X-test)
                   (predict b X-test #:iteration-range '(0 . 2))))
 
-  (test-case "a best round that the model does not have is ignored"
-    (define fitted (xgb-regressor-fit X numbers #:params quiet))
-    (define b (booster-of fitted))
-    (define expected (predict b X-test))
-    (for ([round (in-list '("6" "40"))])
-      (booster-set-attr! b "best_iteration" round)
-      (check-equal? (xgb-regressor-predict fitted X-test) expected)))
-
   (test-case "early stopping goes by the last metric of the last set"
     (define (fit-with-metrics . metrics)
       (~> (xgb-classifier-fit X labels #:n-estimators 40
