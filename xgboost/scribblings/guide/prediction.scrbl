@@ -43,8 +43,13 @@ lists them. @racket[#:columns] selects and orders the columns:
 (predict priced new-houses #:columns (booster-feature-names priced))
 ]
 
-Rows without names are accepted if they have the right number of features.
-@racket[#:validate-features? #f] skips the check of the names.
+Rows without names are accepted if they have the right number of features, and the model
+has no categories. @racket[#:validate-features? #f] skips these checks, but not that of
+the number.
+
+The text of a categorical column is read by the model's categories. One that the model
+has not seen is an error, or missing with @racket[#:unseen-category 'missing]: see
+@secref["guide-categories"].
 
 @section{Choosing what to predict}
 

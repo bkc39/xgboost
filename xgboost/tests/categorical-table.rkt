@@ -4,11 +4,14 @@
 ;; and a small categorical problem.
 
 (require (only-in datasets/core dataset-missing dataset-table)
-         (only-in racket/dict dict-keys dict-values)
-         (only-in racket/list index-of)
+         (only-in polars dataframe [dtype dtype-of] polars-null series series->list)
+         (only-in racket/dict dict-keys dict-values in-dict)
+         (only-in racket/list index-of remove-duplicates)
+         (only-in threading ~>)
          "../main.rkt")
 
 (provide colors
+         columns->dataframe
          columns->codes
          columns->table
          fit
@@ -17,13 +20,26 @@
          toy
          toy-labels)
 
-(define (nan->missing cell)
-  (if (eqv? cell +nan.0) dataset-missing cell))
+(define ((nan->missing [missing dataset-missing]) cell)
+  (if (eqv? cell +nan.0) missing cell))
 
 (define (columns->table columns)
   (dataset-table (dict-keys columns)
                  (for/list ([cells (in-list (dict-values columns))])
-                   (map nan->missing cells))))
+                   (map (nan->missing) cells))))
+
+;; dtype: 'string, 'categorical or 'enum, for the columns of text. An enum has the
+;; values in the order of their first appearance.
+(define (columns->dataframe columns dtype)
+  (define (enum-of cells)
+    (cons 'enum (~> cells (filter string? _) remove-duplicates (map string->symbol _))))
+  (dataframe (for/list ([(name cells) (in-dict columns)])
+               (define s (series (map (nan->missing polars-null) cells) #:name name))
+               (cond
+                 [(eq? (dtype-of s) 'string)
+                  (series (series->list s) #:name name
+                          #:dtype (if (eq? dtype 'enum) (enum-of cells) dtype))]
+                 [else s]))))
 
 (define (select-rows columns indexes)
   (for/list ([column (in-list columns)])

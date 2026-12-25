@@ -41,7 +41,8 @@ reclaimed by the garbage collector; you never free it by hand.
 
 Every column of a table or DataFrame is a feature, except those that another
 argument names. @racket[#:columns] selects and orders the features. They must be
-numeric; the names of the columns become feature names.
+numeric, or categorical, as @secref["guide-categories"] shows; the names of the columns
+become feature names.
 
 NaN, @racket[dataset-missing] and a Polars null are missing. If your data marks
 missing values with a number, say so:
@@ -52,6 +53,31 @@ missing values with a number, say so:
 
 @racket[train] and @racket[predict] accept the same data without a DMatrix. For an
 end-to-end model from a DataFrame, see the @secref["ex-iris-polars"] example.
+
+@section[#:tag "guide-categories"]{Categorical columns}
+
+@racket[#:categorical #t] makes each column of text a categorical feature: strings of a
+table, or a Polars String, Categorical or Enum column. A list names the columns
+instead, which can also have integers, such as postal codes:
+
+@racketblock[
+(train houses #:labels "price" #:categorical #t)
+(train houses #:labels "price" #:categorical '("city" "zip"))
+]
+
+The model keeps the categories, and reads later tables by them:
+
+@racketblock[
+(define priced (train houses #:labels "price" #:categorical #t))
+(booster-categories priced)       (code:comment "=> '((\"city\" \"Bergen\" \"Oslo\"))")
+(predict priced new-houses)
+(predict priced new-houses #:unseen-category 'missing)
+]
+
+A city that the model has not seen is an error in the first prediction, and a missing
+value in the second. See the @secref["ex-categorical"] example, and
+@secref["reference-categories"] for the order of the categories and for codes that you
+give yourself.
 
 @section[#:tag "guide-row-values"]{Labels and other values per row}
 

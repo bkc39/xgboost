@@ -5,7 +5,7 @@
 
 (require ffi/vector
          (only-in json jsexpr->string read-json)
-         (only-in polars dtype series->vector series?)
+         (only-in polars series->vector series?)
          (only-in racket/dict dict-values in-dict)
          (only-in racket/flonum ->fl fl=)
          (only-in racket/list check-duplicates take)
@@ -136,9 +136,6 @@
 
 ;; categories-of: the distinct cells -> the categories.
 (define (code-column s name cells unseen-category categories-of)
-  (when (and (series? cells) (eq? (column-kind (dtype cells)) 'text))
-    (refuse s "has a Polars text column, whose categories this version cannot read"
-            "column" name))
   (define-values (numbered distinct)
     (number-cells (if (series? cells) (series->vector cells) cells)))
   (define categories (categories-of distinct))

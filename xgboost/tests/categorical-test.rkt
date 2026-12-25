@@ -7,6 +7,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in datasets/core dataset-missing dataset-table)
+           (only-in polars dataframe head polars-null series [tail df-tail])
            (only-in racket/dict dict-remove in-dict)
            (only-in racket/list first last make-list range second shuffle)
            rackunit
@@ -49,6 +50,65 @@
       (for ([X (in-list (list test (dmatrix test #:categorical (booster-categories model))))])
         (check-python p 'predictions (predict model X)))
       (check-python p 'predictions (inplace-predict model test))))
+
+  (define text-dtypes '(string categorical enum))
+
+  (test-case "text predicts the same from a table and from Polars columns of each type"
+    (for ([p (in-list models)])
+      (define fixture (python-fixture p))
+      (define table-model (python-model p))
+      (define categories (booster-categories table-model))
+      (define expected (predict table-model (columns->table (columns-of p 'test))))
+      (define (dataframes field)
+        (for/list ([dtype (in-list text-dtypes)])
+          (columns->dataframe (columns-of p field) dtype)))
+      (define (fit-frame df categorical)
+        (train df
+               #:labels (fixture-ref fixture 'labels)
+               #:categorical categorical
+               #:params (cons '(verbosity . 0) (fixture-params fixture))
+               #:rounds (fixture-value fixture 'rounds)))
+      (for* ([(dtype df) (in-parallel text-dtypes (dataframes 'train))]
+             [categorical (in-list (if (eq? dtype 'enum)
+                                       (list categories)
+                                       (list categories (map car categories))))])
+        (with-check-info (['dtype dtype] ['categorical categorical])
+          (define model (fit-frame df categorical))
+          (check-equal? (booster-categories model) categories)
+          (for ([X (in-list (cons (columns->table (columns-of p 'test)) (dataframes 'test)))])
+            (check-equal? (predict model X) expected)
+            (check-equal? (inplace-predict model X) expected))))
+      (for ([df (in-list (dataframes 'unseen))])
+        (check-exn #rx"column: \"color\".*values: '\\(\"mauve\" \"Red\"\\)"
+                   (lambda () (predict table-model df)))
+        (check-python p 'unseen-as-missing
+                      (predict table-model df #:unseen-category 'missing)))))
+
+  (test-case "an enum has its own order and unused categories, a categorical only its values"
+    (define cells '("low" "high" "low"))
+    (define (categories-of dtype [more '()])
+      (define s (series (append more cells) #:name "level" #:dtype dtype))
+      (define df (df-tail (dataframe (list s)) 3))
+      (values (dmatrix-categories (dmatrix df #:categorical #t))
+              (dmatrix->list (dmatrix df #:categorical #t))))
+    (define-values (enum-categories enum-codes) (categories-of '(enum low mid high)))
+    (check-equal? enum-categories '(("level" "low" "mid" "high")))
+    (check-equal? enum-codes '((0.0) (2.0) (0.0)))
+    (define-values (own-categories own-codes) (categories-of 'categorical '("mid" "off")))
+    (check-equal? own-categories '(("level" "high" "low")))
+    (check-equal? own-codes '((1.0) (0.0) (1.0))))
+
+  (test-case "an enum without values has its categories, a column of nulls has none"
+    (define nulls (list polars-null polars-null))
+    (define df
+      (dataframe (list (series nulls #:name "e" #:dtype '(enum b a))
+                       (series nulls #:name "s" #:dtype 'string)
+                       (series nulls #:name "c" #:dtype 'categorical))))
+    (define dm (dmatrix df #:categorical #t))
+    (check-equal? (dmatrix-categories dm) '(("e" "b" "a") ("s") ("c")))
+    (check-equal? (dmatrix->list dm) (make-list 2 (make-list 3 +nan.0)))
+    (check-equal? (dmatrix-categories (dmatrix (head df 0) #:categorical #t))
+                  '(("e" "b" "a") ("s") ("c"))))
 
   (test-case "a category that the model has not seen is an error, or missing"
     (for ([p (in-list models)])
@@ -274,6 +334,28 @@
     (define coded (dmatrix test-cars #:categorical (booster-categories model)))
     (check-equal? (dmatrix->list coded) '((2.0 3.0) (0.0 3.0)))
     (check-equal? (predict model coded) (predict model test-cars)))
+
+  (test-case "the examples of the guide"
+    (define (houses cities #:zip [zips (make-list 4 5003)])
+      (dataframe (list (series cities #:name "city")
+                       (series zips #:name "zip")
+                       (series '(80 95 60 70) #:name "area"))))
+    (define prices '(5.0 9.0 4.0 7.5))
+    (define cities '("Bergen" "Oslo" "Bergen" "Oslo"))
+    (define (fit categorical [params '()])
+      (train (houses cities #:zip '(5003 150 5003 151)) #:labels prices #:categorical categorical
+             #:params params #:verbosity 0))
+    (define priced (fit #t))
+    (check-equal? (booster-categories priced) '(("city" "Bergen" "Oslo")))
+    (check-equal? (booster-categories (fit '("city" "zip")))
+                  '(("city" "Bergen" "Oslo") ("zip" 150 151 5003)))
+    (check-equal? (length (predict priced (houses cities))) 4)
+    (define elsewhere (houses '("Oslo" "Bodø" "Oslo" "Oslo")))
+    (check-exn #rx"values: '\\(\"Bodø\"\\)" (lambda () (predict priced elsewhere)))
+    (check-equal? (length (predict priced elsewhere #:unseen-category 'missing)) 4)
+    (define config (booster-config (fit #t '((max-cat-to-onehot . 8) (max-cat-threshold . 32)))))
+    (check-regexp-match "\"max_cat_to_onehot\":\"8\"" config)
+    (check-regexp-match "\"max_cat_threshold\":\"32\"" config))
 
   (test-case "names are those of the features now, or their numbers"
     (define dm (dmatrix (columns->table toy) #:categorical #t #:feature-names '("a" "b")))

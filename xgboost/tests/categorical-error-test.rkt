@@ -9,6 +9,7 @@
            (only-in datasets/core dataset-table)
            ffi/vector
            (only-in polars dataframe series)
+           (only-in racket/dict in-dict)
            (only-in racket/flonum flvector)
            rackunit
            "../main.rkt"
@@ -87,11 +88,16 @@
                        (dmatrix (dataset-table '("color" "size") '(("a" "b") (1 1)))
                                 #:categorical categorical)))))
 
-  (test-case "a Polars text column is refused by its name"
-    (define df (dataframe (list (series '("a" "b") #:name "s") (series '(3 5) #:name "n"))))
-    (refused read dmatrix ("X has a Polars text column" "column: \"s\"") (dmatrix df #:categorical #t))
-    (check-equal? (dmatrix-categories (dmatrix df #:columns '("n") #:categorical '("n")))
-                  '(("n" 3 5))))
+  (test-case "Polars columns that are neither text nor integers are not categorical"
+    (define df (dataframe (list (series '(#t #f) #:name "b") (series '(1.0 2.0) #:name "x"))))
+    (for ([(name dtype) (in-dict '(("b" . "'boolean") ("x" . "'float64")))])
+      (check-refused 'read 'dmatrix
+                     (list "X has a categorical column that is neither text nor integers"
+                           (format "column: ~s" name) (string-append "type: " dtype))
+                     (lambda () (dmatrix df #:categorical (list name))))
+      (check-refused 'read 'dmatrix
+                     (list "X has a column of another type than its categories" "'(0 1)")
+                     (lambda () (dmatrix df #:categorical (list (list name 0 1)))))))
 
   (test-case "XGBoost trains exact trees and linear models on numbers only"
     (define dm (dmatrix table #:categorical #t #:labels toy-labels))

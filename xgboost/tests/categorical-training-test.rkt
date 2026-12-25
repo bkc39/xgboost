@@ -8,7 +8,6 @@
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in datasets/core dataset-missing dataset-table)
            ffi/vector
-           (only-in polars dataframe series)
            (only-in racket/dict dict-ref in-dict)
            (only-in racket/list make-list take)
            rackunit
@@ -48,22 +47,26 @@
 
   (test-case "the columns of a table are read as the model's features"
     (define booleans (map (lambda (code) (= code 1)) codes))
-    (define columns (hash 'text text 'integer integers 'number numbers 'boolean booleans))
+    (define columns (hash 'text text 'string text 'categorical text 'enum text
+                          'integer integers 'number numbers 'boolean booleans))
     (define as-numbers
       (hash 'integer integers
             'number codes
             'boolean (map (lambda (cell) (if cell 1 0)) booleans)))
     (check-each
      '((text error error recoded error)
+       (string error error recoded error)
+       (categorical error error recoded error)
+       (enum error error recoded error)
        (integer read read error recoded)
        (number read read error error)
        (boolean read error error error))
      (lambda (model given outcome)
        (define cells (hash-ref columns given))
        (define X
-         (if (eq? given 'boolean)
-             (dataframe (list (series cells #:name "color") (series sizes #:name "size")))
-             (table-of cells)))
+         (if (memq given '(text integer number))
+             (table-of cells)
+             (columns->dataframe `(("color" ,@cells) ("size" ,@sizes)) given)))
        (for* ([predict (in-list (list predict inplace-predict))] [validate? (in-list '(#t #f))])
          (define (run) (predict model X #:validate-features? validate?))
          (case outcome

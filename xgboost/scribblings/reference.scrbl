@@ -140,8 +140,10 @@ of the list is a name, or a name with its categories, in the order of their code
 
 Without the categories, text is in the order of @racket[string<?] and integers are in
 that of @racket[<], as in pandas. The empty string is a category.
-@racket[dataset-missing] is a missing value; @racket[#:missing] is for the columns of
-numbers only.
+@racket[dataset-missing] and a Polars null are missing values; @racket[#:missing] is for
+the columns of numbers only. The text columns of a DataFrame are those of type String,
+Categorical and Enum. An Enum has the order of its declaration, with the categories that
+no row has.
 
 The model keeps the categories, also when it is saved, copied or sliced;
 @racket[booster-categories] returns them. A table given to @racket[predict],
