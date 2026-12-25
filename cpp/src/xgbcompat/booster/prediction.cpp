@@ -214,8 +214,8 @@ OwnedDMatrix margin_proxy(BoosterHandle booster, BaseMargin base_margin,
         "a dart booster cannot predict in place with a base_margin; set it on "
         "a DMatrix and predict from that");
   }
-  const std::string margin = xgbcompat::array_interface(
-      "base_margin", values, {nrow, length / nrow});
+  const std::string margin =
+      xgbcompat::array_interface("base_margin", values, {nrow, length / nrow});
   DMatrixHandle handle = nullptr;
   xgbcompat::check(XGProxyDMatrixCreate(&handle), "XGProxyDMatrixCreate");
   OwnedDMatrix proxy(handle);
@@ -250,12 +250,14 @@ int xgb_booster_predict(xgb_booster_t handle, int output,
       });
 }
 
-int xgb_booster_predict_from_dense(
-    xgb_booster_t handle, int output, uint64_t iteration_begin,
-    uint64_t iteration_end, const float* values, uint64_t nrow, uint64_t ncol,
-    float missing, const float* base_margin, uint64_t n_base_margin,
-    uint64_t buffer_capacity, float* out_buffer, uint64_t* out_shape,
-    uint64_t* out_dim) {
+int xgb_booster_predict_from_dense(xgb_booster_t handle, int output,
+                                   uint64_t iteration_begin,
+                                   uint64_t iteration_end, const float* values,
+                                   uint64_t nrow, uint64_t ncol, float missing,
+                                   const float* base_margin,
+                                   uint64_t n_base_margin,
+                                   uint64_t buffer_capacity, float* out_buffer,
+                                   uint64_t* out_shape, uint64_t* out_dim) {
   const char* const where = "xgb_booster_predict_from_dense";
   if (!handle) {
     return invalid(where);

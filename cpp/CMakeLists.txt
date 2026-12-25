@@ -74,6 +74,7 @@ if(BUILD_TESTING)
     tests/xgbcompat/booster/attributes_test.cpp
     tests/xgbcompat/booster/evaluation_test.cpp
     tests/xgbcompat/booster/feature_info_test.cpp
+    tests/xgbcompat/booster/inplace_prediction_test.cpp
     tests/xgbcompat/booster/lifecycle_test.cpp
     tests/xgbcompat/booster/prediction_test.cpp
     tests/xgbcompat/booster/serialization_test.cpp

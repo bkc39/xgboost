@@ -82,8 +82,7 @@ TEST(XgbBoosterTest, TrainOneIterTakesGradientsOfEveryOutput) {
   }
   const auto margins = [&] {
     return predicted(24, [&](auto... out) {
-      return xgb_booster_predict(b, XGB_OUTPUT_MARGIN, 0, 0, dtrain, 0,
-                                 out...);
+      return xgb_booster_predict(b, XGB_OUTPUT_MARGIN, 0, 0, dtrain, 0, out...);
     });
   };
   const Prediction before = margins();

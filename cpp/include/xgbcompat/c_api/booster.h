@@ -106,12 +106,14 @@ int xgb_booster_predict(xgb_booster_t handle, int output,
  *
  * Apple's arm64 packs an int on the stack, so ints are among the first eight
  * arguments. */
-int xgb_booster_predict_from_dense(
-    xgb_booster_t handle, int output, uint64_t iteration_begin,
-    uint64_t iteration_end, const float* values, uint64_t nrow, uint64_t ncol,
-    float missing, const float* base_margin, uint64_t n_base_margin,
-    uint64_t buffer_capacity, float* out_buffer, uint64_t* out_shape,
-    uint64_t* out_dim);
+int xgb_booster_predict_from_dense(xgb_booster_t handle, int output,
+                                   uint64_t iteration_begin,
+                                   uint64_t iteration_end, const float* values,
+                                   uint64_t nrow, uint64_t ncol, float missing,
+                                   const float* base_margin,
+                                   uint64_t n_base_margin,
+                                   uint64_t buffer_capacity, float* out_buffer,
+                                   uint64_t* out_shape, uint64_t* out_dim);
 int xgb_booster_predict_from_csr(
     xgb_booster_t handle, int output, uint64_t iteration_begin,
     uint64_t iteration_end, const uint64_t* indptr, uint64_t n_indptr,
