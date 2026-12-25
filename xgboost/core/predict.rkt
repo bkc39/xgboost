@@ -18,7 +18,7 @@
          inplace-predict-csr
          predict)
 
-(define-syntax-parse-rule (shaped prediction:expr as:expr)
+(define-syntax-parse-rule (shaped prediction:expr as:expr) ;; noqa
   (let-values ([(predictions _shape) prediction])
     (if (eq? as 'list) (f32vector->list predictions) predictions)))
 

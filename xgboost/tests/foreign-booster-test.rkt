@@ -276,7 +276,7 @@
     (for/list ([c (in-range 3)])
       (list->f32vector (for/list ([r (in-range 8)]) (f32vector-ref cells (+ (* 3 r) c))))))
 
-  (define-syntax-parse-rule (as-lists prediction:expr)
+  (define-syntax-parse-rule (as-lists prediction:expr) ;; noqa
     (let-values ([(predictions shape) prediction])
       (list (f32vector->list predictions) shape)))
 
@@ -360,7 +360,7 @@
     (define-values (b dtrain) (make-trained-regressor #:rounds 3))
     (define predictors
       (cons (make-keyword-procedure
-             (lambda (kws args b) (keyword-apply booster-predict kws args b (list dtrain))))
+             (lambda (kws args booster) (keyword-apply booster-predict kws args booster (list dtrain))))
             (hash-values in-place)))
     (define (config begin end)
       (format (string-append "{\"type\":0,\"training\":false,\"strict_shape\":false,"

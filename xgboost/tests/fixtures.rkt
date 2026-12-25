@@ -22,7 +22,7 @@
 (define-runtime-path stub-source "stub.c")
 
 ;; The values of a prediction of xgboost/foreign, without their shape.
-(define-syntax-parse-rule (predicted call:expr)
+(define-syntax-parse-rule (predicted call:expr) ;; noqa
   (let-values ([(predictions _shape) call])
     predictions))
 

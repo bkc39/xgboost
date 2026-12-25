@@ -112,7 +112,7 @@
       (booster-update-one-iter! b 0 dm)
       (values b dm))
     (define-values (b _dm) (make-booster))
-    (define-syntax-parse-rule (prediction call:expr)
+    (define-syntax-parse-rule (prediction call:expr) ;; noqa
       (let-values ([(predictions shape) call])
         (list (f32-bytes predictions) shape)))
 
@@ -188,12 +188,12 @@
   (define (vector-moved-before-call ->cpointer)
     (make-ctype _pointer
                 (lambda (v)
-                  (define (address) (cast (->cpointer v) _pointer _uintptr))
+                  (define (current-address) (cast (->cpointer v) _pointer _uintptr))
                   (define pointer (->cpointer v))
-                  (define old-address (address))
+                  (define old-address (current-address))
                   (when (eq? v moving)
                     (collect-garbage 'minor)
-                    (set! moved? (not (= (address) old-address))))
+                    (set! moved? (not (= (current-address) old-address))))
                   pointer)
                 #f))
   (define _f32-moved (vector-moved-before-call f32vector->cpointer))
