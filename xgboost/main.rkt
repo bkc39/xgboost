@@ -34,6 +34,7 @@
          (only-in polars dataframe? series?)
          "core/booster.rkt"
          "core/dmatrix.rkt"
+         (only-in "core/evaluation.rkt" eval-history->dataframe)
          "core/global.rkt"
          "core/input-contracts.rkt"
          (only-in "core/input.rkt" dataframe-column->f32vector series->f32vector)
@@ -105,7 +106,7 @@
    (->i ([b booster?] [arg arg/c ...] ...)
         (option ...
          #:output [|#:output| output/c]
-         #:iteration-end [|#:iteration-end| exact-nonnegative-integer?]
+         #:iteration-end [|#:iteration-end| (b) (iteration-end/c b)]
          #:as [|#:as| (or/c 'list 'f32vector)])
         precondition ...
         [result (or/c (listof real?) f32vector?)])
@@ -197,6 +198,11 @@
   [booster-attr (-> booster? string? (or/c #f string?))]
   [booster-attr-names (-> booster? (listof string?))]
   [booster-delete-attr! (-> booster? string? void?)]
+  [booster-eval-history (-> booster? eval-history/c)]
+  [booster-best-iteration (-> booster? (or/c #f exact-nonnegative-integer?))]
+  [booster-best-score (-> booster? (or/c #f flonum?))]
+  [eval-history/c flat-contract?]
+  [eval-history->dataframe (-> (and/c eval-history/c pair?) dataframe?)]
   [booster-set-feature-names! (-> booster? (and/c list? (feature-names/c)) void?)]
   [booster-set-feature-types! (-> booster? (listof string?) void?)]
   [booster-feature-names (-> booster? (listof string?))]
@@ -246,10 +252,16 @@
           #:eta [|#:eta| any/c]
           #:max-depth [|#:max-depth| any/c]
           #:num-class [|#:num-class| any/c]
-          #:eval-metric [|#:eval-metric| any/c]
+          #:eval-metric [|#:eval-metric|
+                         (or/c #f metric-name/c (non-empty-listof metric-name/c))]
+          #:early-stopping-rounds [|#:early-stopping-rounds| (or/c #f exact-positive-integer?)]
+          #:maximize? [|#:maximize?| (or/c 'auto boolean?)]
+          #:verbose-eval [|#:verbose-eval| (or/c boolean? exact-positive-integer?)]
           #:verbosity [|#:verbosity| any/c])
          #:pre/desc (X |#:ncol| |#:columns| |#:labels| |#:weights| |#:objective-fn|)
          (training-input-agrees X |#:ncol| |#:columns| |#:labels| |#:weights| |#:objective-fn|)
+         #:pre/desc (|#:early-stopping-rounds| |#:evals|)
+         (early-stopping-agrees |#:early-stopping-rounds| |#:evals|)
          [result booster?])
     'train)]
   [booster-set-param! (-> booster? any/c any/c void?)]

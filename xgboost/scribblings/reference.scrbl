@@ -4,6 +4,7 @@
                      ffi/vector
                      racket/base
                      racket/contract
+                     racket/dict
                      (only-in racket/flonum flvector flvector?)
                      (only-in polars dataframe? series?)
                      "../main.rkt"))
@@ -368,8 +369,16 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
                 [#:eta eta (or/c #f any/c) #f]
                 [#:max-depth max-depth (or/c #f any/c) #f]
                 [#:num-class num-class (or/c #f any/c) #f]
-                [#:eval-metric eval-metric (or/c #f any/c) #f]
-                [#:verbosity verbosity (or/c #f any/c) #f])
+                [#:eval-metric eval-metric
+                               (or/c #f string? symbol?
+                                     (non-empty-listof (or/c string? symbol?)))
+                               #f]
+                [#:verbosity verbosity (or/c #f any/c) #f]
+                [#:early-stopping-rounds early-stopping-rounds
+                                         (or/c #f exact-positive-integer?)
+                                         #f]
+                [#:maximize? maximize? (or/c 'auto boolean?) 'auto]
+                [#:verbose-eval verbose-eval (or/c boolean? exact-positive-integer?) #t])
          booster?]{
 Trains a Booster for @racket[rounds] boosting rounds.
 
@@ -381,7 +390,8 @@ has its data already. Ranking data, bounds and margins need a DMatrix.
 
 An evaluation set in @racket[evals] is a name paired with a DMatrix. It may be a
 table or DataFrame when @racket[X] is one and @racket[labels] names a column; it is
-then read as @racket[X] is.
+then read as @racket[X] is. It needs labels, or for a survival metric the bounds,
+even with @racket[#:verbose-eval #f].
 
 @racketblock[
 (train '((1.0) (2.0) (3.0)) #:labels '(1 2 3))
@@ -402,7 +412,31 @@ parameter that is a list as XGBoost's string.
 
 Keyword conveniences such as @racket[#:objective] and @racket[#:max-depth] are
 merged after @racket[params], so they override entries with the same XGBoost
-parameter name.
+parameter name. The metrics of @racket[#:eval-metric] are added to those in
+@racket[params] instead.
+
+The metrics are computed for every evaluation set after each round;
+@racket[booster-eval-history] returns them. They are also printed to the current
+output port: after every round, after every @racket[verbose-eval]-th and the last,
+or never with @racket[#f]. Set names must be distinct, without a tab, newline or
+NUL. A metric that XGBoost reports twice by one name, as it does @racket["error"]
+and @racket["error@0.5"], is recorded once; Python appends both to one list.
+
+With @racket[early-stopping-rounds], training stops when the last metric of the
+last set has not improved for that many rounds. The model keeps all its trees;
+@racket[#:iteration-end 'best] predicts with the best rounds. @racket['auto]
+maximizes AUC, precision, MAP and NDCG, by name, and minimizes any other metric;
+@racket[maximize?] says so itself.
+
+@racketblock[
+(define model
+  (train dtrain
+         #:rounds 1000
+         #:evals `(("train" . ,dtrain) ("valid" . ,dvalid))
+         #:eval-metric '("mae" "rmse")
+         #:early-stopping-rounds 20
+         #:verbose-eval 100))
+(predict model dtest #:iteration-end 'best)]
 
 When @racket[#:objective-fn] is supplied, each round runs a Racket-side
 custom objective: @racket[train] computes margin predictions, calls
@@ -424,6 +458,34 @@ Creates a booster with no trees and no training data.
 @defproc[(booster-cache [booster booster?]) (listof dmatrix?)]{
 Returns the list of DMatrices the Booster retains alive (the training
 DMatrix followed by any @racket[#:evals] DMatrices).
+}
+
+@defproc[(booster-eval-history [booster booster?]) eval-history/c]{
+Returns the scores of the @racket[train] call that made @racket[booster]: for each
+evaluation set, for each metric, one number per round. A model that was loaded or
+sliced has none.
+
+@racketblock[
+(~> model booster-eval-history (dict-ref "valid") (dict-ref "rmse"))]
+}
+
+@defthing[eval-history/c flat-contract?]{
+Accepts an association list from the name of each evaluation set, in the order of
+@racket[#:evals], to an association list from the name of each metric, in XGBoost's
+order, to a list of flonums, one per round.
+}
+
+@defproc[(eval-history->dataframe [history (and/c eval-history/c pair?)]) dataframe?]{
+Returns a DataFrame with one row per round, and columns such as
+@racket["valid-rmse"].
+}
+
+@deftogether[(@defproc[(booster-best-iteration [booster booster?])
+                       (or/c #f exact-nonnegative-integer?)]
+              @defproc[(booster-best-score [booster booster?]) (or/c #f flonum?)])]{
+Return the best round, counted from 0, and its score, or @racket[#f] without early
+stopping. They are saved with the model, as the attributes
+@racket["best_iteration"] and @racket["best_score"] of XGBoost's Python package.
 }
 
 @defproc[(booster-num-feature [booster booster?]) exact-nonnegative-integer?]{
@@ -448,7 +510,7 @@ Releases internal training caches without resetting the trained model.
 Returns a fresh Booster containing only the trees in the half-open layer
 range from @racket[begin-layer] (inclusive) to @racket[end-layer]
 (exclusive). The result is independent of @racket[booster] and shares no
-XGBoost-internal state.
+XGBoost-internal state; it has neither attributes nor an evaluation history.
 }
 
 @defproc[(booster-set-param! [booster booster?] [key any/c] [value any/c])
@@ -557,7 +619,8 @@ similar XGBoost importance modes.
                                           'approx-contribs 'interactions
                                           'approx-interactions 'leaf)
                             'value]
-                  [#:iteration-end iteration-end exact-nonnegative-integer? 0]
+                  [#:iteration-end iteration-end
+                                   (or/c exact-nonnegative-integer? 'best) 0]
                   [#:as as (or/c 'list 'f32vector) 'list])
          (or/c (listof real?) f32vector?)]{
 Predicts for each row of @racket[X], a DMatrix or anything @racket[dmatrix]
@@ -575,8 +638,12 @@ By default, predictions are returned as a list. Pass @racket[#:as 'f32vector]
 to receive the Racket @racket[f32vector?] copied from XGBoost output.
 
 @racket[#:iteration-end] limits prediction to the first N boosting rounds;
-@racket[0] means all available rounds. A number past the last round is an error,
-and for a gblinear booster, so is any other than all its rounds.
+@racket[0] means all available rounds, and @racket['best] those up to
+@racket[booster-best-iteration], for a model trained with early stopping.
+A number past the last round is an error. A @racket["gblinear"] model has only
+its last round: any number other than all its rounds is an error, and so is
+@racket['best], unless the best round is the last. Python uses the last round
+instead.
 }
 
 @defproc[(inplace-predict [booster booster?]
@@ -587,7 +654,7 @@ and for a gblinear booster, so is any other than all its rounds.
                           [#:validate-features? validate-features? any/c #t]
                           [#:output output (or/c 'value 'margin) 'value]
                           [#:iteration-end iteration-end
-                                           exact-nonnegative-integer? 0]
+                                           (or/c exact-nonnegative-integer? 'best) 0]
                           [#:as as (or/c 'list 'f32vector) 'list])
          (or/c (listof real?) f32vector?)]{
 As @racket[predict], without building a DMatrix; only values and margins. A
@@ -602,7 +669,7 @@ As @racket[predict], without building a DMatrix; only values and margins. A
                                             [#:missing missing real? +nan.0]
                                             [#:output output (or/c 'value 'margin) 'value]
                                             [#:iteration-end iteration-end
-                                                             exact-nonnegative-integer? 0]
+                                                             (or/c exact-nonnegative-integer? 'best) 0]
                                             [#:as as (or/c 'list 'f32vector) 'list])
                        (or/c (listof real?) f32vector?)]
               @defproc[(inplace-predict-columns [booster booster?]
@@ -610,7 +677,7 @@ As @racket[predict], without building a DMatrix; only values and margins. A
                                                 [#:missing missing real? +nan.0]
                                                 [#:output output (or/c 'value 'margin) 'value]
                                                 [#:iteration-end iteration-end
-                                                                 exact-nonnegative-integer? 0]
+                                                                 (or/c exact-nonnegative-integer? 'best) 0]
                                                 [#:as as (or/c 'list 'f32vector) 'list])
                        (or/c (listof real?) f32vector?)])]{
 As @racket[inplace-predict], for the data of @racket[csr->dmatrix] or
@@ -629,7 +696,7 @@ Evaluates @racket[booster] at @racket[iter] for the named DMatrices in
 
 @defproc[(parse-eval-line [line string?]) (hash/c string? real?)]{
 Parses an XGBoost metric line into a hash from @racket["name-metric"] strings
-to numeric values.
+to flonums.
 }
 
 @section{Model IO}

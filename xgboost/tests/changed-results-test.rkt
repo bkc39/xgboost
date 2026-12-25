@@ -95,12 +95,24 @@
       (check-changed (lambda () (read b)) (lambda () (booster-load-model-from-bytes! b model)))))
 
   (test-case "parameters that change while a result is read"
-    (define-values (b dtrain) (trained))
+    (define-values (b _dtrain) (trained))
     (check-changed (lambda () (booster-save-json-config b))
-                   (lambda () (booster-set-param! b "max_depth" "11")))
-    (define long-name (make-string 600 #\a))
-    (check-changed (lambda () (booster-eval-one-iter b 0 (list (cons long-name dtrain))))
-                   (lambda () (booster-set-param! b "eval_metric" "mae"))))
+                   (lambda () (booster-set-param! b "max_depth" "11"))))
+
+  ;; After a long line a booster reads the next one in one call.
+  (test-case "metrics that change while the first long line of a booster is read"
+    (define-values (b dtrain) (trained))
+    (define-values (twin _twin-train) (trained))
+    (define (read booster)
+      (booster-eval-one-iter booster 0 (list (cons (make-string 600 #\a) dtrain))))
+    (define (change-metric! booster)
+      (booster-set-param! booster "eval_metric" "mae"))
+    (define before (read twin))
+    (change-metric! twin)
+    (define-values (results _changed?)
+      (read-while (lambda () (read b)) (lambda () (change-metric! b))))
+    (check-not-equal? results (list before))
+    (check-equal? results (list (read twin))))
 
   (test-case "the global configuration changes while it is read"
     (define before (xgboost-get-global-config))

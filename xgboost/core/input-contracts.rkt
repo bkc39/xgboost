@@ -4,13 +4,20 @@
 ;; that says what is wrong with the argument.
 
 (require ffi/vector
-         (only-in racket/contract/base flat-contract-with-explanation the-unsupplied-arg)
+         (only-in racket/contract/base
+                  cons/c
+                  flat-contract-with-explanation
+                  flat-named-contract
+                  listof
+                  or/c
+                  the-unsupplied-arg)
          (only-in racket/contract/combinator raise-blame-error)
          (only-in racket/dict in-dict)
          (only-in racket/format ~a ~s)
          (only-in racket/list check-duplicates)
          (only-in racket/match match match-define match-lambda)
          (only-in "../foreign.rkt" dmatrix-cols dmatrix-rows dmatrix?)
+         (only-in "booster.rkt" booster-best-iteration booster-boosted-rounds gblinear?)
          "input.rkt")
 
 (provide base-margin/c
@@ -19,8 +26,10 @@
          data-or-dmatrix/c
          data-source
          data/c
+         early-stopping-agrees
          dataframe-column/c
          entries/c
+         eval-history/c
          evals/c
          f32-columns/c
          feature-names/c
@@ -29,6 +38,8 @@
          group/c
          indptr/c
          input-agrees
+         iteration-end/c
+         metric-name/c
          missing/c
          ncol/c
          numbers/c
@@ -353,10 +364,44 @@
         [(named-data? set) (named-set-problem set)]
         [else "has nowhere to carry labels; make it a DMatrix"]))
     (and problem (~a "evaluation set " (~s name) " " problem)))
+  (define (names-problem names)
+    (cond
+      [(findf (lambda (name) (regexp-match? #rx"[\t\n\0]" name)) names)
+       => (lambda (name) (~a "name " (~s name) " has a tab, a newline or a NUL"))]
+      [(check-duplicates names) => (lambda (name) (~a "name " (~s name) " is there twice"))]
+      [else #f]))
   (explained 'evals/c
              (match-lambda
-               [(list (cons (? string? names) sets) ...) (ormap set-problem names sets)] ;; noqa
+               [(list (cons (? string? names) sets) ...) ;; noqa
+                (or (names-problem names) (ormap set-problem names sets))]
                [_ "expected a list of pairs of a name and an evaluation set"])))
+
+(define (early-stopping-agrees early-stopping-rounds evals)
+  (agrees (and (given early-stopping-rounds)
+               (null? (or (given evals) '()))
+               "#:early-stopping-rounds needs an evaluation set in #:evals")))
+
+(define metric-name/c (or/c string? symbol?))
+
+(define eval-history/c
+  (flat-named-contract 'eval-history/c
+                       (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
+
+(define (best-round-problem b best)
+  (define last-round (sub1 (booster-boosted-rounds b)))
+  (and (< best last-round)
+       (gblinear? b)
+       (~a "a gblinear model has only its last round, " last-round ", and its best is " best
+           "; without #:iteration-end it predicts with the last")))
+
+(define (iteration-end/c b)
+  (explained '(or/c exact-nonnegative-integer? 'best)
+             (lambda (end)
+               (cond
+                 [(exact-nonnegative-integer? end) #f]
+                 [(not (eq? end 'best)) "expected a number of rounds, or 'best"]
+                 [(booster-best-iteration b) => (lambda (best) (best-round-problem b best))]
+                 [else "the model was not trained with early stopping, so it has no best round"]))))
 
 (define (param-problem entry)
   (match entry

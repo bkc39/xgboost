@@ -4,10 +4,13 @@
 ;; importance scores, and per-iteration evaluation lines.
 
 (require ffi/vector
+         (only-in racket/list filter-map)
+         (only-in racket/match match match-define)
          racket/string
          "../error.rkt"
          (only-in "../pointer.rkt" cblock->f32vector)
          "../raw/booster.rkt"
+         (only-in "../structs.rkt" booster-impl-line-capacity set-booster-impl-line-capacity!)
          (only-in "kept-predictions.rkt" follow-margin! use-predictions!))
 
 (provide booster-set-attr!
@@ -20,7 +23,9 @@
          booster-dump-model-with-features
          booster-feature-score
          booster-eval-one-iter
-         parse-eval-line)
+         parse-eval-line
+         parse-metric
+         string->score)
 
 (define (booster-set-attr! h key value)
   (xgb-check 'booster-set-attr!
@@ -119,8 +124,7 @@
 ;;   "[<iter>]\t<name>-<metric>:<value>\t..."
 ;; matching the format XGBoost prints during default training.
 (define (booster-eval-one-iter h iter eval-set)
-  (define dmats (map cdr eval-set))
-  (define names (map car eval-set))
+  (match-define (list (cons names dmats) ...) eval-set) ;; noqa
   (define (evaluate capacity buf)
     (for ([dm (in-list dmats)])
       (follow-margin! 'booster-eval-one-iter h dm))
@@ -129,19 +133,30 @@
                       (lambda () (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf))
                       ;; The line does not tell how many values they are.
                       (lambda (_status _len) #f)))
-  ;; A typical line is well under 512 bytes, and then there is one evaluation.
-  (copy-string-result 'booster-eval-one-iter evaluate 512))
+  (define capacity (booster-impl-line-capacity h))
+  (define line (copy-bytes-result 'booster-eval-one-iter evaluate capacity))
+  (define len (bytes-length line))
+  ;; Another call computes every metric again, so leave room for later lines.
+  (when (> len capacity)
+    (set-booster-impl-line-capacity! h (* 2 len)))
+  (bytes->string/utf-8 line))
 
-;; Parse a metric line into a hash from "<name>-<metric>" to numeric value.
-;; The leading "[<iter>]" token is dropped; any token that is not of the
-;; shape "<key>:<number>" is silently skipped.  Greedy `(.*)` on the key
-;; means metric names containing additional colons would be misparsed, but
-;; XGBoost's built-in metrics never do that.
+;; A number as C++, Python or Racket prints it, or #f.
+(define (string->score text)
+  (case text
+    [("nan" "-nan") +nan.0]
+    [("inf") +inf.0]
+    [("-inf") -inf.0]
+    [else
+     (and (regexp-match? #px"^-?[0-9]+([.][0-9]+)?(e[+-]?[0-9]+)?$" text)
+          (real->double-flonum (string->number text 10 'number-or-false 'decimal-as-inexact)))]))
+
+(define (parse-metric part)
+  (match (regexp-match-positions #rx":[^:]+$" part)
+    [(list (cons colon _))
+     (cons (substring part 0 colon) (or (string->score (substring part (add1 colon))) +nan.0))]
+    [#f #f]))
+
 (define (parse-eval-line line)
-  (define parts (regexp-split #rx"\t" line))
-  (for/hash ([part (in-list (if (pair? parts) (cdr parts) '()))]
-             #:when (regexp-match? #rx":" part))
-    (define m (regexp-match #rx"^(.*):([^:]+)$" part))
-    (define key (cadr m))
-    (define val (string->number (caddr m)))
-    (values key (if (real? val) val +nan.0))))
+  (match-define (cons _round parts) (regexp-split #rx"\t" line))
+  (make-immutable-hash (filter-map parse-metric parts)))

@@ -16,8 +16,10 @@
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
 ;;             in a struct field pins their lifetime to ours, no global
-;;             retention table required.  `widths` has the number of values for a
-;;             row by output.  The rest is for booster/kept-predictions.rkt:
+;;             retention table required.  `history` has the scores of the training
+;;             that made it, and `line-capacity` the buffer size its evaluation
+;;             lines need.  `widths` has the number of values for a row by output.
+;;             The rest is for booster/kept-predictions.rkt:
 ;;             `entries` has what XGBoost may keep predictions for, and `uses` the
 ;;             same by DMatrix, which it keeps weakly, and OS thread; `version`
 ;;             counts what ends complete predictions, and `params` the changes of
@@ -83,7 +85,11 @@
     (xgb-check 'dmatrix-free!
                (xgb-dmatrix-free/raw h))))
 
-(struct booster-impl (handle cache uses widths
+(struct booster-impl (handle cache
+                             [history #:mutable]
+                             [line-capacity #:mutable]
+                             uses
+                             widths
                              [entries #:mutable]
                              [version #:mutable]
                              [params #:mutable])
@@ -96,11 +102,11 @@
 (define (booster? v)
   (and (booster-impl? v) (Booster? v)))
 
-(define (wrap-booster h cache)
-  (booster-impl h cache (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0))
-
 (define booster-handle booster-impl-handle)
 (define booster-cache booster-impl-cache)
+
+(define (wrap-booster h cache)
+  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0))
 
 (define (booster-free! b)
   (define h (booster-handle b))

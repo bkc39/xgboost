@@ -2,21 +2,18 @@
 
 @(require (for-label ffi/vector
                      racket/base
+                     racket/match
                      xgboost))
 
 @section[#:tag "ex-train-with-eval"]{Watching an evaluation set}
 
-Rather than letting @racket[train] run the whole boosting loop, you can drive it
-one round at a time and inspect a held-out metric after each --- the basis for
-logging, early stopping, or custom schedules. This example trains a regressor
-while watching RMSE on both the training and an evaluation split.
-
-The two pieces are @racket[booster-update-one-iter!] (do one boosting round) and
-@racket[booster-eval-one-iter] (return XGBoost's metric line, which
-@racket[parse-eval-line] turns into a hash).
+Given evaluation sets, @racket[train] scores them after each round. This example
+trains a regressor while watching RMSE on both the training and a held-out split,
+stops when the held-out score no longer improves, and predicts with the best round.
 
 @chunk[<r05-require>
 (require ffi/vector
+         racket/match
          xgboost)]
 
 @chunk[<r05-provide>
@@ -38,46 +35,44 @@ dataset --- eight training rows, four evaluation rows:
              #:ncol 3
              #:labels (f32vector 4.0 2.0 7.5 1.0)))]
 
-@bold{Set up the booster.} Training with @racket[#:rounds 0] and an
-@racket[#:evals] list builds the booster and binds both matrices into its cache
-(so the GC keeps them alive) without doing any boosting yet:
+@bold{Training.} The last set decides when to stop: here, after five rounds
+without a better RMSE on @racket["eval"]. @racket[#:verbose-eval 10] prints every
+tenth round and the last:
 
-@chunk[<r05-setup>
+@chunk[<r05-train>
   (define model
     (train dtrain
-           #:evals (list (cons "eval" deval))
+           #:evals (list (cons "train" dtrain) (cons "eval" deval))
            #:objective "reg:squarederror"
-           #:max-depth 3
-           #:eta 0.1
+           #:max-depth 2
+           #:eta 0.5
            #:verbosity 0
-           #:rounds 0))]
+           #:rounds 200
+           #:early-stopping-rounds 5
+           #:verbose-eval 10))]
 
-@bold{The loop.} Each round, advance the booster and record the parsed metrics
-for both watched matrices. @racket[run-example] returns the booster and the
-per-round history:
+@bold{The scores.} The booster has every round's, by set and metric:
 
-@chunk[<r05-loop>
-  (define eval-set (list (cons "train" dtrain) (cons "eval" deval)))
-  (define history
-    (for/list ([iter (in-range 30)])
-      (booster-update-one-iter! model iter dtrain)
-      (parse-eval-line (booster-eval-one-iter model iter eval-set))))]
+@chunk[<r05-scores>
+  (match-define `(("train" ("rmse" . ,train-scores)) ("eval" ("rmse" . ,eval-scores)))
+    (booster-eval-history model))]
 
-The harness @filepath{test/05-train-with-eval.rkt} prints the per-round table
-and the final metrics, and asserts the evaluation RMSE falls over training:
+@bold{Predicting.} The model kept the five rounds after the best one;
+@racket['best] leaves them out:
 
-@racketblock[
-(code:comment "iter  train-rmse   eval-rmse")
-(code:comment "   0      3.8019      3.6960")
-(code:comment "  29      0.0530      0.3327")
-]
+@chunk[<r05-predict>
+  (define predictions (predict model deval #:iteration-end 'best))]
+
+The harness @filepath{test/05-train-with-eval.rkt} prints the best round, its
+score and the predictions.
 
 @chunk[<r05-run>
 (define (run-example)
   <r05-data>
-  <r05-setup>
-  <r05-loop>
-  (values model history))]
+  <r05-train>
+  <r05-scores>
+  <r05-predict>
+  (values model train-scores eval-scores predictions))]
 
 @chunk[<*>
   <r05-require>

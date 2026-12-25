@@ -47,20 +47,20 @@ The most common parameters also have dedicated keywords on @racket[train]:
 @section{Evaluation sets}
 
 To watch performance on held-out data during training, pass @racket[#:evals] —
-a list of @racket[(cons name dmatrix)] pairs. XGBoost reports each named metric
-per round, and the names you choose appear in the metric lines:
+a list of @racket[(cons name dmatrix)] pairs. @racket[train] computes the metrics
+of each set after every round, and prints them under the names you choose:
 
 @racketblock[
 (train dtrain
        #:evals (list (cons "train" dtrain)
                      (cons "eval"  deval))
        #:objective "reg:squarederror"
-       #:eval-metric "rmse"
+       #:eval-metric '("mae" "rmse")
        #:rounds 30)
 ]
 
-Driving the evaluation loop yourself — to log metrics or stop early — is covered
-in @secref["training"].
+@secref["early-stopping"] shows how to read the scores, and how to stop when they
+no longer improve.
 
 @section{Updating a booster's parameters}
 

@@ -2,6 +2,7 @@
 
 @(require (for-label racket/base
                      racket/contract
+                     racket/dict
                      "../../main.rkt"))
 
 @title[#:tag "training"]{Training}
@@ -76,38 +77,60 @@ original booster.
 mid-training and resume per-iteration updates in lockstep, use the full-state
 snapshots described in @secref["config"].}
 
-@section[#:tag "early-stopping"]{Early stopping}
+@section[#:tag "early-stopping"]{Scores and early stopping}
 
-XGBoost's Python package offers a built-in early-stopping callback. The Racket
-API has no callback mechanism; instead you drive the boosting loop yourself and
-decide when to stop. Build an untrained booster with @racket[#:rounds 0] (which
-still binds @racket[dtrain] and the @racket[#:evals] DMatrices into its cache),
-then step it one round at a time with @racket[booster-update-one-iter!]. After
-each round, @racket[booster-eval-one-iter] returns XGBoost's metric line, which
-@racket[parse-eval-line] turns into a hash:
+With evaluation sets, @racket[train] computes their metrics after each round and
+prints them. Give it more rounds than it needs, and
+@racket[#:early-stopping-rounds] ends the training when the last metric of the last
+set has not improved for that many rounds:
 
 @racketblock[
 (define model
   (train dtrain
-         #:evals (list (cons "eval" deval))
-         #:objective "reg:squarederror"
-         #:max-depth 3
-         #:eta 0.1
-         #:verbosity 0
-         #:rounds 0))
-
-(define eval-set (list (cons "train" dtrain) (cons "eval" deval)))
-
-(for ([iter (in-range 30)])
-  (booster-update-one-iter! model iter dtrain)
-  (define metrics (parse-eval-line (booster-eval-one-iter model iter eval-set)))
-  (printf "round ~a  eval-rmse ~a\n"
-          iter (hash-ref metrics "eval-rmse")))
+         #:rounds 1000
+         #:evals (list (cons "train" dtrain) (cons "valid" dvalid))
+         #:eval-metric '("mae" "rmse")
+         #:early-stopping-rounds 20
+         #:verbose-eval 50))
 ]
 
-Because you own the loop, early stopping is just ordinary Racket control flow:
-track the best metric so far and break out (or stop updating) once it fails to
-improve for a chosen number of rounds. The booster after @racket[N] calls to
-@racket[booster-update-one-iter!] is exactly an @racket[N]-round model, and
-@racket[booster-slice] can later extract the best-iteration prefix if you
-trained past it.
+Here it prints every 50th round and the last; @racket[#:verbose-eval #f] prints
+nothing. The metric's name tells whether more is better: AUC, precision, MAP and
+NDCG are maximized. Give @racket[#:maximize?] if the name does not tell.
+
+The model keeps the rounds after the best one, and @racket[predict] uses them all
+unless told otherwise:
+
+@racketblock[
+(booster-best-iteration model)
+(booster-best-score model)
+(predict model dtest #:iteration-end 'best)
+]
+
+@racket[save-model] keeps the best round and its score, for
+@racket[load-model] and for Python.
+
+The scores stay on the booster, as association lists by set and metric, or as a
+DataFrame with a column for each:
+
+@racketblock[
+(~> model booster-eval-history (dict-ref "valid") (dict-ref "rmse"))
+(~> model booster-eval-history eval-history->dataframe)
+]
+
+@section[#:tag "own-loop"]{Your own loop}
+
+To do something else between rounds, build an untrained booster with
+@racket[#:rounds 0] and step it with @racket[booster-update-one-iter!].
+@racket[booster-eval-one-iter] returns XGBoost's line of metrics, which
+@racket[parse-eval-line] turns into a hash:
+
+@racketblock[
+(define evals (list (cons "valid" dvalid)))
+(define stepped (train dtrain #:evals evals #:rounds 0))
+
+(for ([round (in-range 30)])
+  (booster-update-one-iter! stepped round dtrain)
+  (define scores (parse-eval-line (booster-eval-one-iter stepped round evals)))
+  (printf "round ~a: ~a\n" round (hash-ref scores "valid-rmse")))
+]

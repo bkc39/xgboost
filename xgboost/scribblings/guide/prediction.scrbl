@@ -53,8 +53,12 @@ attributions:
 ]
 
 @racket[#:iteration-end] limits prediction to the first @racket[N] boosting
-rounds (@racket[0], the default, means all of them) — useful for evaluating an
-early-stopping prefix without re-slicing the booster.
+rounds. The default, @racket[0], means all of them, also after early stopping;
+@racket['best] means those up to the best round:
+
+@racketblock[
+(predict model dtest #:iteration-end 'best)
+]
 
 @section{In-place prediction}
 

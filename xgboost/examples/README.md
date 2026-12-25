@@ -52,7 +52,7 @@ Racket counterpart of XGBoost's
 | `01-train-regression.rkt` | End-to-end regression training run | `demo/guide-python` |
 | `02-train-classifier.rkt` | End-to-end binary-classification training run | `demo/guide-python` |
 | `04-train-multiclass.rkt` | Three-class classification on a synthetic dataset | `demo/multiclass_classification` |
-| `05-train-with-eval.rkt` | Training while watching loss on a held-out eval set | `demo/guide-python` (eval watchlist) |
+| `05-train-with-eval.rkt` | Scores of a held-out set each round, and early stopping | `demo/guide-python` (eval watchlist) |
 | `30-iris-polars.rkt` | Iris from a Polars DataFrame: labels and features by column name | [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) |
 | `06-iris.rkt` | Batteries-included Iris classification (embedded CSV) | `demo/multiclass_classification` |
 

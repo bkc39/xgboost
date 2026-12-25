@@ -24,8 +24,9 @@ per-row probability vector we @racket[argmax] into a class.
          ;; `filter` clashes with racket/base, so we bring polars' in renamed.
          (only-in polars read-csv write-parquet read-parquet dataframe drop join
                   len ref series series->list (filter df-filter))
+         (only-in racket/dict dict-ref)
          racket/file
-         (only-in racket/list make-list shuffle)
+         (only-in racket/list last make-list shuffle)
          racket/runtime-path
          racket/sequence)]
 
@@ -86,19 +87,19 @@ the features, and the booster remembers their names, which @racket[predict] uses
 select them from the test frame.
 
 @chunk[<r30-fit>
-  (define evals (list (cons "test" (dmatrix test-df #:labels "class"))))
   (define bst
     (train train-df
            #:labels "class"
-           #:evals evals
+           #:evals (list (cons "test" test-df))
            #:objective "multi:softprob"
            #:num-class 3
            #:max-depth 3
            #:eta 0.3
            #:verbosity 0
+           #:verbose-eval #f
            #:rounds 20))
-  (define scores
-    (parse-eval-line (booster-eval-one-iter bst (booster-boosted-rounds bst) evals)))
+  (define test-scores (dict-ref (booster-eval-history bst) "test"))
+  (define test-loss (last (dict-ref test-scores "mlogloss")))
   (define preds (predict-classes bst test-df))]
 
 @bold{Parquet round-trip.} Writing the test frame to Parquet and reading it back
@@ -112,7 +113,7 @@ lossless.
   (delete-file parquet-path)]
 
 @racket[run-example] returns the train/test sizes, the test accuracy, whether
-the Parquet round-trip matched, and the log loss on the evaluation set. The
+the Parquet round-trip matched, and the last round's log loss on the test set. The
 harness @filepath{test/30-iris-polars.rkt} prints a one-line summary and asserts
 iris is classified comfortably.
 
@@ -125,7 +126,7 @@ iris is classified comfortably.
           (len test-df)
           (accuracy preds y-test)
           (equal? preds preds-parquet)
-          (hash-ref scores "test-mlogloss")))]
+          test-loss))]
 
 @chunk[<*>
   <r30-require>

@@ -53,7 +53,7 @@ negative. @racket[run-example] returns the comparison:
   (define (train-with objective extra)
     (train dtrain #:evals (list (cons "test" dtest))
            #:objective objective #:max-depth 5 #:eta 0.1 #:verbosity 0
-           #:params extra #:rounds 200))
+           #:params extra #:rounds 200 #:verbose-eval #f))
   (define poisson (train-with "count:poisson" '(("max_delta_step" . "0.7"))))
   (define gaussian (train-with "reg:squarederror" '()))
   (define actuals (map last test-rows))

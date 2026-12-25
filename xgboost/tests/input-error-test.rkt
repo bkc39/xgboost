@@ -255,6 +255,49 @@
     (refused contract inplace-predict ("the #:output argument of" "'leaf")
              (inplace-predict model rows #:output 'leaf)))
 
+  (test-case "evaluation, printing and early stopping"
+    (define own (dmatrix rows #:labels ys))
+    (define valid (list (cons "valid" own)))
+    (for ([evals (in-list '(#f ()))])
+      (check-refused 'contract 'train '("#:early-stopping-rounds needs" "#:evals")
+                     (lambda ()
+                       (if evals
+                           (train own #:early-stopping-rounds 3 #:evals evals)
+                           (train own #:early-stopping-rounds 3)))))
+    (for ([rounds (in-list '(0 #t -1 1.0))])
+      (refused contract train ("the #:early-stopping-rounds argument of")
+               (train own #:evals valid #:early-stopping-rounds rounds)))
+    (for ([period (in-list '(0 -1 yes))])
+      (refused contract train ("the #:verbose-eval argument of")
+               (train own #:evals valid #:verbose-eval period)))
+    (refused contract train ("the #:maximize? argument of")
+             (train own #:evals valid #:early-stopping-rounds 1 #:maximize? 'yes))
+    (for ([metric (in-list '(5 () ("mae" 5)))])
+      (refused contract train ("the #:eval-metric argument of") (train own #:eval-metric metric)))
+    (define in-evals "the #:evals argument of")
+    (refused contract train (in-evals "name \"valid\" is there twice")
+             (train own #:evals (append valid valid)))
+    (for ([name (in-list '("a\tb" "a\nb" "a\0b"))])
+      (refused contract train (in-evals (format "name ~s has a tab, a newline or a NUL" name))
+               (train own #:evals (list (cons name own)))))
+    (refused read train ("#:early-stopping-rounds has no metric")
+             (train own #:evals valid #:early-stopping-rounds 1
+                    #:params '((disable_default_eval_metric . 1) (verbosity . 0)))))
+
+  (test-case "'best needs a best round"
+    (define problem "the model was not trained with early stopping")
+    (define in-end "the #:iteration-end argument of")
+    (refused contract predict (in-end problem) (predict model dm #:iteration-end 'best))
+    (refused contract inplace-predict (in-end problem)
+             (inplace-predict model rows #:iteration-end 'best))
+    (refused contract inplace-predict-csr (in-end problem)
+             (inplace-predict-csr model (u64vector 0 1) (u32vector 0) (f32vector 1.0) 2
+                                  #:iteration-end 'best))
+    (refused contract inplace-predict-columns (in-end problem)
+             (inplace-predict-columns model (make-list 2 (f32vector 1.0)) #:iteration-end 'best))
+    (refused contract predict (in-end "expected a number of rounds, or 'best")
+             (predict model dm #:iteration-end 'last)))
+
   (test-case "#:params is a hash or pairs of a name and a value"
     (define in-params "the #:params argument of")
     (refused contract train (in-params "(eta 0.1) is a list; write (eta . 0.1)")
