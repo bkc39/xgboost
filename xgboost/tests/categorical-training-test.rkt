@@ -137,6 +137,15 @@
           (refused 'train (lambda () (fit dm #:from model)))
           (check-equal? (booster-boosted-rounds grown) 3)]))))
 
+  (test-case "a DMatrix without the last features need not have their categories"
+    (define columns `(("size" ,@sizes) ("color" ,@text)))
+    (define model (fit (columns->table columns) #:categorical #t))
+    (define narrow (dmatrix (map list sizes) #:feature-names '("size")))
+    (booster-set-feature-names! model '())
+    (check-equal? (predict model narrow)
+                  (predict model (map (lambda (size) (list size +nan.0)) sizes)
+                           #:validate-features? #f)))
+
   (test-case "the DMatrix of an evaluation set must have the categories of the training data"
     (for* ([(kind dtrain) (in-dict matrices)] [(given dm) (in-dict matrices)])
       (define (run) (fit dtrain #:evals (list (cons "set" dm))))
