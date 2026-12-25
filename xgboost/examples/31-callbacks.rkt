@@ -16,7 +16,6 @@ then continues from that model until the share no longer grows.
 (require ffi/vector
          racket/dict
          racket/list
-         threading
          xgboost)]
 
 @chunk[<r31-provide>
@@ -58,7 +57,7 @@ and its scores. Training stops when it returns @racket[#t]:
 
 @chunk[<r31-callback>
   (define (half-are-close? _model _round scores)
-    (~> scores (dict-ref "valid") (dict-ref "within-10") (>= 0.5)))]
+    (>= (dict-ref (dict-ref scores "valid") "within-10") 0.5))]
 
 @bold{Training.} The limit of 300 rounds is never reached:
 
