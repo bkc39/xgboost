@@ -18,7 +18,6 @@ Which days of a month have the worst air? Each month of New York in 1973 is a qu
                   load-dataset-table)
          racket/list
          racket/match
-         threading
          xgboost)]
 
 @chunk[<r36-provide>
@@ -68,8 +67,8 @@ one, and its day with the highest score comes first:
 
 @chunk[<r36-predict>
   (match-define (list scores) (xgb-ranker-predict fit test #:qid "month"))
-  (define ranked
-    (~> scores (map cons _ august) (sort > #:key car) (map cdr _)))]
+  (define scored (map cons scores august))
+  (define ranked (map cdr (sort scored > #:key car)))]
 
 @bold{Scoring.} NDCG is 1 for the best order. It counts a day less the later it comes:
 
