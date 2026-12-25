@@ -58,12 +58,20 @@
     [(or "regressor" "ranker") (not (hash-has-key? fields 'classes))]
     [_ #f]))
 
+;; As `number->string` writes a flonum. The reader would obey a "#e", which makes the exact
+;; number of a large exponent for hours.
+(define (read-marker text)
+  (define marker
+    (and (regexp-match? #px"^[+-]?(?:nan[.]0|inf[.]0|[0-9]+(?:[.][0-9]+)?(?:e[+-]?[0-9]+)?)$" text)
+         (string->number text 10 'number-or-false 'decimal-as-inexact)))
+  (and (flonum? marker) marker))
+
 (define (parse-estimator fields)
   (match fields
     [(hash* ['version 1] ['kind (? string? kind)] ['missing (? string? marker)])
-     (define missing (string->number marker 10 'number-or-false 'decimal-as-inexact))
+     (define missing (read-marker marker))
      (define classes (read-classes (hash-ref fields 'classes #f)))
-     (and (flonum? missing)
+     (and missing
           (kind-fits? kind fields classes)
           (estimator (string->symbol kind) missing classes))]
     [_ #f]))

@@ -165,6 +165,8 @@
           (cons "a marker that is no number" (hash-set fields 'missing "none"))
           (cons "a marker that is no text" (hash-set fields 'missing 0.5))
           (cons "a complex marker" (hash-set fields 'missing "1+2i"))
+          (cons "an inexact marker with a #" (hash-set fields 'missing "#i1/2"))
+          (cons "a marker with a digit that is a #" (hash-set fields 'missing "1#.0"))
           (cons "no classes" (hash-remove fields 'classes))
           (cons "classes that are a list" (hash-set fields 'classes classes))
           (cons "unsorted classes" (with-classes '("low" "high" "mid")))
@@ -207,6 +209,30 @@
         (unless (member damage model-damage)
           (refused read booster->xgb-regressor-result (sentence "attribute: ")
                    (booster->xgb-regressor-result b))))))
+
+  (define (within seconds thunk)
+    (define finished (thread thunk))
+    (begin0 (sync/timeout seconds finished)
+            (kill-thread finished)))
+
+  (test-case "a marker does not make a number of a billion digits"
+    (for ([marker (in-list '("#e1e999999999" "1e999999999" "-1.5e-999999999" "1/3e999999999"
+                                             "#e1/3e-999999999"))])
+      (define b (with-attribute (jsexpr->string (hash-set fields 'missing marker))))
+      (define read-model
+        (lambda ()
+          (with-handlers ([exn:fail:contract? void])
+            (booster->xgb-classifier-result b))))
+      (with-check-info (['marker marker])
+        (check-not-false (within 20 read-model)))))
+
+  (test-case "every marker of a fit is read again"
+    (for ([marker (in-list '(+nan.0 +inf.0 -inf.0 0 -0.0 -999 1/3 1e-7 -1.5e300 5e-324 1e21))])
+      (define b
+        (booster-of (xgb-regressor-fit X numbers #:missing marker #:n-estimators 1
+                                       #:params '((verbosity . 0)))))
+      (with-check-info (['marker marker])
+        (check-pred xgb-regressor-result? (booster->xgb-regressor-result b)))))
 
   (test-case "a best round that the model does not have is refused"
     (define short (xgb-regressor-fit X numbers #:n-estimators 5))
