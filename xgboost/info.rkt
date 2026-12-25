@@ -17,13 +17,16 @@
     ("xgboost-x86_64-linux" #:platform #rx"^x86_64-linux(-natipkg)?$" #:version ,native-version)
     ("xgboost-aarch64-linux" #:platform #rx"^aarch64-linux(-natipkg)?$" #:version ,native-version)
     ("xgboost-aarch64-macosx" #:platform #rx"^aarch64-(macosx|darwin)$" #:version ,native-version)))
-(define build-deps '("rackunit-lib" "racket-doc"))
+(define build-deps '("racket-doc" "rackunit-lib" "sandbox-lib"))
 (define scribblings '(("scribblings/xgboost.scrbl" (multi-page))))
 (define pkg-desc "Racket bindings for XGBoost")
 (define pkg-authors '(bkc))
 (define license 'Apache-2.0)
 (define pkg-tags '("machine-learning" "statistics" "data-science" "regression" "classification"))
 (define pre-install-collection "private/install-xgboost-native.rkt")
+
+;; tests/docs-tags-test.rkt runs the manual.
+(define test-omit-paths '("scribblings"))
 
 (define test-timeouts
   '(("tests/callback-test.rkt" 300)
@@ -38,6 +41,7 @@
     ("tests/cuda-test.rkt" 300)
     ("tests/cv-error-test.rkt" 300)
     ("tests/cv-test.rkt" 300)
+    ("tests/docs-tags-test.rkt" 300)
     ("tests/estimator-error-test.rkt" 300)
     ("tests/estimator-model-test.rkt" 300)
     ("tests/estimator-python-test.rkt" 300)
@@ -50,6 +54,7 @@
     ("tests/foreign-prediction-test.rkt" 300)
     ("tests/foreign-safety-test.rkt" 300)
     ("tests/forest-test.rkt" 300)
+    ("tests/guide-test.rkt" 300)
     ("tests/input-error-test.rkt" 300)
     ("tests/input-test.rkt" 300)
     ("tests/kept-categories-test.rkt" 300)

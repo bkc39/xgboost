@@ -1,163 +1,260 @@
 #lang scribble/manual
 
-@(require (for-label (only-in datasets/core dataset-missing load-dataset-table)
+@(require scribble/example
+          "../utils.rkt"
+          (for-label datasets/core
                      ffi/vector
                      racket/base
-                     racket/contract
                      (only-in racket/flonum flvector)
-                     (only-in polars dataframe?)
+                     racket/list
+                     racket/math
+                     (only-in polars dataframe polars-null series)
                      "../../main.rkt"))
 
-@title[#:tag "data"]{Data Interface}
+@(define ev (make-xgboost-eval))
 
-XGBoost trains and predicts over a @deftech{DMatrix}: a dense or sparse feature
-matrix together with optional per-row metadata such as labels and weights. In
-the high-level API a DMatrix is an opaque Racket value whose native handle is
-reclaimed by the garbage collector; you never free it by hand.
+@title[#:tag "data"]{Data}
 
-@section[#:tag "guide-input"]{Building a DMatrix}
+Every function that takes data takes the same kinds of it. A @deftech{DMatrix} is
+XGBoost's own copy: a matrix of features with labels, weights and the like. @racket[train],
+@racket[cv] and @racket[predict] make one from other data, so make it yourself to use it
+more than once, or for what only a DMatrix can carry. Racket's garbage collector frees it.
 
-@racket[dmatrix] accepts rows, a @racketmodname[datasets/core] table, a Polars
-@deftech{DataFrame}, or row-major numbers with @racket[#:ncol]:
+@section[#:tag '("guide-input" "input-kinds")]{Accepted data}
 
-@racketblock[
-(require ffi/vector
-         xgboost
-         (only-in datasets/core load-dataset-table)
-         (only-in polars read-csv))
+Rows are lists or vectors, all of one length:
 
-(dmatrix '((1.0 2.0 0.5)
-           (2.0 1.0 1.5)
-           (3.0 0.5 0.0)))
+@examples[#:eval ev #:label #f
+(require xgboost)
 
-(dmatrix (f32vector 1.0 2.0 3.0
-                    4.0 5.0 6.0)
-         #:ncol 3)
-
-(dmatrix (load-dataset-table 'mtcars) #:labels "mpg" #:columns '("wt" "hp"))
-
-(dmatrix (read-csv "houses.csv") #:labels "price")
+(define three-rows
+  (dmatrix '((1.0 2.0 0.5)
+             (2.0 1.0 1.5)
+             (3.0 0.5 0.0))))
+(dmatrix-rows three-rows)
+(dmatrix-cols three-rows)
 ]
 
-Every column of a table or DataFrame is a feature, except those that another
-argument names. @racket[#:columns] selects and orders the features. They must be
-numeric, or categorical, as @secref["guide-categories"] shows; the names of the columns
-become feature names.
+An @racket[f32vector] or @racket[flvector] has the numbers row by row, and needs
+@racket[#:ncol]:
 
-NaN, @racket[dataset-missing] and a Polars null are missing. If your data marks
-missing values with a number, say so:
+@examples[#:eval ev #:label #f
+(require ffi/vector)
 
-@racketblock[
-(dmatrix '((1.0 2.0) (-1.0 4.0)) #:missing -1.0)
+(dmatrix->list (dmatrix (f32vector 1.0 2.0 3.0
+                                   4.0 5.0 6.0)
+                        #:ncol 3))
 ]
 
-@racket[train] and @racket[predict] accept the same data without a DMatrix. For an
-end-to-end model from a DataFrame, see the @secref["ex-iris-polars"] example.
+A table of @racketmodname[datasets/core] has names. Each column is a feature, except those
+that another argument names. The table @racket['airquality] has the weather and the ozone
+of New York on 153 days of 1973 (R Core Team, from the R package @tt{datasets}, under GPL-2
+or GPL-3):
 
-@section[#:tag "guide-categories"]{Categorical columns}
+@examples[#:eval ev #:label #f
+(require datasets/core)
 
-@racket[#:categorical #t] makes each column of text a categorical feature: strings of a
-table, or a Polars String, Categorical or Enum column. A list names the columns
-instead, which can also have integers, such as postal codes:
-
-@racketblock[
-(train houses #:labels "price" #:categorical #t)
-(train houses #:labels "price" #:categorical '("city" "zip"))
+(define air (load-dataset-table 'airquality))
+(dmatrix-feature-names (dmatrix air #:labels "temp"))
 ]
 
-@racket[cv] takes the same keyword.
+@racket[#:columns] selects and orders the features:
 
-The model keeps the categories, and reads later tables by them.
-@racket[booster-categories] returns them: the name of each categorical column, with its
-categories.
-
-@racketblock[
-(define priced (train houses #:labels "price" #:categorical #t))
-(predict priced new-houses)
-(predict priced new-houses #:unseen-category 'missing)
+@examples[#:eval ev #:label #f
+(dmatrix-feature-names (dmatrix air #:labels "temp" #:columns '("wind" "solar-r")))
 ]
 
-A city that the model has not seen is an error in the first prediction, and a missing
-value in the second. See the @secref["ex-categorical"] example, and
-@secref["reference-categories"] for the order of the categories and for codes that you
-give yourself.
+A Polars @deftech{DataFrame} is read in the same way:
 
-@section[#:tag "guide-row-values"]{Labels and other values per row}
+@examples[#:eval ev #:label #f
+(require (only-in polars dataframe polars-null series))
 
-Labels, weights and the like are sequences with one entry per row, or names of
-columns:
-
-@racketblock[
-(dmatrix '((1.0 2.0) (3.0 4.0)) #:labels '(0 1) #:weights '(1 2))
-
-(dmatrix houses #:labels "price" #:weights "area")
+(define houses
+  (dataframe (list (series '(50.0 80.0 120.0) #:name "area")
+                   (series (list 1970 polars-null 2004) #:name "built")
+                   (series '(210.0 300.0 520.0) #:name "price"))))
+(define priced (dmatrix houses #:labels "price"))
+(dmatrix->list priced)
+(dmatrix-label priced)
 ]
+
+@section[#:tag "guide-missing"]{Missing values}
+
+NaN, @racket[dataset-missing] and a Polars null are missing. A tree sends a row whose value
+is missing to the side that it learned to be better. The sun was not measured on some of
+the days:
+
+@examples[#:eval ev #:label #f
+(require racket/list racket/math)
+
+(define sun (dmatrix->list (dmatrix air #:columns '("solar-r"))))
+(count (lambda (row) (nan? (first row))) sun)
+]
+
+If the data marks a missing value with a number, say so:
+
+@examples[#:eval ev #:label #f
+(dmatrix->list (dmatrix '((1.0 2.0) (-1.0 4.0)) #:missing -1.0))
+]
+
+A label cannot be missing, so leave such rows out:
+
+@examples[#:eval ev #:label #f
+(eval:error (dmatrix air #:labels "ozone"))
+
+(define measured
+  (for/list ([ozone (in-vector (dataset-table-column air "ozone"))]
+             [day (in-naturals)]
+             #:unless (dataset-missing? ozone))
+    day))
+(define weather (dmatrix air #:columns '("solar-r" "wind" "temp" "month")))
+(define dtrain (dmatrix-slice weather measured))
+(dmatrix-set-label! dtrain
+                    (for/list ([day (in-list measured)])
+                      (vector-ref (dataset-table-column air "ozone") day)))
+(dmatrix-rows dtrain)
+]
+
+@section[#:tag '("guide-categories" "Categorical_splits")]{Categorical columns}
+
+Text is an error, unless @racket[#:categorical] asks for it. The table @racket['titanic]
+counts the people on the ship by class, sex, age and whether they @tt{survived} (R Core
+Team, as above). Each row stands for @tt{frequency} people:
+
+@examples[#:eval ev #:label #f
+(define titanic (load-dataset-table 'titanic))
+(dataset-table-names titanic)
+
+(define survival
+  (xgb-classifier-fit titanic "survived"
+                      #:categorical #t
+                      #:sample-weight "frequency"
+                      #:max-depth 3))
+(booster-categories (xgb-classifier-result-booster survival))
+]
+
+@racket[#t] takes all columns of text. A list of names takes those columns, which may also
+have integers, such as postal codes. @racket[dmatrix], @racket[train] and @racket[cv] have
+the same keyword.
+
+The model keeps the categories, and reads other tables by them. A category that it does not
+have is an error, or a missing value if you say so:
+
+@examples[#:eval ev #:label #f
+(define guest
+  (dataset-table '("class" "sex" "age") '(("Guest") ("Female") ("Adult"))))
+(eval:error (xgb-classifier-predict survival guest))
+(xgb-classifier-predict survival guest #:unseen-category 'missing)
+]
+
+The parameters @tt{max_cat_to_onehot} and @tt{max_cat_threshold} say how a split divides the
+categories. The tree method must be @racket["hist"], which is the default, or
+@racket["approx"]. See @secref["reference-categories"] for the order of the categories,
+and for data that has codes.
+
+@section[#:tag "guide-row-values"]{Labels, weights and other values}
+
+Values for each row are a sequence, or the name of a column:
 
 @itemlist[
- @item{@racket[#:labels] and @racket[#:weights] are the target and importance of
-  each row.}
+ @item{@racket[#:labels] and @racket[#:weights] are the target and the importance of each
+  row.}
  @item{@racket[#:base-margin] is the raw score to start from, such as the
   @racket['margin] prediction of another model.}
  @item{@racket[#:group] or @racket[#:qid] says which rows belong to a query: see
   @secref["ranking"].}
- @item{@racket[#:label-lower-bound] and @racket[#:label-upper-bound] are the
-  interval of a survival time: see the @secref["ex-aft-survival"] example.}
- @item{@racket[#:feature-names], @racket[#:feature-types] and
-  @racket[#:feature-weights] have one entry per feature.}]
+ @item{@racket[#:label-lower-bound] and @racket[#:label-upper-bound] are the interval of a
+  survival time: see @secref["ex-aft-survival"].}
+ @item{@racket[#:feature-names], @racket[#:feature-types] and @racket[#:feature-weights]
+  have one entry for each feature.}]
 
-Each has a setter, such as @racket[dmatrix-set-label!], for a DMatrix that exists,
-and most have a getter:
+Each has a setter for a DMatrix that exists, and most have a getter:
 
-@racketblock[
-(define dm (dmatrix '((1.0 2.0) (3.0 4.0)) #:feature-names '("height" "weight")))
-(dmatrix-set-label! dm '(0.25 0.75))
+@examples[#:eval ev #:label #f
+(define people
+  (dmatrix '((1.71 64.0) (1.80 81.0)) #:feature-names '("height" "weight")))
+(dmatrix-set-label! people '(0 1))
+(dmatrix-set-weight! people '(1 2))
 
-(dmatrix-feature-names dm)  (code:comment "=> '(\"height\" \"weight\")")
-(dmatrix-label dm)          (code:comment "=> '(0.25 0.75)")
+(dmatrix-feature-names people)
+(dmatrix-label people)
+(dmatrix-weight people)
 ]
 
-@section{Sparse and columnar inputs}
+@section[#:tag '("guide-sparse" "Sparse_and_columnar_inputs")]{Sparse and columnar data}
 
-@racket[csr->dmatrix], @racket[csc->dmatrix] and @racket[columns->dmatrix] take
-data that is already in such a layout, with the keywords above. The first two
-matrices are the same, with two missing cells:
+@racket[csr->dmatrix], @racket[csc->dmatrix] and @racket[columns->dmatrix] take data that is
+already in such a layout. The first two matrices are the same, with two missing cells:
 
-@racketblock[
+@examples[#:eval ev #:label #f
 (code:comment "row offsets, column indices, values, number of columns")
-(csr->dmatrix (u64vector 0 2 4)
-              (u32vector 0 2 1 2)
-              (f32vector 1.0 3.0 5.0 6.0)
-              3
-              #:labels '(0 1))
+(dmatrix->list (csr->dmatrix (u64vector 0 2 4)
+                             (u32vector 0 2 1 2)
+                             (f32vector 1.0 3.0 5.0 6.0)
+                             3))
 
 (code:comment "column offsets, row indices, values, number of rows")
-(csc->dmatrix (u64vector 0 1 2 4)
-              (u32vector 0 1 0 1)
-              (f32vector 1.0 5.0 3.0 6.0)
-              2)
+(dmatrix->list (csc->dmatrix (u64vector 0 1 2 4)
+                             (u32vector 0 1 0 1)
+                             (f32vector 1.0 5.0 3.0 6.0)
+                             2))
 
-(code:comment "one f32vector per column")
-(columns->dmatrix (list (f32vector 1.0 4.0)
-                        (f32vector 2.0 5.0)
-                        (f32vector 3.0 6.0)))
+(code:comment "one vector for each column")
+(dmatrix->list (columns->dmatrix (list (f32vector 1.0 4.0)
+                                       (f32vector 2.0 5.0)
+                                       (f32vector 3.0 6.0))))
 ]
 
-@section{Loading from a file}
+@section[#:tag '("guide-files" "Loading_from_a_file")]{Files}
 
-@racket[uri->dmatrix] reads an XGBoost-supported file or URI. Pass
-@racket[#:format] to disambiguate when the extension is not enough:
+@racket[uri->dmatrix] reads a file in XGBoost's text formats, @racket["libsvm"] and
+@racket["csv"]:
 
-@racketblock[
-(uri->dmatrix "train.libsvm" #:format "libsvm")
+@examples[#:eval ev #:label #f
+(call-with-output-file "days.libsvm"
+  (lambda (out)
+    (displayln "1 0:7.4 1:67" out)
+    (displayln "0 0:8.0 1:72" out)))
+(define days (uri->dmatrix "days.libsvm" #:format "libsvm"))
+(dmatrix->list days)
+(dmatrix-label days)
 ]
 
-A DMatrix can also be written to XGBoost's binary buffer format with
-@racket[dmatrix-save-binary!] and reloaded later with
-@racket[uri->dmatrix].
+@racket[dmatrix-save-binary!] writes a DMatrix with its labels in XGBoost's binary format,
+which @racket[uri->dmatrix] reads too:
 
-@section{Inspecting a DMatrix}
+@examples[#:eval ev #:label #f
+(dmatrix-save-binary! dtrain "ozone.dmatrix")
+(dmatrix-rows (uri->dmatrix "ozone.dmatrix"))
+]
 
-@racket[dmatrix-rows] and @racket[dmatrix-cols] report the shape,
-@racket[dmatrix->list] materializes the contents as nested lists (missing cells
-appear as @racket[+nan.0]), and @racket[dmatrix-show] prints a human-readable
-rendering.
+@section[#:tag '("guide-contents" "Inspecting_a_DMatrix")]{Rows and contents}
+
+@racket[dmatrix-slice] copies rows into a new DMatrix, with their labels and weights. Here
+every fourth day is kept for a test:
+
+@examples[#:eval ev #:label #f
+(define-values (test-days training-days)
+  (partition (lambda (row) (zero? (modulo row 4)))
+             (range (dmatrix-rows dtrain))))
+(define dtest (dmatrix-slice dtrain test-days))
+(define dfit (dmatrix-slice dtrain training-days))
+(map dmatrix-rows (list dtest dfit))
+]
+
+@racket[dmatrix->list] gives all rows as lists, and @racket[dmatrix-show] prints them:
+
+@examples[#:eval ev #:label #f
+(dmatrix-show (dmatrix-slice dtrain '(0 1 2)))
+]
+
+After a training with the tree method @racket["hist"], a DMatrix has the cuts by which the
+values of each feature were put into bins. The first result has the place where the cuts of
+each feature begin in the second:
+
+@examples[#:eval ev #:label #f
+(void (train dfit #:params '((max-bin . 4))))
+(dmatrix-quantile-cut dfit)
+]
+
+@(close-xgboost-eval ev)

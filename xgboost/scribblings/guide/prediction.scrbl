@@ -1,109 +1,141 @@
 #lang scribble/manual
 
-@(require (for-label ffi/vector
+@(require scribble/example
+          "../utils.rkt"
+          (for-label datasets/core
+                     ffi/vector
                      racket/base
-                     racket/contract
+                     racket/list
                      "../../main.rkt"))
+
+@(define ev (make-xgboost-eval))
 
 @title[#:tag "prediction"]{Prediction}
 
-@racket[predict] runs a trained booster over a DMatrix, or any data that
-@racket[dmatrix] accepts. The result is a list with one entry per row:
+@racket[predict] takes a booster and a @tech{DMatrix}, or any data that @racket[dmatrix]
+takes. The result is a list with one entry for each row. The @racket['wine] table has 13
+measurements of 178 wines from three @tt{cultivar}s (S. Aeberhard and M. Forina, 1991, from
+the UCI Machine Learning Repository,
+@hyperlink["https://doi.org/10.24432/C5PC7J"]{doi:10.24432/C5PC7J}, under CC BY 4.0). A
+model of the alcohol predicts a number:
 
-@racketblock[
-(require xgboost)
+@examples[#:eval ev #:label #f
+(require datasets/core ffi/vector racket/list xgboost)
 
-(predict model dtrain)
-(predict model '((1.0 2.0 0.5)))
+(define wine (load-dataset-table 'wine))
+(define measurements (remove "cultivar" (dataset-table-names wine)))
+(define X (dmatrix wine #:columns (remove "alcohol" measurements)))
+(dmatrix-set-label! X (dataset-table-column wine "alcohol"))
+
+(define alcohol (train X #:rounds 20 #:max-depth 3))
+(take (predict alcohol X) 3)
 ]
 
-An entry is a number, or a list of numbers where a row has several. For a
-@racket["binary:logistic"] model it is the probability of class 1, for
-@racket["multi:softmax"] the class, and for @racket["multi:softprob"] the list of
-the probabilities of each class.
+An entry is a list where a row has several numbers, such as the probabilities of three
+cultivars:
 
-For large results, @racket[#:as 'f32vector] gives the same numbers in one
-@racket[f32vector?], row by row, and @racket[#:as 'predictions] adds their shape,
-as NumPy has it. For 150 flowers and three classes that is @racket['(150 3)], and the
-vector has 450 numbers:
-
-@racketblock[
-(define flowers (predict iris-model X #:as 'predictions))
-(predictions-shape flowers)
-(predictions-vector flowers)
+@examples[#:eval ev #:label #f
+(define cultivar
+  (train wine
+         #:columns measurements
+         #:labels (map (lambda (name) (sub1 (string->number name)))
+                       (vector->list (dataset-table-column wine "cultivar")))
+         #:objective "multi:softprob"
+         #:num-class 3
+         #:rounds 20
+         #:max-depth 3))
+(first (predict cultivar wine #:columns measurements))
 ]
 
-@section{Feature names}
+With @racket["multi:softmax"] it is the class, and with @racket["binary:logistic"] the
+probability of class 1. A fit of @racket[xgb-classifier-fit] predicts the labels
+themselves.
 
-A model trained on a table or DataFrame knows its features by name. Data with names
-must have the same ones in the same order, or @racket[predict] raises an error that
-lists them. @racket[#:columns] selects and orders the columns:
+@racket[#:as 'f32vector] gives all numbers in one vector, row by row, and
+@racket[#:as 'predictions] adds their shape:
 
-@racketblock[
-(predict priced new-houses #:columns (booster-feature-names priced))
+@examples[#:eval ev #:label #f
+(define all (predict cultivar wine #:columns measurements #:as 'predictions))
+(predictions-shape all)
+(f32vector-length (predictions-vector all))
 ]
 
-Rows without names are accepted if they have the right number of features, and the model
-has no categories. @racket[#:validate-features? #f] skips these checks, but not that of
-the number.
+@section[#:tag '("feature-names" "Feature_names")]{Feature names}
 
-For columns of text, see @secref["guide-categories"].
+A model trained on data with names knows its features by them. Data with names must have the
+same ones in the same order:
 
-@section{Choosing what to predict}
-
-@racket[#:output] selects the kind of output. @racket['value] (the default) is
-the final prediction; @racket['margin] is the raw score before the logistic or
-softmax transform; @racket['leaf] gives per-tree leaf indices; and
-@racket['contribs] / @racket['approx-contribs] /
-@racket['interactions] / @racket['approx-interactions] return SHAP-style feature
-attributions:
-
-@racketblock[
-(predict model dtrain #:output 'margin)
-(predict model dtrain #:output 'contribs)
+@examples[#:eval ev #:label #f
+(eval:error (predict alcohol wine))
+(take (predict alcohol wine #:columns (booster-feature-names alcohol)) 3)
 ]
 
-@racket[#:iteration-range] selects the boosting rounds that predict, as a pair of the
-first and the one after the last. An end of @racket[0] is the last round, so the
-default, @racket['(0 . 0)], means all of them, also after early stopping;
-@racket['best] means those up to the best round:
+Rows without names need only the right number of features. A model with categories also
+needs names, to know which column is text: see @secref["guide-categories"].
 
-@racketblock[
-(predict model dtest #:iteration-range '(0 . 50))
-(predict model dtest #:iteration-range 'best)
+@section[#:tag '("outputs" "Choosing_what_to_predict")]{What to predict}
+
+@racket[#:output] is @racket['value] by default. @racket['margin] is the raw score, before
+it becomes a probability or a count:
+
+@examples[#:eval ev #:label #f
+(first (predict cultivar wine #:columns measurements #:output 'margin))
 ]
 
-@racket[#:base-margin] starts from the raw score of another model, instead of the
-model's base score:
+@racket['contribs] divides the raw score among the features: a number for each, and at the
+end what the model gives before it sees any of them. They sum to the raw score:
 
-@racketblock[
-(define start (predict first-model X #:output 'margin))
-(predict second-model X #:base-margin start)
+@examples[#:eval ev #:label #f
+(define shares (first (predict alcohol X #:output 'contribs)))
+(length shares)
+(define score (first (predict alcohol X #:output 'margin)))
+(< (abs (- (apply + shares) score)) 1e-3)
 ]
 
-@section{In-place prediction}
+@racket['interactions] divides it among pairs of features. Both have an approximation,
+@racket['approx-contribs] and @racket['approx-interactions]. @racket['leaf] is the leaf of
+each tree in which the row ends. @racket[predict] in the reference has the shape of each.
 
-For serving, you often have a single batch of raw features and no reason to
-build a DMatrix first. The @racket[inplace-predict],
-@racket[inplace-predict-csr], and @racket[inplace-predict-columns] variants
-predict directly from Racket data, with the @racket[#:iteration-range],
-@racket[#:base-margin] and @racket[#:as] of @racket[predict] and an
-@racket[#:output] of @racket['value] or @racket['margin]:
+@section[#:tag "rounds"]{Rounds and starting scores}
 
-@racketblock[
-(code:comment "anything that dmatrix accepts")
-(inplace-predict model '((1.0 2.0 0.5) (2.0 1.0 1.5)))
-(inplace-predict model features #:ncol 3 #:as 'f32vector)
+@racket[#:iteration-range] is a pair of the first round to use and the one after the last;
+@racket['best] means the rounds up to the best one, for a model that stopped early:
 
-(code:comment "CSR triple: indptr, indices, values, ncol")
-(inplace-predict-csr model indptr indices values 3)
-
-(code:comment "one f32vector per column")
-(inplace-predict-columns model
-                         (list (f32vector 1.0 2.0 3.0)
-                               (f32vector 2.0 1.0 0.5)
-                               (f32vector 0.5 1.5 0.0)))
+@examples[#:eval ev #:label #f
+(define ten (predict alcohol X #:iteration-range '(0 . 10) #:output 'margin))
+(define rest (predict alcohol X #:iteration-range '(10 . 20) #:output 'margin))
+(equal? ten (predict (booster-slice alcohol 0 10) X #:output 'margin))
 ]
 
-In-place prediction returns the same numbers as building a DMatrix and calling
-@racket[predict]; it just skips the intermediate allocation.
+@racket[#:base-margin] is the raw score to start from, such as that of another model:
+
+@examples[#:eval ev #:label #f
+(define first-half (booster-slice alcohol 0 10))
+(define second-half (booster-slice alcohol 10 20))
+(dmatrix-set-base-margin! X (predict first-half X #:output 'margin))
+(take (predict second-half X) 3)
+]
+
+@section[#:tag '("in-place" "In-place_prediction")]{In-place prediction}
+
+@racket[inplace-predict] predicts without making a DMatrix, for a server that gets a few
+rows at a time. It gives values and margins only:
+
+@examples[#:eval ev #:label #f
+(define bottle
+  (for/list ([name (in-list (booster-feature-names alcohol))])
+    (vector-ref (dataset-table-column wine name) 0)))
+(inplace-predict alcohol (list bottle))
+]
+
+@racket[inplace-predict-csr] and @racket[inplace-predict-columns] take the same data in the
+layouts of @racket[csr->dmatrix] and @racket[columns->dmatrix]:
+
+@examples[#:eval ev #:label #f
+(define columns
+  (for/list ([value (in-list bottle)])
+    (f32vector (exact->inexact value))))
+(equal? (inplace-predict-columns alcohol columns) (inplace-predict alcohol (list bottle)))
+]
+
+@(close-xgboost-eval ev)
