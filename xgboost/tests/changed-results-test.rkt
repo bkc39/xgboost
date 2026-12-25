@@ -95,7 +95,7 @@
       (check-changed (lambda () (read b)) (lambda () (booster-load-model-from-bytes! b model)))))
 
   (test-case "parameters that change while a result is read"
-    (define-values (b dtrain) (trained))
+    (define-values (b _dtrain) (trained))
     (check-changed (lambda () (booster-save-json-config b))
                    (lambda () (booster-set-param! b "max_depth" "11"))))
 
@@ -103,10 +103,10 @@
   (test-case "metrics that change while the first long line of a booster is read"
     (define-values (b dtrain) (trained))
     (define-values (twin _twin-train) (trained))
-    (define (read b)
-      (booster-eval-one-iter b 0 (list (cons (make-string 600 #\a) dtrain))))
-    (define (change-metric! b)
-      (booster-set-param! b "eval_metric" "mae"))
+    (define (read booster)
+      (booster-eval-one-iter booster 0 (list (cons (make-string 600 #\a) dtrain))))
+    (define (change-metric! booster)
+      (booster-set-param! booster "eval_metric" "mae"))
     (define before (read twin))
     (change-metric! twin)
     (define-values (results _changed?)
