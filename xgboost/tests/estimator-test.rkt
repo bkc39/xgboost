@@ -334,9 +334,16 @@
     (check-not-equal? (xgb-regressor-predict fitted X-test) (predict b X-test)))
 
   (test-case "a gblinear model predicts with its last round"
-    (define fitted (fit-stopping '(booster . gblinear) '(eta . 1) '(nthread . 1)))
+    (define fitted
+      (xgb-regressor-fit X numbers
+                         #:learning-rate 0.1
+                         #:params '((booster . gblinear) (nthread . 1))
+                         #:eval-set (list (cons X-test (map - numbers-test)))
+                         #:early-stopping-rounds 3
+                         #:verbose-eval #f))
     (define b (booster-of fitted))
-    (check-true (< (booster-best-iteration b) (sub1 (booster-boosted-rounds b))))
+    (check-equal? (booster-best-iteration b) 0)
+    (check-equal? (booster-boosted-rounds b) 4)
     (check-equal? (xgb-regressor-predict fitted X-test) (predict b X-test)))
 
   (test-case "a dart model predicts in place, as Python's classes"
