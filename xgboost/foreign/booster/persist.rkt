@@ -6,7 +6,8 @@
 
 (require "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" outdate-predictions!))
+         (only-in "kept-predictions.rkt" outdate-predictions!)
+         (only-in "output-widths.rkt" forget-output-widths!))
 
 (provide booster-save-model!
          booster-load-model!
@@ -22,6 +23,7 @@
 
 (define (booster-load-model! h path)
   (outdate-predictions! h)
+  (forget-output-widths! h)
   (xgb-check 'booster-load-model! (xgb-booster-load-model/raw h path)))
 
 ;; Serialize a booster to a fresh bytes object.  `format` is "ubj" (compact
@@ -46,6 +48,7 @@
 
 (define (booster-load-model-from-bytes! h buf)
   (outdate-predictions! h)
+  (forget-output-widths! h)
   (xgb-check 'booster-load-model-from-bytes!
              (xgb-booster-load-model-from-buffer/raw h buf)))
 
@@ -60,6 +63,7 @@
 
 (define (booster-unserialize-from-bytes! h buf)
   (outdate-predictions! h)
+  (forget-output-widths! h)
   (xgb-check 'booster-unserialize-from-bytes!
              (xgb-booster-unserialize-from-buffer/raw h buf)))
 
@@ -69,5 +73,6 @@
                         (xgb-booster-save-json-config/raw h capacity buf))))
 
 (define (booster-load-json-config! h config)
+  (forget-output-widths! h)
   (xgb-check 'booster-load-json-config!
              (xgb-booster-load-json-config/raw h config)))

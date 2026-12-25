@@ -10,7 +10,8 @@
          (only-in "kept-predictions.rkt"
                   complete-predictions!
                   follow-margin!
-                  outdate-predictions!))
+                  outdate-predictions!)
+         (only-in "output-widths.rkt" forget-output-widths!))
 
 (provide booster-create
          booster-reset!
@@ -34,6 +35,7 @@
 
 (define (booster-reset! b)
   (outdate-predictions! b)
+  (forget-output-widths! b)
   (xgb-check 'booster-reset! (xgb-booster-reset/raw b)))
 
 (define (booster-slice b begin-layer end-layer [step 1])
@@ -47,7 +49,10 @@
 (define (booster-num-feature h)
   (xgb-check 'booster-num-feature (xgb-booster-num-feature/raw h)))
 
+;; A learning rate may change in every round, and to learn the widths again is slow.
 (define (booster-set-param! h key value)
+  (unless (member key '("eta" "learning_rate"))
+    (forget-output-widths! h))
   (xgb-check 'booster-set-param! (xgb-booster-set-param/raw h key value)))
 
 (define (booster-update-one-iter! h iter dtrain)

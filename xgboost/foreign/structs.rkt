@@ -20,7 +20,8 @@
 ;;             DMatrix that the booster has used, which it holds weakly: the
 ;;             count above as it was then, and the `round` of the booster when
 ;;             it last predicted from all its rounds, or 'part.  Its own `round`
-;;             goes up when such predictions are out of date.
+;;             goes up when such predictions are out of date.  `widths` has the
+;;             number of values for a row by output.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -86,7 +87,7 @@
 
 (struct kept (margin-changes round) #:mutable)
 
-(struct booster-impl (handle cache kept [round #:auto #:mutable])
+(struct booster-impl (handle cache kept widths [round #:auto #:mutable])
   #:auto-value 0
   #:reflection-name 'booster
   #:property prop:cpointer 0
@@ -98,7 +99,7 @@
   (and (booster-impl? v) (Booster? v)))
 
 (define (wrap-booster h cache)
-  (booster-impl h cache (make-weak-hasheq)))
+  (booster-impl h cache (make-weak-hasheq) (make-hasheq)))
 
 (define booster-handle booster-impl-handle)
 (define booster-cache booster-impl-cache)
