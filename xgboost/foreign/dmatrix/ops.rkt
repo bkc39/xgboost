@@ -71,33 +71,29 @@
   (xgb-check 'dmatrix-save-binary!
              (xgb-dmatrix-save-binary/raw h path (if silent? 1 0))))
 
+;; The cuts may change between two calls, so there are calls until one fits.
 (define (dmatrix-get-quantile-cut h [config "{}"])
-  (define who 'dmatrix-get-quantile-cut)
-  (define-values (rc indptr-len data-len)
-    (xgb-probe who (xgb-dmatrix-get-quantile-cut/raw h config 0 (make-bytes 0) 0 (make-bytes 0))))
-  (cond
-    [(= rc xgb-ok) (values (u64vector) (f32vector))]
-    [else (fill-quantile-cut who h config indptr-len data-len)]))
-
-(define (fill-quantile-cut who h config indptr-len data-len)
-  (define indptr-buf (make-bytes indptr-len))
-  (define data-buf (make-bytes data-len))
-  (define-values (indptr-len2 data-len2 indptr data)
-    (xgb-check who
-               (with-borrowed h ([(rc indptr-len2 data-len2)
-                                  (xgb-dmatrix-get-quantile-cut/raw h config
-                                                                    indptr-len indptr-buf
-                                                                    data-len data-buf)])
-                 (define filled?
-                   (and (= rc xgb-ok) (= indptr-len2 indptr-len) (= data-len2 data-len)))
-                 (values rc
-                         indptr-len2
-                         data-len2
-                         (and filled? (array-interface->u64vector (bytes->string/utf-8 indptr-buf)))
-                         (and filled? (array-interface->f32vector (bytes->string/utf-8 data-buf)))))))
-  (unless (and indptr data)
-    (error who "expected ~a/~a bytes, got ~a/~a" indptr-len data-len indptr-len2 data-len2))
-  (values indptr data))
+  (let loop ([indptr-capacity 0] [data-capacity 0])
+    (define indptr-buf (make-bytes indptr-capacity))
+    (define data-buf (make-bytes data-capacity))
+    (define-values (rc indptr-len data-len indptr data)
+      (xgb-probe 'dmatrix-get-quantile-cut
+                 (with-borrowed h ([(rc indptr-len data-len)
+                                    (xgb-dmatrix-get-quantile-cut/raw h config
+                                                                      indptr-capacity indptr-buf
+                                                                      data-capacity data-buf)])
+                   (define (copy array-interface->vector buf len)
+                     (and (= rc xgb-ok)
+                          (positive? len)
+                          (array-interface->vector (bytes->string/utf-8 buf #f 0 len))))
+                   (values rc
+                           indptr-len
+                           data-len
+                           (copy array-interface->u64vector indptr-buf indptr-len)
+                           (copy array-interface->f32vector data-buf data-len)))))
+    (if (= rc xgb-ok)
+        (values (or indptr (u64vector)) (or data (f32vector)))
+        (loop indptr-len data-len))))
 
 (define (dmatrix->list h)
   (define nrow (dmatrix-nrow h))
