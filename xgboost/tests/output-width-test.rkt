@@ -8,6 +8,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
+           (only-in racket/dict in-dict)
            (only-in racket/file make-temporary-file)
            (only-in racket/match match-define)
            (only-in racket/sequence in-slice)
@@ -15,14 +16,14 @@
            "../foreign.rkt"
            (only-in (submod "../foreign.rkt" unsafe) dmatrix-set-info-from-interface!)
            (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces)
-           (only-in "../foreign/pointer.rkt" current-pointer-window-hook)
            (only-in "../foreign/structs.rkt" booster-impl-widths)
            (only-in "fixtures.rkt" predicted)
            (only-in "trained-boosters.rkt"
                     in-place
                     regression-features
                     regression-labels
-                    train-booster))
+                    train-booster)
+           (only-in "used-matrices.rkt" native-calls))
 
   (define classes 3)
 
@@ -37,12 +38,6 @@
 
   (define (train-classes #:params [params '()] #:rounds [rounds 4])
     (train-booster #:params (append (class-params) params) #:rounds rounds #:labels class-labels))
-
-  (define (native-calls thunk)
-    (define calls 0)
-    (parameterize ([current-pointer-window-hook (lambda () (set! calls (add1 calls)))])
-      (thunk))
-    calls)
 
   (define (values-in b dm #:output [output 'margin] #:training? [training? #f])
     (f32vector-length (predicted (booster-predict b dm #:output output #:training? training?))))
@@ -80,14 +75,23 @@
 
   (test-case "a booster remembers how many values a row has"
     (define-values (b dtrain) (train-classes))
-    (for ([output (in-list '(value margin contribs interactions leaf))])
+    (for ([output (in-list '(value margin contribs interactions))])
       (with-check-info (['output output])
         (define first-values (values-in b dtrain #:output output))
         (check-equal? (predict-calls b dtrain #:output output) 1)
-        (check-equal? (values-in b dtrain #:output output) first-values)))
-    (define leaves (values-in b dtrain #:output 'leaf))
-    (booster-update-one-iter! b 4 dtrain)
-    (check-equal? (values-in b dtrain #:output 'leaf) (* 5/4 leaves)))
+        (check-equal? (values-in b dtrain #:output output) first-values))))
+
+  ;; A row has a leaf for each tree of the range.
+  (test-case "a prediction of leaves takes the memory of its own rounds"
+    (define-values (b dtrain) (train-booster #:rounds 1000))
+    (check-equal? (values-in b dtrain #:output 'leaf) 8000)
+    (define rows 100000)
+    (define many (dmatrix-create-from-mat (make-f32vector (* 3 rows) 1.0) rows 3))
+    (define before (current-memory-use 'cumulative))
+    (define leaves
+      (predicted (booster-predict b many #:output 'leaf #:iteration-range '(0 . 1))))
+    (check-equal? (f32vector-length leaves) rows)
+    (check < (- (current-memory-use 'cumulative) before) (* 40 rows)))
 
   (test-case "predictions in place remember it too"
     (for ([(layout predict) (in-hash in-place)])
@@ -141,12 +145,44 @@
   (test-case "a prediction for training is an error rather than a second native call"
     (define-values (b dtrain) (train-classes))
     (hash-set! (booster-impl-widths b) 'margin 1)
+    ;; One for the number of rounds.
     (check-equal?
      (native-calls
       (lambda ()
         (check-exn #rx"^booster-predict: expected at most 1 values for each row"
                    (lambda () (booster-predict b dtrain #:output 'margin #:training? #t)))))
-     1))
+     2))
+
+  ;; XGBoost counts them in the second prediction for training, in which it may draw
+  ;; random numbers only once.
+  (test-case "the outputs of a booster that was made without its DMatrix"
+    (define params
+      (append dart '(("skip_drop" . "0.5") ("num_feature" . "3") ("objective" . "reg:quantileerror")
+                                           ("quantile_alpha" . "[0.2, 0.5, 0.8]"))))
+    (define (train cache?)
+      (define-values (_booster dtrain) (train-booster #:rounds 0))
+      (define b (booster-create (if cache? (list dtrain) '())))
+      (for ([(key value) (in-dict params)])
+        (booster-set-param! b key value))
+      (check-equal? (values-in b dtrain #:training? #t) (if cache? 24 8))
+      (for/list ([iter (in-range 8)])
+        (define margins
+          (f32vector->list (predicted (booster-predict b dtrain #:output 'margin #:training? #t))))
+        (check-equal? (length margins) 24)
+        (define gradients
+          (list->f32vector (for/list ([m (in-list margins)]
+                                      [i (in-naturals)])
+                             (- m (remainder i 7)))))
+        (booster-train-one-iter! b iter dtrain gradients (make-f32vector 24 1.0))
+        margins))
+    (check-equal? (train #f) (train #t)))
+
+  (test-case "labels that are set after a prediction for training"
+    (define-values (b dtrain) (train-booster #:rounds 0))
+    (check-equal? (values-in b dtrain #:training? #t) 8)
+    (with-array-interfaces ([json (f32-array-interface (make-f32vector 16 1.0) '(8 2))])
+      (dmatrix-set-info-from-interface! dtrain "label" json))
+    (check-equal? (values-in b dtrain #:training? #t) 16))
 
   (define (load-saved! b source)
     (define path (make-temporary-file "~a.ubj"))

@@ -8,10 +8,11 @@
          "../raw/booster.rkt"
          "../structs.rkt"
          (only-in "kept-predictions.rkt"
+                  change-params!
                   complete-predictions!
-                  follow-margin!
-                  forget-model!)
-         (only-in "output-widths.rkt" forget-output-widths!))
+                  replace-model!
+                  start-use!
+                  train!))
 
 (provide booster-create
          booster-reset!
@@ -34,8 +35,7 @@
                 cache))
 
 (define (booster-reset! b)
-  (forget-model! b)
-  (xgb-check 'booster-reset! (xgb-booster-reset/raw b)))
+  (xgb-check 'booster-reset! (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
 
 (define (booster-slice b begin-layer end-layer [step 1])
   (wrap-booster (xgb-handle 'booster-slice
@@ -50,14 +50,17 @@
 
 ;; A learning rate may change in every round, and to learn the widths again is slow.
 (define (booster-set-param! h key value)
-  (unless (member key '("eta" "learning_rate"))
-    (forget-output-widths! h))
-  (xgb-check 'booster-set-param! (xgb-booster-set-param/raw h key value)))
+  (define (raw)
+    (xgb-booster-set-param/raw h key value))
+  (xgb-check 'booster-set-param!
+             (if (member key '("eta" "learning_rate"))
+                 (raw)
+                 (change-params! h raw))))
 
 (define (booster-update-one-iter! h iter dtrain)
-  (follow-margin! 'booster-update-one-iter! h dtrain)
+  (start-use! 'booster-update-one-iter! h dtrain)
   (xgb-check 'booster-update-one-iter!
-             (xgb-booster-update-one-iter/raw h iter dtrain)))
+             (train! h (lambda () (xgb-booster-update-one-iter/raw h iter dtrain)))))
 
 (define (booster-train-one-iter! h iter dtrain grad hess)
   (unless (= (f32vector-length grad) (f32vector-length hess))
@@ -68,7 +71,9 @@
   (complete-predictions! 'booster-train-one-iter! h dtrain)
   (define-values (nrow n-outputs) (gradient-shape (f32vector-length grad) (dmatrix-rows dtrain)))
   (xgb-check 'booster-train-one-iter!
-             (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs)))
+             (train! h
+                     (lambda ()
+                       (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs)))))
 
 ;; XGBoost refuses the shape of a length that is not a multiple of the rows.
 (define (gradient-shape len rows)

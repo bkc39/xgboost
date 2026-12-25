@@ -7,7 +7,7 @@
          racket/string
          "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" follow-margin!))
+         (only-in "kept-predictions.rkt" keep-all! start-use!))
 
 (provide booster-set-attr!
          booster-delete-attr!
@@ -141,8 +141,9 @@
 (define (booster-eval-one-iter h iter eval-set)
   (define dmats (map cdr eval-set))
   (define names (map car eval-set))
-  (for ([dm (in-list dmats)])
-    (follow-margin! 'booster-eval-one-iter h dm))
+  (define uses
+    (for/list ([dm (in-list dmats)])
+      (start-use! 'booster-eval-one-iter h dm)))
   ;; Typical line is well under 256 chars even with several metrics; over-
   ;; allocate to avoid the resize round-trip in the common case.
   (define guess 512)
@@ -150,6 +151,9 @@
   (define-values (rc len)
     (xgb-probe 'booster-eval-one-iter
                (xgb-booster-eval-one-iter/raw h iter dmats names guess buf)))
+  ;; The line does not tell the width.
+  (for ([use (in-list uses)])
+    (keep-all! use 0))
   (cond
     [(= rc xgb-ok) (bytes->string/utf-8 buf #f 0 len)]
     [else

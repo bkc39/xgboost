@@ -16,11 +16,12 @@
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
 ;;             in a struct field pins their lifetime to ours, no global
-;;             retention table required.  `margins` has the count above as it
-;;             was when the booster last used a DMatrix, which it keeps weakly.
-;;             `widths` has the number of values for a row by output.
-;;             `for-training` has weak boxes of the DMatrix and the thread if the
-;;             last use of the booster was a prediction for training, or is #f.
+;;             retention table required.  `widths` has the number of values for a
+;;             row by output.  The rest is for booster/kept-predictions.rkt:
+;;             `uses` has the last use of each DMatrix, which it keeps weakly;
+;;             `entries` is how many DMatrices XGBoost may keep predictions for;
+;;             `model` and `params` count their changes; `rounds?` is #t if there
+;;             are rounds for certain.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -83,7 +84,11 @@
                (begin0 (xgb-dmatrix-free/raw h)
                        (set-cpointer-tag! h 'DMatrix-freed)))))
 
-(struct booster-impl (handle cache margins widths [for-training #:auto #:mutable])
+(struct booster-impl (handle cache uses widths
+                             [entries #:mutable]
+                             [model #:mutable]
+                             [params #:mutable]
+                             [rounds? #:auto #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -94,7 +99,7 @@
   (and (booster-impl? v) (Booster? v)))
 
 (define (wrap-booster h cache)
-  (booster-impl h cache (make-weak-hasheq) (make-hasheq)))
+  (booster-impl h cache (make-weak-hasheq) (make-hasheq) (length cache) 0 0))
 
 (define booster-handle booster-impl-handle)
 (define booster-cache booster-impl-cache)

@@ -13,7 +13,7 @@
          (only-in "../dmatrix/ops.rkt" dmatrix-nrow)
          "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" follow-margin! keep-for-training!)
+         (only-in "kept-predictions.rkt" follow-margin! keep-all! start-use!)
          (only-in "output-widths.rkt" keep-output-width! learn-output-width! output-width))
 
 (provide booster-predict
@@ -23,18 +23,19 @@
 
 (define all-rounds '(0 . 0))
 
-;; With `once?` a second native call is an error.
-(define (copy-prediction-result who b output rows raw #:once? [once? #f])
-  (define (attempt buf)
+;; A prediction for training may have a second native call only if there are no
+;; rounds, and that is `untrained`, which draws no random numbers.
+(define (copy-prediction-result who b output rows raw #:untrained [untrained #f])
+  (define (attempt raw buf)
     (define-values (rc shape dim) (xgb-probe who (raw buf)))
     (values rc (prediction-shape shape dim)))
   (define width
-    (if once?
+    (if untrained
         (learn-output-width! who b output)
         (output-width b output)))
   (define guess (max 1 (* rows width)))
   (define buf (make-f32vector guess))
-  (define-values (rc shape) (attempt buf))
+  (define-values (rc shape) (attempt raw buf))
   (define len (apply * shape))
   (when (positive? rows)
     (keep-output-width! b output (quotient len rows)))
@@ -44,11 +45,11 @@
      (define trimmed (make-f32vector len))
      (memcpy (f32vector->cpointer trimmed) (f32vector->cpointer buf) len _float)
      (values trimmed shape)]
-    [once?
+    [(and untrained (positive? (xgb-check who (xgb-booster-boosted-rounds/raw b))))
      (error who "expected at most ~a values for each row, got a prediction of shape ~a" width shape)]
     [else
      (define buf2 (make-f32vector len))
-     (define-values (rc2 shape2) (attempt buf2))
+     (define-values (rc2 shape2) (attempt (or untrained raw) buf2))
      (unless (and (= rc2 xgb-ok) (equal? shape2 shape))
        (error who "expected a prediction of shape ~a, got ~a" shape shape2))
      (values buf2 shape)]))
@@ -58,18 +59,23 @@
                          #:iteration-range [iteration-range all-rounds]
                          #:training? [training? #f])
   (match-define (cons begin end) iteration-range)
-  ;; Of these only, a dart booster drops trees, and draws them again in each call.
-  (define for-training? (and training? (memq output '(value margin))))
-  (follow-margin! 'booster-predict h dmat)
-  (begin0 (copy-prediction-result
-           'booster-predict
-           h
-           output
-           (dmatrix-nrow dmat)
-           (lambda (buf) (xgb-booster-predict/raw h output begin end dmat training? buf))
-           #:once? for-training?)
-          (when (and for-training? (equal? iteration-range all-rounds))
-            (keep-for-training! h dmat))))
+  (define rows (dmatrix-nrow dmat))
+  (define ((raw training?) buf)
+    (xgb-booster-predict/raw h output begin end dmat training? buf))
+  (cond
+    ;; XGBoost keeps these only.  Of these only, a dart booster drops trees, and
+    ;; draws them again in each call.
+    [(memq output '(value margin))
+     (define use (start-use! 'booster-predict h dmat))
+     (define-values (predictions shape)
+       (copy-prediction-result 'booster-predict h output rows (raw training?)
+                               #:untrained (and training? (raw #f))))
+     (when (equal? iteration-range all-rounds)
+       (keep-all! use (output-width h output)))
+     (values predictions shape)]
+    [else
+     (follow-margin! 'booster-predict h dmat)
+     (copy-prediction-result 'booster-predict h output rows (raw training?))]))
 
 (define (booster-predict-from-dense h data nrow ncol
                                     #:missing [missing +nan.0]

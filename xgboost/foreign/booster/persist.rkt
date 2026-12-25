@@ -6,8 +6,7 @@
 
 (require "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" forget-model!)
-         (only-in "output-widths.rkt" forget-output-widths!))
+         (only-in "kept-predictions.rkt" change-params! replace-model!))
 
 (provide booster-save-model!
          booster-load-model!
@@ -22,8 +21,8 @@
   (xgb-check 'booster-save-model! (xgb-booster-save-model/raw h path)))
 
 (define (booster-load-model! h path)
-  (forget-model! h)
-  (xgb-check 'booster-load-model! (xgb-booster-load-model/raw h path)))
+  (xgb-check 'booster-load-model!
+             (replace-model! h (lambda () (xgb-booster-load-model/raw h path)))))
 
 ;; Serialize a booster to a fresh bytes object.  `format` is "ubj" (compact
 ;; binary, default) or "json" (human-readable).  Same size-then-fill dance
@@ -46,9 +45,8 @@
      buf]))
 
 (define (booster-load-model-from-bytes! h buf)
-  (forget-model! h)
   (xgb-check 'booster-load-model-from-bytes!
-             (xgb-booster-load-model-from-buffer/raw h buf)))
+             (replace-model! h (lambda () (xgb-booster-load-model-from-buffer/raw h buf)))))
 
 ;; Snapshot the full booster state (including training caches and iteration
 ;; counters), so an unserialized handle can keep calling
@@ -60,9 +58,8 @@
                        (xgb-booster-serialize-to-buffer/raw h capacity buf))))
 
 (define (booster-unserialize-from-bytes! h buf)
-  (forget-model! h)
   (xgb-check 'booster-unserialize-from-bytes!
-             (xgb-booster-unserialize-from-buffer/raw h buf)))
+             (replace-model! h (lambda () (xgb-booster-unserialize-from-buffer/raw h buf)))))
 
 (define (booster-save-json-config h)
   (copy-string-result 'booster-save-json-config
@@ -70,6 +67,5 @@
                         (xgb-booster-save-json-config/raw h capacity buf))))
 
 (define (booster-load-json-config! h config)
-  (forget-output-widths! h)
   (xgb-check 'booster-load-json-config!
-             (xgb-booster-load-json-config/raw h config)))
+             (change-params! h (lambda () (xgb-booster-load-json-config/raw h config)))))

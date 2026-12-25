@@ -173,7 +173,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
   `booster/{core,kept-predictions,output-widths,predict,persist,inspect}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
-  `foreign/raw/{library,global,dmatrix,booster}.rkt` (`define-ffi-definer`
+  `foreign/raw/{library,global,dmatrix,booster,os-thread}.rkt` (`define-ffi-definer`
   bindings). A buffer of one block goes to the shim as the vector itself, never
   as its address, and no such binding may be `#:blocking?` or `#:async-apply`:
   Racket CS resolves the address after the last point where it can collect, and

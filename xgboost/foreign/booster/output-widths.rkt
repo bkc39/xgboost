@@ -2,7 +2,8 @@
 
 ;; How many values each output has for a row, as a booster remembers it, so that a
 ;; prediction fits its buffer the first time.  Whatever may change the parameters
-;; of the booster calls `forget-output-widths!`.
+;; of the booster calls `forget-output-widths!`.  Without rounds XGBoost may still
+;; count the outputs again, from the labels of a DMatrix.
 
 (require "../error.rkt"
          "../raw/booster.rkt"
@@ -32,8 +33,10 @@
                                #:match-select cadr))))
   (hash-ref! (booster-impl-widths b) output outputs))
 
+;; A row has as many leaves as the rounds of the prediction have trees.
 (define (keep-output-width! b output width)
-  (hash-set! (booster-impl-widths b) output width))
+  (unless (eq? output 'leaf)
+    (hash-set! (booster-impl-widths b) output width)))
 
 (define (forget-output-widths! b)
   (hash-clear! (booster-impl-widths b)))
