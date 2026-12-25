@@ -7,7 +7,7 @@
          (only-in racket/contract/base the-unsupplied-arg)
          (only-in racket/format ~a ~s)
          (only-in racket/list argmax check-duplicates split-at)
-         (only-in racket/match == match match-define match-lambda)
+         (only-in racket/match match match-define match-lambda)
          (only-in threading ~>)
          (prefix-in foreign: "../foreign.rkt")
          (only-in "input-contracts.rkt" data-source explained source-rows))
@@ -88,7 +88,7 @@
   (explained 'folds/c
              (match-lambda
                [(? exact-nonnegative-integer? k) (number-problem k X ncol)]
-               [(list folds ..1)
+               [(? list? (? pair? folds))
                 (for/or ([v (in-list folds)]
                          [i (in-naturals)])
                   (define problem (fold-problem v n))
@@ -122,11 +122,11 @@
 ;; Divides 0 to n - 1 into k sorted lists, whose lengths differ by one at most and do
 ;; not increase. Without a generator they stay in order.
 (define (divide n k generator)
-  (define units (build-vector n values))
+  (define all (build-vector n values))
   (when generator
-    (shuffle! units generator))
+    (shuffle! all generator))
   (for/fold ([parts '()]
-             [left (vector->list units)]
+             [left (vector->list all)]
              #:result (reverse parts))
             ([i (in-range k)])
     (define-values (units later) (split-at left (quotient (+ (length left) (- k i 1)) (- k i))))
@@ -239,7 +239,7 @@
        (define query (vector-ref query-of row))
        (loop (for/fold ([left left]) ([expected (in-list (query-rows bounds query))])
                (match left
-                 [(cons (== expected eqv?) later) later]
+                 [(cons next later) #:when (eqv? next expected) later]
                  [_ (refuse query)]))
              (cons query queries))])))
 

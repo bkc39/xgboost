@@ -336,7 +336,7 @@
         (#:before-training (-> trained/c any)
          #:before-iteration hook/c
          #:after-iteration hook/c
-         #:after-training after-training/c)
+         #:after-training (-> trained/c (or/c booster? void?)))
         training-callback?)]
   [early-stopping
    (->* (#:rounds exact-positive-integer?)

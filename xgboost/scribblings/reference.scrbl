@@ -782,9 +782,8 @@ and skips the others.
 After @racket[before-iteration] stops, the round does not run. The scores are empty
 without evaluation sets. A booster that @racket[after-training] returns replaces the
 model. It keeps its own evaluation history; one without gets that of the training,
-except the model of @racket[#:from], which never changes. In @racket[cv] it must return
-void. An exception or an escape from
-a procedure ends the training, and calls no other.
+except the model of @racket[#:from], which never changes. In @racket[cv] it returns
+void. An exception or an escape from a procedure ends the training, and calls no other.
 }
 
 @defproc[(early-stopping [#:rounds rounds exact-positive-integer?]

@@ -119,7 +119,7 @@
     (check-equal? updates 0))
 
   (test-case "a hook of cv returns no model"
-    (refused contract training-callback ("the #:after-training argument of" "void?")
+    (refused read cv ("#:after-training returned a model" "folds: 3")
              (cv dm #:verbosity 0 #:callbacks (list (training-callback #:after-training car)))))
 
   (test-case "a metric function is that of every fold, and of every round"

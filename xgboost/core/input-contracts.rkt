@@ -24,8 +24,7 @@
          (only-in "../foreign.rkt" booster? dmatrix-cols dmatrix-rows dmatrix?)
          "input.rkt")
 
-(provide after-training/c
-         base-margin/c
+(provide base-margin/c
          buffer-source
          checkpoint-name/c
          column-problem
@@ -421,10 +420,6 @@
 
 (define hook/c
   (-> trained/c exact-nonnegative-integer? round-scores/c (or/c boolean? void?)))
-
-(define after-training/c
-  (->i ([model trained/c])
-       [result (model) (if (booster? model) (or/c booster? void?) void?)]))
 
 (define checkpoint-name/c
   (explained 'checkpoint-name/c

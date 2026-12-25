@@ -4,7 +4,7 @@
 ;; the loop, the scores and the callbacks of `train`.
 
 (require (only-in polars dataframe series)
-         (only-in racket/dict dict-ref in-dict)
+         (only-in racket/dict dict-ref in-dict in-dict-keys)
          (only-in racket/list take-right)
          (only-in racket/match match-define)
          (only-in threading ~>)
@@ -63,7 +63,7 @@
     (check-same-names round (metric-names first-scores) (metric-names scores) fold))
   (for/list ([(set metrics) (in-dict first-scores)])
     (cons set
-          (for/list ([(metric _score) (in-dict metrics)])
+          (for/list ([metric (in-dict-keys metrics)])
             (define scores
               (for/list ([scores (in-list by-fold)])
                 (~> scores (dict-ref set) (dict-ref metric))))
@@ -155,7 +155,10 @@
   (define best (booster-best-iteration (car models) #:who 'cv))
   (define best-score (booster-best-score (car models)))
   (for ([callback (in-list callbacks)])
-    ((training-callback-after-training callback) models))
+    (unless (void? ((training-callback-after-training callback) models))
+      (raise-arguments-error 'cv
+                             "#:after-training returned a model; cv has one for each fold"
+                             "folds" (length models))))
   (define kept-log
     (if (and stopped? best (< best (length log)))
         (take-right log (add1 best))
