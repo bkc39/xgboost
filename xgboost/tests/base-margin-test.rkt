@@ -43,10 +43,10 @@
     (list->f32vector (for/list ([i (in-range (* 8 n-outputs))])
                        (/ (exact->inexact (modulo (* (+ i seed) (+ i 3)) 11)) 4.0))))
 
-  (define (matrix params margin)
+  (define (matrix params base-margin)
     (define dm (dmatrix-create-from-mat (regression-features) 8 3))
     (dmatrix-set-float-info! dm "label" (labels params))
-    (dmatrix-set-float-info! dm "base_margin" margin)
+    (dmatrix-set-float-info! dm "base_margin" base-margin)
     dm)
 
   (define (train-kind params #:rounds [rounds 4])
@@ -77,7 +77,7 @@
       (for ([seed (in-list '(1 2 3))]
             [use (in-list (list prediction
                                 evaluation
-                                (lambda (b dm) (prediction b dm #:output 'margin))))])
+                                (lambda (used dm) (prediction used dm #:output 'margin))))])
         (define new-margin (margin (outputs params) #:seed seed))
         (define fresh (matrix params new-margin))
         (dmatrix-set-float-info! dtrain "base_margin" new-margin)
@@ -89,7 +89,7 @@
   (test-case "training goes on from the new margin"
     (for* ([(kind params) (in-hash kinds)]
            [rounds (in-list '(0 4))]
-           [step! (in-list (list (lambda (b iter dm) (booster-update-one-iter! b iter dm))
+           [step! (in-list (list booster-update-one-iter!
                                  (lambda (b iter dm)
                                    (define len (* 8 (outputs params)))
                                    (booster-train-one-iter! b iter dm
@@ -133,11 +133,11 @@
   (test-case "a slice and a reset booster follow the change"
     (define-values (b dm) (train-kind '()))
     (define slice (booster-slice b 1 3))
-    (define (check-both margin)
-      (dmatrix-set-float-info! dm "base_margin" margin)
+    (define (check-both base-margin)
+      (dmatrix-set-float-info! dm "base_margin" base-margin)
       (check-equal? (prediction slice dm) (prediction b dm #:range '(1 . 3)))
-      (check-as-fresh slice dm (matrix '() margin))
-      (check-as-fresh b dm (matrix '() margin)))
+      (check-as-fresh slice dm (matrix '() base-margin))
+      (check-as-fresh b dm (matrix '() base-margin)))
     (check-both (margin 1))
     (booster-reset! b)
     (booster-reset! slice)

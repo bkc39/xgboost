@@ -7,8 +7,8 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
+           (only-in racket/contract/combinator exn:fail:contract:blame?)
            (only-in racket/match match-define)
-           (only-in racket/contract exn:fail:contract:blame?)
            rackunit
            (only-in threading ~>)
            "../foreign.rkt"
