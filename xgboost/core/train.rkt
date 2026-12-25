@@ -3,11 +3,10 @@
 ;; High-level training.
 ;;
 ;; `train` builds a booster, from another model if there is one, applies
-;; parameters (from a hash/alist plus
-;; convenience keywords), and runs `#:rounds` boosting iterations — either
-;; the built-in objective or a Racket `#:objective-fn` supplying gradient and
-;; Hessian — with callbacks around them.  The remaining procedures are thin
-;; per-step training calls.
+;; parameters (from a hash/alist plus convenience keywords), and runs `#:rounds`
+;; boosting iterations — either the built-in objective or a Racket
+;; `#:objective-fn` supplying gradient and Hessian — with callbacks around them.
+;; The remaining procedures are thin per-step training calls.
 
 (require (only-in racket/dict in-dict)
          (only-in racket/match match match-define)
