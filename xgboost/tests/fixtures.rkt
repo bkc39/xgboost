@@ -3,11 +3,14 @@
 (require (only-in racket/file
                   delete-directory/files
                   display-to-file
+                  file->lines
                   make-parent-directory*
                   make-temporary-directory
                   write-to-file)
+         (only-in racket/match match-define)
          (only-in racket/path file-name-from-path)
          racket/runtime-path
+         (only-in racket/string string-prefix? string-split)
          (only-in racket/system system*)
          syntax/parse/define
          (only-in threading ~>))
@@ -16,6 +19,7 @@
          compile-stub!
          predicted
          prediction-as
+         process-memory
          put!
          stubs?
          write-program!)
@@ -36,6 +40,14 @@
 (define (call-with-temporary-directory proc)
   (define dir (make-temporary-directory "xgboost-test-~a"))
   (dynamic-wind void (lambda () (proc dir)) (lambda () (delete-directory/files dir))))
+
+;; key: a field of this file, as "VmRSS:". -> KiB, or #f on a system without the file.
+(define (process-memory key)
+  (define status "/proc/self/status")
+  (for/first ([line (in-list (if (file-exists? status) (file->lines status) '()))]
+              #:when (string-prefix? line key))
+    (match-define (list _ kib _) (string-split line))
+    (string->number kib)))
 
 (define (put! text file)
   (make-parent-directory* file)

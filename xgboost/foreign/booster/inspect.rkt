@@ -100,7 +100,8 @@
 (define (booster-feature-score h
                                #:importance-type [importance-type "weight"]
                                #:feature-names [feature-names #f]
-                               #:config [config #f])
+                               #:config [config #f]
+                               #:who [who 'booster-feature-score])
   (define cfg (or config (feature-score-config importance-type feature-names)))
   ;; As in `copy-bytes-result`, there are calls until one fits.
   (let loop ([feature-capacity 0] [shape-capacity 0] [score-capacity 0])
@@ -108,7 +109,7 @@
     (define shape (make-u64vector shape-capacity))
     (define scores (make-f32vector score-capacity))
     (define-values (rc feature-len n-features dim n-scores)
-      (xgb-probe 'booster-feature-score
+      (xgb-probe who
                  (xgb-booster-feature-score/raw h cfg
                                                 feature-capacity features
                                                 shape-capacity shape
@@ -124,18 +125,18 @@
 ;; metrics should appear in the result line.  Returns a string like
 ;;   "[<iter>]\t<name>-<metric>:<value>\t..."
 ;; matching the format XGBoost prints during default training.
-(define (booster-eval-one-iter h iter eval-set)
+(define (booster-eval-one-iter h iter eval-set #:who [who 'booster-eval-one-iter])
   (match-define (list (cons names dmats) ...) eval-set) ;; noqa
   (define (evaluate capacity buf)
     (for ([dm (in-list dmats)])
-      (follow-margin! 'booster-eval-one-iter h dm))
+      (follow-margin! who h dm))
     (use-predictions! h
                       dmats
                       (lambda () (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf))
                       ;; The line does not tell how many values they are.
                       (lambda (_status _len) #f)))
   (define capacity (booster-impl-line-capacity h))
-  (define line (copy-bytes-result 'booster-eval-one-iter evaluate capacity))
+  (define line (copy-bytes-result who evaluate capacity))
   (define len (bytes-length line))
   ;; Another call computes every metric again, so leave room for later lines.
   (when (> len capacity)

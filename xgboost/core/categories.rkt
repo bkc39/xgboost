@@ -4,7 +4,7 @@
 ;; codes, and the reading of columns as codes.
 
 (require ffi/vector
-         (only-in json jsexpr->string read-json)
+         (only-in json jsexpr->string)
          (only-in polars series->vector series?)
          (only-in racket/dict in-dict)
          (only-in racket/flonum ->fl fl=)
@@ -17,6 +17,7 @@
          (prefix-in foreign: (only-in "../foreign/booster/derived.rkt" booster-derived))
          (prefix-in foreign: (only-in "../foreign/dmatrix/ops.rkt" dmatrix->csr))
          (only-in "../foreign/structs.rkt" dmatrix-impl-categories)
+         (only-in "booster.rkt" read-attribute)
          "input.rkt")
 
 (provide (struct-out coding)
@@ -96,17 +97,11 @@
     (raise-arguments-error who
                            (string-append "the model's attribute " categories-attribute " " problem)
                            "value" text))
-  (define in (open-input-string text))
-  ;; A text cut inside an escape gives an error that is no exn:fail:read.
-  (define value+end
-    (with-handlers ([exn:fail? values])
-      (list (read-json in) (read-json in))))
-  (match value+end
-    [(list (hash* ['version 1]
-                  ['categories (list (list (? exact-nonnegative-integer? features)
-                                           (? category-list? categories))
-                                     ...)])
-           (? eof-object?))
+  (match (read-attribute text)
+    [(hash* ['version 1]
+            ['categories (list (list (? exact-nonnegative-integer? features)
+                                     (? category-list? categories))
+                               ...)])
      (unless (or (null? features) (apply < features))
        (damaged "has a feature twice, or not in order"))
      (unless (for/and ([j (in-list features)]) (memv j categorical))
@@ -127,12 +122,6 @@
 (define (booster-categories b #:who [who 'booster-categories])
   (with-names (coding-categories (model-coding who b))
               (foreign:booster-get-feature-info b "feature_name")))
-
-(define (->category cell)
-  (cond
-    [(symbol? cell) (symbol->immutable-string cell)]
-    [(string? cell) (string->immutable-string cell)]
-    [else cell]))
 
 ;; -> for each cell a number by its first appearance, or #f if it is missing; and
 ;; the distinct cells in the order of these.

@@ -35,11 +35,13 @@
          (only-in racket/match match)
          (only-in racket/math infinite? nan?)
          (only-in racket/performance-hint define-inline)
+         (only-in racket/symbol symbol->immutable-string)
          (only-in "../foreign/scan.rkt" f32vector-infinity-index))
 
 (provide (struct-out coded)
          (struct-out dense)
          (struct-out subject)
+         ->category
          cells->list
          check-columns
          check-values
@@ -49,6 +51,7 @@
          column-kind
          column-name->string
          column-name?
+         counted
          data-names
          data-rows
          data->dense
@@ -90,6 +93,10 @@
          (subject-who s)
          (string-append (subject-what s) " " problem)
          (append fields (subject-fields s))))
+
+;; "1 row", or "2 rows".
+(define (counted n one more)
+  (format "~a ~a" n (if (= n 1) one more)))
 
 (define (flat? v)
   (or (f32vector? v) (flvector? v)))
@@ -187,6 +194,12 @@
 
 ;; The least magnitude that rounds to an infinite 32-bit float.
 (define f32-overflow (->fl (* (- (expt 2 25) 1) (expt 2 103))))
+
+(define (->category cell)
+  (cond
+    [(symbol? cell) (symbol->immutable-string cell)]
+    [(string? cell) (string->immutable-string cell)]
+    [else cell]))
 
 (define (missing? cell)
   (or (dataset-missing? cell) (polars-null? cell)))

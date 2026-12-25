@@ -133,8 +133,8 @@
                  #:base-margin [margin #f]
                  #:output [output 'value]
                  #:iteration-range [range '(0 . 0)]
-                 #:as [as 'list])
-  (define who 'predict)
+                 #:as [as 'list]
+                 #:who [who 'predict])
   (define iteration-range (rounds-used who b range))
   (define dm
     (matrix-for-model (subject who "X" '())
@@ -158,8 +158,8 @@
                          #:base-margin [margin #f]
                          #:output [output 'value]
                          #:iteration-range [range '(0 . 0)]
-                         #:as [as 'list])
-  (define who 'inplace-predict)
+                         #:as [as 'list]
+                         #:who [who 'inplace-predict])
   (define iteration-range (rounds-used who b range))
   (define s (subject who "X" '()))
   (define data

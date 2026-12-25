@@ -8,7 +8,7 @@
            ffi/vector
            racket/file
            (only-in racket/flonum flvector)
-           (only-in racket/list first last make-list second)
+           (only-in racket/list first last make-list remove-duplicates second)
            rackunit
            (prefix-in ffi: "../foreign.rkt")
            "../foreign/raw.rkt"
@@ -63,6 +63,19 @@
     (define line (booster-eval-one-iter b 19 (list (cons "train" dm))))
     (check-true (hash-has-key? (parse-eval-line line) "train-rmse"))
     (check-equal? (booster-cache b) (list dm)))
+
+  (test-case "an infinite parameter is sent as XGBoost reads it"
+    (define rows '((1.0) (2.0) (3.0) (4.0)))
+    (define (fit . params)
+      (train rows
+             #:labels '(1 2 3 4)
+             #:params (list* '(min_child_weight . 0) '(reg_lambda . 0) params)
+             #:rounds 1))
+    (check-equal? (length (remove-duplicates (predict (fit) rows))) 4)
+    (for ([infinite (in-list (list +inf.0 (/ (expt 10 400) 3)))])
+      (check-equal? (length (remove-duplicates (predict (fit (cons 'gamma infinite)) rows))) 1))
+    (check-exn #rx"value -inf for Parameter max_delta_step"
+               (lambda () (fit '(max_delta_step . -inf.0)))))
 
   (test-case "binary classification probabilities"
     (define dm

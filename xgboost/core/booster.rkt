@@ -4,15 +4,25 @@
 ;; parameters, attributes, the best round, feature names/types, JSON config,
 ;; model dumps, and feature importance scores.
 
-(require (only-in json string->jsexpr)
+(require (only-in json read-json string->jsexpr)
          (only-in racket/match match)
          (only-in racket/math infinite? nan?)
          (only-in racket/string string-replace)
          (only-in threading ~>)
          (prefix-in foreign:
-                    (except-in "../foreign.rkt" booster-boosted-rounds booster-save-json-config))
-         (prefix-in foreign: (only-in "../foreign/booster/core.rkt" booster-boosted-rounds))
+                    (except-in "../foreign.rkt"
+                               booster-boosted-rounds
+                               booster-feature-score
+                               booster-num-feature
+                               booster-save-json-config
+                               booster-set-param!))
+         (prefix-in foreign:
+                    (only-in "../foreign/booster/core.rkt"
+                             booster-boosted-rounds
+                             booster-num-feature
+                             booster-set-param!))
          (only-in "../foreign/booster/inspect.rkt" string->score)
+         (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-feature-score))
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
          (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-save-json-config)))
 
@@ -29,9 +39,14 @@
          booster-best-score
          booster-set-best!
          booster-kind
+         booster-objective
          booster-outputs
          gblinear?
          multi-output-trees?
+         param-key->string
+         params->pairs
+         predicts-in-place?
+         read-attribute
          score->string
          booster-set-feature-names!
          booster-set-feature-types!
@@ -42,8 +57,8 @@
          booster-dump
          booster-feature-score)
 
-(define (booster-num-feature b)
-  (foreign:booster-num-feature b))
+(define (booster-num-feature b #:who [who 'booster-num-feature])
+  (foreign:booster-num-feature b #:who who))
 
 (define (booster-boosted-rounds b #:who [who 'booster-boosted-rounds])
   (foreign:booster-boosted-rounds b #:who who))
@@ -61,6 +76,12 @@
     [(keyword? k) (string-replace (keyword->string k) "-" "_")]
     [else (format "~a" k)]))
 
+(define (params->pairs params)
+  (cond
+    [(not params) '()]
+    [(hash? params) (hash->list params)]
+    [else params]))
+
 (define (param-value->string v)
   (cond
     [(string? v) v]
@@ -68,13 +89,20 @@
     [(keyword? v) (keyword->string v)]
     [(boolean? v) (if v "true" "false")]
     [(exact-integer? v) (number->string v)]
-    [(real? v) (number->string (real->double-flonum v))]
+    [(real? v)
+     (define x (real->double-flonum v))
+     (if (infinite? x) (infinity->string x) (number->string x))]
     [else (format "~a" v)]))
 
-(define (booster-set-param! b key value)
+;; As Python and C++ print them.
+(define (infinity->string x)
+  (if (positive? x) "inf" "-inf"))
+
+(define (booster-set-param! b key value #:who [who 'booster-set-param!])
   (foreign:booster-set-param! b
                               (param-key->string key)
-                              (param-value->string value)))
+                              (param-value->string value)
+                              #:who who))
 
 (define (booster-set-attr! b key value)
   (foreign:booster-set-attr! b key value))
@@ -101,6 +129,14 @@
                                   (string-append "the model's attribute " key " is not " expected)
                                   "value" text))))
 
+;; The JSON of an attribute, or an end-of-file object, which is no JSON, where the text
+;; is not one value. A text cut inside an escape gives an error that is no exn:fail:read.
+(define (read-attribute text)
+  (define in (open-input-string text))
+  (with-handlers ([exn:fail? (lambda (_e) eof)])
+    (define value (read-json in))
+    (if (eof-object? (read-json in)) value eof)))
+
 (define (string->round text)
   (and (regexp-match? #rx"^[0-9]+$" text) (string->number text)))
 
@@ -114,11 +150,10 @@
   (booster-set-attr! b best-iteration-key (number->string round))
   (booster-set-attr! b best-score-key (score->string score number->string)))
 
-;; NaN and the infinities as Python and C++ print them.
 (define (score->string score finite->string)
   (cond
     [(nan? score) "nan"]
-    [(infinite? score) (if (positive? score) "inf" "-inf")]
+    [(infinite? score) (infinity->string score)]
     [else (finite->string score)]))
 
 (define (booster-set-feature-names! b names)
@@ -136,8 +171,11 @@
 (define (booster-config b #:who [who 'booster-config])
   (foreign:booster-save-json-config b #:who who))
 
+(define (learner config)
+  (~> config string->jsexpr (hash-ref 'learner)))
+
 (define (gradient-booster config)
-  (~> config string->jsexpr (hash-ref 'learner) (hash-ref 'gradient_booster)))
+  (hash-ref (learner config) 'gradient_booster))
 
 ;; "gbtree", "dart" or "gblinear".
 (define (booster-kind b #:who who)
@@ -145,6 +183,16 @@
 
 (define (gblinear? b #:who who)
   (equal? (booster-kind b #:who who) "gblinear"))
+
+;; Python predicts with the others from a DMatrix; for a model on a GPU, after a warning.
+(define (predicts-in-place? b #:who who)
+  (match (~> b (booster-config #:who who) learner)
+    [(hash* ['gradient_booster (hash* ['name kind])]
+            ['generic_param (hash* ['device device])])
+     (and (equal? device "cpu") (not (equal? kind "gblinear")))]))
+
+(define (booster-objective b #:who who)
+  (~> b (booster-config #:who who) learner (hash-ref 'objective) (hash-ref 'name)))
 
 (define (booster-outputs b #:who who)
   (config-outputs (booster-config b #:who who)))
@@ -185,8 +233,10 @@
 (define (booster-feature-score b
                                #:importance-type [importance-type "weight"]
                                #:feature-names [names #f]
-                               #:config [config #f])
+                               #:config [config #f]
+                               #:who [who 'booster-feature-score])
   (foreign:booster-feature-score b
                                  #:importance-type importance-type
                                  #:feature-names names
-                                 #:config config))
+                                 #:config config
+                                 #:who who))

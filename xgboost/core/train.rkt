@@ -11,21 +11,30 @@
 (require (only-in racket/dict dict-keys in-dict)
          (only-in racket/match match match-define)
          (only-in threading ~>)
-         (prefix-in foreign: "../foreign.rkt")
+         (prefix-in foreign:
+                    (except-in "../foreign.rkt" booster-eval-one-iter booster-update-one-iter!))
+         (prefix-in foreign: (only-in "../foreign/booster/core.rkt" booster-update-one-iter!))
+         (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-eval-one-iter))
          (only-in "../foreign/structs.rkt"
                   booster-impl-log
                   set-booster-impl-cache!
                   set-booster-impl-log!)
-         (only-in "booster.rkt" booster-boosted-rounds booster-kind booster-set-param!)
+         (only-in "booster.rkt"
+                  booster-boosted-rounds
+                  booster-kind
+                  booster-set-param!
+                  params->pairs)
          "callback.rkt"
          (only-in "categories.rkt" matrix-coding model-coding uncoded)
          "dmatrix.rkt"
+         (only-in "estimator-attribute.rkt" check-marker)
          "evaluation.rkt"
          "features.rkt"
          "input.rkt")
 
 (provide as-dmatrix
          boost!
+         evals-subject
          log-scores!
          round-procedures
          run-rounds!
@@ -35,12 +44,6 @@
          booster-update-one-iter!
          booster-train-one-iter!
          booster-eval-one-iter)
-
-(define (params->pairs params)
-  (cond
-    [(not params) '()]
-    [(hash? params) (hash->list params)]
-    [else params]))
 
 ;; Not checked for NaN: the objective may give what it likes.
 (define (derivatives who what values)
@@ -69,9 +72,9 @@
           (metric-params eval-metric)
           (maybe-param 'verbosity verbosity)))
 
-(define (set-params! b pairs)
+(define (set-params! who b pairs)
   (for ([(key value) (in-dict pairs)])
-    (booster-set-param! b key value)))
+    (booster-set-param! b key value #:who who)))
 
 (define (as-dmatrix s data
                     #:labels labels
@@ -113,7 +116,12 @@
               #:features (matrix-coding dtrain)))
 
 (define (evals-subject who name)
-  (subject who (if (eq? who 'train) "#:evals" "evals") (list "evaluation set" name)))
+  (define what
+    (case who
+      [(train) "#:evals"]
+      [(booster-eval-one-iter) "evals"]
+      [else "#:eval-set"]))
+  (subject who what (list "evaluation set" name)))
 
 ;; -> a new booster with the model `from`, the argument #:from.
 (define (start-from from)
@@ -144,7 +152,8 @@
   b)
 
 ;; What the model that training continues says of the features of raw data.
-(define (features-to-continue s model X labels weights columns)
+(define (features-to-continue s model X labels weights columns missing)
+  (check-marker 'train model missing)
   (when (named-data? X)
     (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
   (model-coding 'train model))
@@ -212,7 +221,7 @@
        (foreign:booster-train-one-iter! b round dtrain
                                         (derivatives who "the gradient" gradient)
                                         (derivatives who "the Hessian" hessian))]
-      [else (foreign:booster-update-one-iter! b round dtrain)]))
+      [else (foreign:booster-update-one-iter! b round dtrain #:who who)]))
   (define output (if objective-fn 'margin 'value))
   (define (own-scores)
     (for/list ([(name dm) (in-dict named-sets)])
@@ -221,7 +230,8 @@
   (define names (dict-keys named-sets))
   (define first-scores #f)
   (define (scores round)
-    (define built-in (parse-scores (foreign:booster-eval-one-iter b round named-sets) names))
+    (define built-in
+      (~> b (foreign:booster-eval-one-iter round named-sets #:who who) (parse-scores names)))
     (define all (if metric-fn (add-scores who built-in (own-scores)) built-in))
     (when (and early-stopping-rounds (null? all))
       (raise-arguments-error who
@@ -256,8 +266,9 @@
                #:max-depth [max-depth #f]
                #:num-class [num-class #f]
                #:eval-metric [eval-metric #f]
-               #:verbosity [verbosity #f])
-  (define s (subject 'train "X" '()))
+               #:verbosity [verbosity #f]
+               #:who [who 'train])
+  (define s (subject who "X" '()))
   (define start (and from (start-from from)))
   (define dtrain
     (as-dmatrix s X
@@ -269,12 +280,12 @@
                 #:categorical categorical
                 #:unseen-category unseen-category
                 #:features (if (and start (not (foreign:dmatrix? X)))
-                               (features-to-continue s start X labels weights columns)
+                               (features-to-continue s start X labels weights columns missing)
                                uncoded)))
   (match-define (list (cons eval-names eval-data) ...) evals) ;; noqa
   (define eval-subjects
     (for/list ([name (in-list eval-names)])
-      (evals-subject 'train name)))
+      (evals-subject who name)))
   (define eval-sets
     (for/list ([set-subject (in-list eval-subjects)]
                [data (in-list eval-data)])
@@ -314,10 +325,10 @@
                      #:eval-metric eval-metric
                      #:verbosity verbosity))
   (if from
-      (call-keeping-rounds b (lambda () (set-params! b pairs)))
-      (set-params! b pairs))
+      (call-keeping-rounds b (lambda () (set-params! who b pairs)))
+      (set-params! who b pairs))
   (define-values (update! scores)
-    (round-procedures 'train b dtrain (map cons eval-names eval-sets)
+    (round-procedures who b dtrain (map cons eval-names eval-sets)
                       #:objective-fn objective-fn
                       #:metric-fn metric-fn
                       #:early-stopping-rounds early-stopping-rounds))

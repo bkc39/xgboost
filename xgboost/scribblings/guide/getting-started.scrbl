@@ -46,11 +46,22 @@ straight off the @tech{DataFrame}: @racket[dmatrix], @racket[train], and
 (define probs (predict bst df #:columns (booster-feature-names bst)))
 ]
 
-The upstream Python snippet passes @racket["binary:logistic"] to an
-@tt{XGBClassifier} on this three-class problem --- a quirk that works only
-because scikit-learn relabels internally. We use @racket["multi:softprob"] with
-@racket[#:num-class] @racket[3] instead, which returns a list of three
-probabilities for each row; the class is the @racket[argmax] of them.
+The objective @racket["multi:softprob"] returns a list of three probabilities for each
+row; the class is the @racket[argmax] of them.
+
+Python's snippet uses the estimator @tt{XGBClassifier}. Its counterpart takes the species
+as they are, chooses the objective, and predicts a species for each row:
+
+@racketblock[
+(define fit
+  (xgb-classifier-fit df "species"
+                      #:n-estimators 20
+                      #:max-depth 3))
+(xgb-classifier-predict fit df)
+]
+
+@racket[xgb-regressor-fit] is the same for numbers. @secref["reference-estimators"] has
+both, and the @secref["ex-classifier"] and @secref["ex-regressor"] examples run them.
 
 A complete, runnable, assertion-backed version --- including a reproducible
 train/test split and a Parquet round-trip --- is the @secref["ex-iris-polars"]

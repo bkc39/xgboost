@@ -51,17 +51,17 @@
   (xgb-check who (xgb-booster-num-feature/raw h)))
 
 ;; A learning rate may change in every round, and to learn the widths again is slow.
-(define (booster-set-param! h key value)
+(define (booster-set-param! h key value #:who [who 'booster-set-param!])
   (define (raw)
     (xgb-booster-set-param/raw h key value))
-  (xgb-check 'booster-set-param!
+  (xgb-check who
              (change-params! h raw #:outputs? (not (member key '("eta" "learning_rate"))))))
 
-(define (booster-update-one-iter! h iter dtrain)
+(define (booster-update-one-iter! h iter dtrain #:who [who 'booster-update-one-iter!])
   (define (raw)
     (train! h (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
-  (follow-margin! 'booster-update-one-iter! h dtrain)
-  (xgb-check 'booster-update-one-iter! (use-predictions! h (list dtrain) raw)))
+  (follow-margin! who h dtrain)
+  (xgb-check who (use-predictions! h (list dtrain) raw)))
 
 (define (booster-train-one-iter! h iter dtrain grad hess)
   (unless (= (f32vector-length grad) (f32vector-length hess))

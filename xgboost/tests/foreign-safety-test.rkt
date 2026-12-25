@@ -29,7 +29,8 @@
                     current-pointer-window-hook
                     with-borrowed)
            (only-in "../foreign/raw.rkt" xgb-booster-update-one-iter/raw)
-           (only-in "fixtures.rkt" predicted))
+           (only-in "fixtures.rkt" predicted)
+           (only-in "log-lines.rkt" call-with-log-callback))
 
   (define (churn-collector!)
     (collect-garbage 'minor)
@@ -235,12 +236,6 @@
       (check-exn #rx"malformed array interface"
                  (lambda () (array-interface->f32vector interface))
                  interface)))
-
-  (define (call-with-log-callback callback thunk)
-    (dynamic-wind
-      (lambda () (xgboost-register-log-callback! callback))
-      thunk
-      (lambda () (xgboost-register-log-callback! #f))))
 
   (define unused-parameter
     '(("verbosity" "1") ("validate_parameters" "1") ("xgbcompat_unused" "1")))
