@@ -1,103 +1,99 @@
 #lang scribble/manual
 
-@(require (for-label racket/base
-                     racket/contract
+@(require scribble/example
+          "../utils.rkt"
+          (for-label datasets/core
+                     racket/base
                      "../../main.rkt"))
 
-@title[#:tag "config"]{Global Configuration, Snapshots, and GPU}
+@(define ev (make-xgboost-eval))
 
-@section{Version and build information}
+@title[#:tag "config"]{Process Settings and the GPU}
 
-@racket[xgboost-version] returns the linked XGBoost version string, and
-@racket[xgboost-build-info] returns the build configuration as JSON (compiler
-flags, CUDA support, and so on):
+@section[#:tag '("version" "Version_and_build_information")]{The version}
 
-@racketblock[
+@racket[xgboost-version] is the version of the XGBoost library that is loaded, and
+@racket[xgboost-build-info] tells how it was built, as JSON:
+
+@examples[#:eval ev #:label #f
 (require xgboost)
 
-(xgboost-version)      (code:comment "e.g. \"2.1.0\"")
-(xgboost-build-info)   (code:comment "JSON string")
+(xgboost-version)
+(define build (xgboost-build-info))
 ]
 
-@section{Process-global configuration}
+@section[#:tag '("global-settings" "Process-global_configuration")]{Settings for the process}
 
-XGBoost keeps some settings at process scope. Read and write them as JSON with
-@racket[xgboost-global-config] and @racket[xgboost-set-global-config!]. A
-common pattern is to save, change, then restore around a region of code:
+A few settings, such as @tt{verbosity}, hold for all models of the process. They are read and
+written as JSON. This turns XGBoost's messages off for a while:
 
-@racketblock[
+@examples[#:eval ev #:label #f
 (define saved (xgboost-global-config))
-(dynamic-wind
-  void
-  (lambda ()
-    (xgboost-set-global-config! "{\"verbosity\":0}")
-    (code:comment "... quiet work ...")
-    (void))
-  (lambda ()
-    (xgboost-set-global-config! saved)))
+(xgboost-set-global-config! "{\"verbosity\": 0}")
+(xgboost-set-global-config! saved)
 ]
 
-@racket[xgboost-register-log-callback!] installs a process-global callback that
-receives XGBoost's log messages as strings. Because it is process-global, treat
-it as shared mutable state.
+@racket[xgboost-register-log-callback!] gives the messages to a procedure instead of the
+standard error port, and @racket[#f] ends that. Here XGBoost warns of a parameter that it
+does not know, since @tt{max_dept} should be @tt{max_depth}:
 
-@section{Full-state snapshots}
+@examples[#:eval ev #:label #f
+(require datasets/core)
 
-@racket[save-model] persists only the trained trees. A @deftech{snapshot}
-additionally captures XGBoost's internal training caches, so a restored booster
-can resume per-iteration updates in lockstep with the original.
-@racket[booster->bytes] serializes that full state and @racket[bytes->booster]
-reconstructs it:
+(define messages '())
+(xgboost-register-log-callback!
+ (lambda (message) (set! messages (cons message messages))))
+
+(void (xgb-regressor-fit (load-dataset-table 'diabetes) "response"
+                         #:params '((max-dept . 3))))
+(xgboost-register-log-callback! #f)
+(length messages)
+]
+
+A fit asks XGBoost for this check. For @racket[train] and @racket[cv], add
+@racket[(validate-parameters . #t)] to @racket[#:params].
+
+@section[#:tag "gpu-training"]{Training on a GPU}
+
+With the CUDA build of XGBoost, the parameter @tt{device} trains on an NVIDIA GPU:
 
 @racketblock[
-(train-rounds! model dtrain 0 5)              (code:comment "train 5 rounds")
-
-(define snapshot (booster->bytes model))
-(define restored (bytes->booster snapshot))
-
-(code:comment "both continue identically from round 5")
-(train-rounds! model    dtrain 5 5)
-(train-rounds! restored dtrain 5 5)
+(train dtrain #:rounds 50 #:params '((device . "cuda")))
+(xgb-regressor-fit X y #:device "cuda")
 ]
 
-A booster restored from a snapshot has an empty DMatrix cache, so pass the
-training data explicitly when you resume with @racket[booster-update-one-iter!].
-
-@section[#:tag "gpu-training"]{GPU training}
-
-With the CUDA build of XGBoost, setting @racket["device"] to @racket["cuda"]
-trains on the GPU:
-
-@racketblock[
-(train dtrain
-       #:params '((device . "cuda"))
-       #:objective "reg:squarederror"
-       #:rounds 50)
-]
-
-On x86_64 Linux, @exec{raco pkg install xgboost} asks the NVIDIA driver for a
-GPU, and if there is one it downloads the CUDA build (95 MB, and 183 MB on disk)
-from PyPI. That needs a driver that supports CUDA 12.0 or later (525.60.13), glibc
-2.27 or later, and no CUDA toolkit. If the download fails, the install says why
-and leaves the CPU build in use. For a GPU or a driver added later, run
+On x86_64 Linux, @exec{raco pkg install xgboost} asks the NVIDIA driver for a GPU, and if
+there is one it downloads that build (95 MB, and 183 MB on disk) from PyPI. It needs a
+driver that supports CUDA 12.0 or later (525.60.13), glibc 2.27 or later, and no CUDA
+toolkit. If the download fails, the install says why, and the CPU build works. For a GPU or
+a driver added later, run
 
 @commandline{racket -l- xgboost/fetch-cuda}
 
-Once it is there, every program loads the CUDA build, also one that trains on the
-CPU only. At its first DMatrix that build starts the GPU, which takes about 0.3
-seconds and 260 MiB of GPU memory, and hangs if the driver does. To avoid it, run the
-program with @envvar{XGBOOST_DEVICE} set to @litchar{cpu}.
+@racket[cuda-available?] says which build is loaded, not whether the machine has a GPU.
+Without one, both builds warn about @racket["cuda"] and train on the CPU.
 
-The environment variable @envvar{XGBOOST_DEVICE} overrides the choice:
+From then on every program loads the CUDA build, also one that trains on the CPU. At its
+first DMatrix that build starts the GPU, which takes some of its memory, and hangs if the
+driver does. The environment variable @envvar{XGBOOST_DEVICE}
+decides otherwise:
 
 @itemlist[
- @item{@litchar{cpu}: the install looks for no GPU and downloads nothing, and a
-       CUDA build that is already there is not loaded.}
- @item{@litchar{cuda}: the install downloads the CUDA build without looking for a
-       GPU, as when it prepares an image for another machine.}]
+ @item{@litchar{cpu}: a program loads the CPU build, and the install downloads nothing.}
+ @item{@litchar{cuda}: the install downloads the CUDA build without looking for a GPU, as
+       to prepare an image for another machine.}]
 
-A CUDA build of another XGBoost version than the native package's is not loaded, and a
+A CUDA build of another version of XGBoost than the native package's is not loaded, and a
 warning says how to update them.
 
-@racket[cuda-available?] says which build is loaded, not whether the machine has
-a GPU. Without one, both builds warn about @racket["cuda"] and train on the CPU.
+@section[#:tag "native-library"]{Another build of the library}
+
+To use another build of the native library, set @envvar{XGBOOST_NATIVE_LIB_PATH} to a
+directory whose @filepath{lib} holds @tt{libxgbcompat}. The library that comes with this
+package uses the system's @tt{libstdc++}, or its own copy where Racket finds none.
+
+A program made with @exec{raco exe} and @exec{raco distribute} carries the CPU build, never
+uses a downloaded CUDA build, and obeys the variable too. It does not carry the library of
+@tt{polars}, whose manual says how to supply it.
+
+@(close-xgboost-eval ev)

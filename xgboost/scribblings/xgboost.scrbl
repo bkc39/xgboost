@@ -1,6 +1,6 @@
 #lang scribble/manual
 
-@(require (for-label ffi/vector
+@(require (for-label datasets/core
                      racket/base
                      "../main.rkt"))
 
@@ -10,13 +10,12 @@
 
 @racketmodname[xgboost] binds
 @hyperlink["https://xgboost.readthedocs.io/"]{XGBoost}, the gradient-boosting
-library: build a DMatrix from lists, vectors, @racket[f32vector]s or polars
-DataFrames, @racket[train] a booster, @racket[predict], and persist the model.
+library. It trains regressors, classifiers, rankers and random forests on lists, vectors,
+tables of @racketmodname[datasets/core] and Polars DataFrames, and predicts with them.
 
-The manual has a task-oriented @secref["user-guide"], literate
-@secref["examples"] that the test suite runs, and the @secref["reference"] for
-@racketmodname[xgboost] and its lower layers, @racketmodfont{xgboost/foreign}
-and @racketmodfont{xgboost/foreign/raw}.
+The @secref["user-guide"] begins with @secref["getting-started"]. The @secref["examples"]
+are complete programs. The @secref["reference"] covers @racketmodname[xgboost] and its
+lower layers, @racketmodfont{xgboost/foreign} and @racketmodfont{xgboost/foreign/raw}.
 
 @bold{License.} This package is distributed under @bold{Apache-2.0}.
 
@@ -29,6 +28,6 @@ use of AI tools.
 
 @local-table-of-contents[]
 
-@include-section["xgboost-guide.scrbl"]
+@include-section["guide.scrbl"]
 @include-section["examples.scrbl"]
 @include-section["reference.scrbl"]

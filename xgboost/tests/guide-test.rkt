@@ -1,0 +1,136 @@
+#lang racket/base
+
+(module+ test
+  ;; test-runtime first: it pins OpenMP before the FFI loads.
+  (require "../private/test-runtime.rkt" ;; noqa
+           rackunit
+           "chapter.rkt")
+
+  (test-case "Getting Started"
+    (call-with-chapter
+     "getting-started"
+     (lambda (ev)
+       (check >= (ev '(accuracy fit)) 9/10)
+       (check-equal? (ev '(xgb-classifier-predict-proba loaded test))
+                     (ev '(xgb-classifier-predict-proba fit test)))
+       (check-equal? (ev '(xgb-classifier-result-classes loaded)) '("B" "M"))
+       (check < (ev '(booster-boosted-rounds (xgb-classifier-result-booster fit))) 500))))
+
+  (test-case "Fits, train and cv"
+    (call-with-chapter
+     "choosing"
+     (lambda (ev)
+       (ev '(define d (dmatrix patients #:labels "response")))
+       (check < (ev '(apply max (map (compose1 abs -) (predict longer d) (predict model d)))) 5)
+       (check-regexp-match
+        #rx"train-mae.*train-rmse"
+        (ev '(booster-eval-one-iter
+              (train d #:rounds 1 #:params '((eval_metric . "mae")) #:eval-metric "rmse")
+              0
+              (list (cons "train" d)))))
+       (check-equal? (ev '(predict (train d #:eta 0.01 #:params '((learning_rate . 0.3))) d))
+                     (ev '(predict (train d #:eta 0.3) d)))
+       (ev '(require racket/list))
+       (ev '(define-values (rows valid-rows) (split-at (dmatrix->list d) 221)))
+       (ev '(define-values (ys valid-ys) (split-at (dmatrix-label d) 221)))
+       (ev '(define stopped (xgb-regressor-fit rows ys
+                                               #:n-estimators 200
+                                               #:eval-set (list (cons valid-rows valid-ys))
+                                               #:early-stopping-rounds 5
+                                               #:verbose-eval #f)))
+       (ev '(define booster (xgb-regressor-result-booster stopped)))
+       (check-equal? (ev '(xgb-regressor-predict stopped rows))
+                     (ev '(predict booster rows #:iteration-range 'best)))
+       (check-not-equal? (ev '(xgb-regressor-predict stopped rows)) (ev '(predict booster rows)))
+       (check-equal? (ev '(dataset-table-row-count patients)) 442)
+       (check-equal? (ev '(length (booster-feature-names model))) 10)
+       (check-equal? (ev '(booster-boosted-rounds longer)) 60)
+       (check-exn exn:fail:contract? (lambda () (ev '(predict model patients))))
+       (check-exn #rx"this is for a fit"
+                  (lambda () (ev '(cv patients #:labels "response" #:params params)))))))
+
+  (test-case "Data"
+    (call-with-chapter
+     "data"
+     #:errors '(#rx"#:labels has a missing value" #rx"Guest")
+     (lambda (ev)
+       (check-equal? (ev '(dataset-table-row-count air)) 153)
+       (check-equal? (ev '(count (lambda (row) (nan? (first row))) sun)) 7)
+       (check-equal? (ev '(dmatrix-rows dtrain)) (- 153 37))
+       (check-equal? (ev '(dmatrix-label (uri->dmatrix "ozone.dmatrix")))
+                     (ev '(dmatrix-label dtrain)))
+       (check-equal? (ev '(map dmatrix-rows (list dtest dfit))) '(29 87)))))
+
+  (test-case "Training"
+    (call-with-chapter
+     "training"
+     (lambda (ev)
+       (check-equal? (ev '(+ 21 (booster-best-iteration stopped)))
+                     (ev '(booster-boosted-rounds stopped)))
+       (ev '(require (only-in polars column-names)))
+       (check-not-false
+        (member "valid-rmse"
+                (ev '(column-names (eval-history->dataframe (booster-eval-history stopped))))))
+       (check < (ev '(booster-boosted-rounds early)) 1000)
+       (ev '(define table (load-dataset-table 'diabetes)))
+       (define (history X evaluation-set . options)
+         (ev `(booster-eval-history (train ,X #:rounds 2 #:verbose-eval #f ,@options
+                                           #:evals (list (cons "set" ,evaluation-set))))))
+       (check-equal? (history 'table 'table '#:labels "response") (history 'patients 'patients))
+       (check-exn #rx"has nowhere to carry labels; make it a DMatrix"
+                  (lambda ()
+                    (history '(dmatrix->list patients) '(dmatrix->list patients)
+                             '#:labels '(dmatrix-label patients))))
+       (check-equal? (ev '(booster-boosted-rounds final))
+                     (ev '(length (cdr (first (cv-result-scores scores))))))
+       (check-equal? (ev '(map booster-boosted-rounds (list model longer))) '(50 75)))))
+
+  (test-case "Prediction"
+    (call-with-chapter
+     "prediction"
+     #:errors '(#rx"predict: X does not have the model's feature names.*unexpected: .*\"cultivar\"")
+     (lambda (ev)
+       (check-equal? (ev '(predictions-shape all)) '(178 3))
+       (for ([halves (in-list (ev 'both-halves))]
+             [whole (in-list (ev '(predict alcohol X)))])
+         (check-= halves whole 1e-5)))))
+
+  (test-case "Models"
+    (call-with-chapter
+     "models"
+     (lambda (ev)
+       (check-equal? (ev '(booster-attr (model-bytes->booster (booster->model-bytes model))
+                                        "trained-on"))
+                     "diabetes")
+       (ev '(define own-gains
+              (booster-feature-score (xgb-regressor-result-booster fit) #:importance-type "gain")))
+       (ev '(define gain-by-name
+              (map cons
+                   (hash-ref own-gains 'features)
+                   (f32vector->list (hash-ref own-gains 'scores)))))
+       (ev '(define total (apply + (map cdr gain-by-name))))
+       (for ([name (in-list (ev '(booster-feature-names model)))]
+             [importance (in-list (ev '(xgb-regressor-result-feature-importances fit)))])
+         (check-= importance
+                  (ev `(/ (cdr (or (assoc ,name gain-by-name) '(#f . 0))) total))
+                  1e-6))
+       (ev '(define plain
+              (train (dmatrix->list patients) #:labels (dmatrix-label patients) #:rounds 1)))
+       (define names (ev '(dmatrix-feature-names patients)))
+       (define (first-split . options)
+         (cadr (regexp-match #rx"\\[([^<]+)<" (ev `(first (booster-dump plain ,@options))))))
+       (check-regexp-match #rx"^f[0-9]$" (first-split))
+       (define named-once (first-split '#:feature-names `',names
+                                       '#:feature-types `',(map (lambda (_) "float") names)))
+       (check-not-false (member named-once names))
+       (check-regexp-match #rx"^f[0-9]$" (first-split))
+       (ev `(booster-set-feature-names! plain ',names))
+       (check-equal? (first-split) named-once))))
+
+  (test-case "Process Settings and the GPU"
+    (call-with-chapter
+     "config"
+     (lambda (ev)
+       (check-regexp-match #rx"max_dept.*not used" (ev '(car messages)))
+       (check-equal? (ev '(length messages)) 1)
+       (check-equal? (ev '(xgboost-global-config)) (ev 'saved))))))

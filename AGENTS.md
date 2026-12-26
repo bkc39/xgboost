@@ -32,7 +32,7 @@ The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and 
   - `review`: `scripts/review-gate.sh`, the pinned `raco-review`.
   - `gate-scripts`: `scripts/test-gates.sh`, regression cases for the two gate scripts above and for `scripts/release/`.
   - `test`: `raco test xgboost/`, with four OpenMP threads that do not spin, as in the Nix checks.
-  - `docs`: `scripts/docs-gate.sh`, `raco setup` as the catalog runs it; fails on any Scribble warning.
+  - `docs`: `scripts/docs-gate.sh`, `raco setup` as the catalog runs it; fails on any Scribble warning and on a package missing from `deps` and `build-deps`. Then it runs the programs of `README.md`.
   - `check`: `nix flake check` (manual, `raco review`, no email addresses).
 - Run them with `racket <racket-dev-plugin>/plugins/racket-dev/hooks/gate.rkt . all`
   (or one by name); the pre-push hook runs every gate but `check`.
@@ -234,6 +234,12 @@ in sub-collection modules (target ≤ 500 lines/file).
   the companion `xgboost/examples/test/NN-name.rkt` (lp2 submodules can't see
   chunk-level bindings). `xgboost/examples/test/info.rkt` carries the per-test
   timeouts.
+- `xgboost/scribblings/guide/` - the chapters of the user guide. Their examples run
+  when the manual is built, in the evaluator of `scribblings/utils.rkt`: it starts
+  empty, so a chapter shows every `require`, and in a new directory. A native library
+  is therefore needed to build the manual. `tests/guide-test.rkt` checks what a chapter
+  says of its results, `tests/changes-test.rkt` the names, calls and errors of "Changes
+  since 0.3", and `tests/docs-tags-test.rkt` that no tag is lost.
 
 Every new public API or user-visible feature should include an
 example-backed E2E test in the same change set unless that is impractical.
@@ -394,7 +400,7 @@ use the catalog's.
 
 ## Future Work
 
-- **Native plotting.** The user guide's "Inspecting a Model" section is the
+- **Native plotting.** The user guide's "Models" chapter is the
   analogue of XGBoost Python's *Plotting* docs, but it only exposes data
   (`booster-dump`, `booster-feature-score`) and suggests piping `dot` output to
   graphviz. A native rendering built on the Racket
