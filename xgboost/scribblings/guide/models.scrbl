@@ -11,7 +11,7 @@
 
 @(define ev (make-xgboost-eval))
 
-@title[#:tag "models"]{Models}
+@title[#:tag '("models" "ex-booster-lifecycle")]{Models}
 
 This chapter saves a model of the @racket['diabetes] table, which @secref["choosing"]
 describes, and looks into it:
@@ -48,7 +48,8 @@ form of JSON:
 @section[#:tag '("snapshots" "Full-state_snapshots")]{Snapshots}
 
 A model file has no parameters for training. A @deftech{snapshot} has them too, so its
-booster trains on as the first one would:
+booster trains on as the first one would, unless the training draws random samples, as with
+@tt{subsample}:
 
 @examples[#:eval ev #:label #f
 (define snapshot (booster->bytes model))

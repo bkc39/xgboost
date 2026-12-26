@@ -1197,12 +1197,12 @@ Loads a Booster from bytes produced by @racket[booster->model-bytes].
 @section{Booster Snapshots}
 
 @racket[save-model] / @racket[load-model] persist only the trained tree
-ensemble. Snapshots additionally capture XGBoost's internal training caches,
-so a restored Booster can resume per-iteration updates in lockstep with the
-original.
+ensemble. A snapshot also has the parameters, but not the state of the random
+numbers: a restored Booster trains on as the original would only if the
+training draws no random samples.
 
 @defproc[(booster->bytes [booster booster?]) bytes?]{
-Serializes @racket[booster]'s full state, including training caches.
+Serializes the trees, the attributes and the parameters of @racket[booster].
 }
 
 @defproc[(bytes->booster [data bytes?]) booster?]{

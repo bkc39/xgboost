@@ -8,6 +8,7 @@
            "../private/test-runtime.rkt" ;; noqa
            (only-in racket/class new send)
            (only-in racket/file make-temporary-directory)
+           (only-in racket/match match-define)
            (only-in racket/port open-output-nowhere)
            (only-in racket/runtime-path define-runtime-module-path-index)
            rackunit
@@ -64,4 +65,8 @@
   (for ([section (in-list sections)])
     (check-true (hash-has-key? tags `(part ,section)) section))
   (for ([term (in-list terms)])
-    (check-true (hash-has-key? tags `(tech ,term)) term)))
+    (check-true (hash-has-key? tags `(tech ,term)) term))
+  (define (title-and-number tag)
+    (match-define (vector title _ number _ _) (hash-ref tags `(part ,tag)))
+    (list title number))
+  (check-equal? (title-and-number "ex-booster-lifecycle") (title-and-number "models")))
