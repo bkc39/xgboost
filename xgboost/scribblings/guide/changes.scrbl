@@ -3,8 +3,7 @@
 @(require (for-label (only-in ffi/vector f32vector)
                      (only-in racket/flonum flvector)
                      racket/base
-                     "../../main.rkt"
-                     (only-in "../../foreign.rkt" dmatrix-set-float-info!)))
+                     "../../main.rkt"))
 
 @title[#:tag "changes-since-0.3"]{Changes since 0.3}
 
