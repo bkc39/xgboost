@@ -2,7 +2,7 @@
 
 (module+ test
   (require rackunit
-           "../../main.rkt"
+           xgboost
            "../31-callbacks.rkt")
 
   (check < (test-cost by-cost) (* 0.8 (test-cost by-square)))

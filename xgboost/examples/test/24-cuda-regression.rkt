@@ -4,7 +4,7 @@
   (require datasets/core
            racket/runtime-path
            rackunit
-           "../../main.rkt")
+           xgboost)
 
   (define-runtime-module-path-index program "../24-cuda-regression.rkt")
 

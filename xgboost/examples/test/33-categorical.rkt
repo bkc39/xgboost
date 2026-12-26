@@ -3,7 +3,7 @@
 (module+ test
   (require (only-in racket/match match-define)
            rackunit
-           "../../main.rkt"
+           xgboost
            "../33-categorical.rkt")
 
   (for ([women (in-list (by-class "Female"))] [men (in-list (by-class "Male"))])

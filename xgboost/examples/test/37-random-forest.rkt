@@ -2,7 +2,7 @@
 
 (module+ test
   (require rackunit
-           "../../main.rkt"
+           xgboost
            "../37-random-forest.rkt")
 
   (check >= accuracy 9/10)

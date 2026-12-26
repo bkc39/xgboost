@@ -3,7 +3,7 @@
 (module+ test
   (require (only-in racket/list argmax)
            rackunit
-           "../../main.rkt"
+           xgboost
            "../34-classifier.rkt")
 
   (check >= accuracy 9/10)

@@ -4,7 +4,7 @@
   (require racket/dict
            (only-in racket/list first last)
            rackunit
-           "../../main.rkt"
+           xgboost
            "../10-aft-survival.rkt")
 
   (check > (median-time able) (* 2 (median-time weak)))

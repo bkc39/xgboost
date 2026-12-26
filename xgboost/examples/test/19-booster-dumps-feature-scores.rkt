@@ -3,7 +3,7 @@
 (module+ test
   (require (only-in racket/list last remove-duplicates take)
            rackunit
-           "../../main.rkt"
+           xgboost
            "../19-booster-dumps-feature-scores.rkt")
 
   (check-equal? (sort (map car (take effects 2)) string<?) '("bmi" "ltg"))

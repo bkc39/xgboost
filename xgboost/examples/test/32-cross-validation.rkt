@@ -3,7 +3,7 @@
 (module+ test
   (require racket/dict
            rackunit
-           "../../main.rkt"
+           xgboost
            "../32-cross-validation.rkt")
 
   (define deepest (cv-result-best-score (dict-ref results 6)))

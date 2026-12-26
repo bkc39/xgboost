@@ -2,7 +2,7 @@
 
 (module+ test
   (require rackunit
-           "../../main.rkt"
+           xgboost
            "../07-robust-regression.rkt")
 
   (define squared (mean-error "reg:squarederror"))

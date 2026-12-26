@@ -2,7 +2,7 @@
 
 (module+ test
   (require rackunit
-           "../../main.rkt"
+           xgboost
            "../26-booster-snapshot.rkt")
 
   (check-equal? note "30")

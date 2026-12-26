@@ -3,7 +3,7 @@
 (module+ test
   (require (only-in racket/match match-define)
            rackunit
-           "../../main.rkt"
+           xgboost
            "../35-regressor.rkt")
 
   (check-equal? (booster-boosted-rounds model) (+ (booster-best-iteration model) 1 20))

@@ -3,7 +3,7 @@
 (module+ test
   (require (only-in racket/list first)
            rackunit
-           "../../main.rkt"
+           xgboost
            "../36-ranker.rkt")
 
   (check >= ndcg 0.8)

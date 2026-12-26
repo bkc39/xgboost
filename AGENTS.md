@@ -225,6 +225,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   `xgboost/examples/test/NN-name.rkt` checks. That test holds the results which the page
   states of its model, with a margin for other platforms; what the page says of the library
   in general is tested in `xgboost/tests/`.
+  It requires `xgboost`, as the program does, and not `../../main.rkt`: the Nix checks test
+  the checkout with an installed copy, whose structs are other ones.
   `xgboost/info.rkt` keeps `raco test` from the programs themselves, and
   `xgboost/examples/test/info.rkt` has the time limits and omits the CUDA program.
 - `xgboost/scribblings/guide/` - the chapters of the user guide. Their examples run
