@@ -17,7 +17,7 @@
     ("xgboost-x86_64-linux" #:platform #rx"^x86_64-linux(-natipkg)?$" #:version ,native-version)
     ("xgboost-aarch64-linux" #:platform #rx"^aarch64-linux(-natipkg)?$" #:version ,native-version)
     ("xgboost-aarch64-macosx" #:platform #rx"^aarch64-(macosx|darwin)$" #:version ,native-version)))
-(define build-deps '("racket-doc" "rackunit-lib" "sandbox-lib"))
+(define build-deps '("at-exp-lib" "racket-doc" "rackunit-lib" "sandbox-lib" "threading-doc"))
 (define scribblings '(("scribblings/xgboost.scrbl" (multi-page))))
 (define pkg-desc "Racket bindings for XGBoost")
 (define pkg-authors '(bkc))

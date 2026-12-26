@@ -32,7 +32,7 @@ The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and 
   - `review`: `scripts/review-gate.sh`, the pinned `raco-review`.
   - `gate-scripts`: `scripts/test-gates.sh`, regression cases for the two gate scripts above and for `scripts/release/`.
   - `test`: `raco test xgboost/`, with four OpenMP threads that do not spin, as in the Nix checks.
-  - `docs`: `scripts/docs-gate.sh`, `raco setup` as the catalog runs it; fails on any Scribble warning. Then it runs the programs of `README.md`.
+  - `docs`: `scripts/docs-gate.sh`, `raco setup` as the catalog runs it; fails on any Scribble warning and on a package missing from `deps` and `build-deps`. Then it runs the programs of `README.md`.
   - `check`: `nix flake check` (manual, `raco review`, no email addresses).
 - Run them with `racket <racket-dev-plugin>/plugins/racket-dev/hooks/gate.rkt . all`
   (or one by name); the pre-push hook runs every gate but `check`.
