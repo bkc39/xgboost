@@ -15,8 +15,6 @@ The chapters follow a model from its data to its use. Most of their data is from
 @include-section["guide/data.scrbl"]
 @include-section["guide/training.scrbl"]
 @include-section["guide/prediction.scrbl"]
-@include-section["guide/ranking.scrbl"]
-@include-section["guide/recipes.scrbl"]
 @include-section["guide/models.scrbl"]
 @include-section["guide/config.scrbl"]
 @include-section["guide/changes.scrbl"]

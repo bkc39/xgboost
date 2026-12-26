@@ -22,7 +22,7 @@
 (define build (xgboost-build-info))
 ]
 
-@section[#:tag '("global-settings" "Process-global_configuration")]{Settings for the process}
+@section[#:tag '("global-settings" "Process-global_configuration" "ex-global-apis")]{Settings for the process}
 
 A few settings, such as @tt{verbosity}, hold for all models of the process. They are read and
 written as JSON. This turns XGBoost's messages off for a while:

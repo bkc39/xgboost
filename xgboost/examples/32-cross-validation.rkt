@@ -1,80 +1,62 @@
 #lang scribble/lp2
 
-@(require (for-label racket/base
+@(require (for-label datasets/core
+                     racket/base
+                     racket/dict
                      racket/list
                      racket/match
-                     xgboost
-                     xgboost/private/demo-utils))
+                     xgboost))
 
-@section[#:tag "ex-cross-validation"]{Cross-validation}
+@section[#:tag "ex-cross-validation"]{Depth and rounds by cross-validation}
 
-With 442 patients, a held-out set is small, and its score depends on who is in it.
-@racket[cv] lets every row be held out once. Here it finds how deep the trees should be
-and how many rounds to train.
+@margin-note{Source: @filepath{xgboost/examples/32-cross-validation.rkt}}
 
-@chunk[<r32-require>
-(require racket/list
-         racket/match
-         xgboost
-         xgboost/private/demo-utils)]
-
-@chunk[<r32-provide>
-(provide run-example)]
-
-@bold{The data.} Ten measurements of a patient, and how far the disease had come a year
-later:
-
-@chunk[<r32-data>
-  (define patients (load-diabetes))
-  (define dtrain
-    (dmatrix (map (lambda (row) (drop-right row 1)) patients)
-             #:labels (map last patients)))]
-
-@bold{One cross-validation.} Five boosters are trained, each without a fifth of the
-rows, and scored on that fifth after each round. The training stops when the mean of the
-five scores has not improved for 20 rounds:
-
-@chunk[<r32-cv>
-  (define (validate depth)
-    (cv dtrain
-        #:folds 5
-        #:rounds 500
-        #:early-stopping-rounds 20
-        #:eta 0.05
-        #:max-depth depth))]
-
-@bold{Choosing.} The folds are drawn from @racket[#:random-state], so every depth is
-judged by the same ones:
-
-@chunk[<r32-choose>
-  (define results
-    (for/list ([depth (in-list '(1 2 3 6))])
-      (cons depth (validate depth))))
-  (match-define (cons depth best)
-    (argmin (compose1 cv-result-best-score cdr) results))]
-
-@bold{The model.} The boosters of the folds have not seen all rows. Train one that does,
-with the depth and the number of rounds that were best; rounds count from 0:
-
-@chunk[<r32-train>
-  (define model
-    (train dtrain
-           #:rounds (add1 (cv-result-best-iteration best))
-           #:eta 0.05
-           #:max-depth depth))]
-
-The harness @filepath{test/32-cross-validation.rkt} prints the best score of each depth
-and the last rounds of the best one, as a DataFrame of @racket[cv-result->dataframe].
-
-@chunk[<r32-run>
-(define (run-example)
-  <r32-data>
-  <r32-cv>
-  <r32-choose>
-  <r32-train>
-  (values results best model))]
+@racket[cv] holds out every row once, so it can compare settings on little data. Here it finds
+how deep the trees should be, and how many rounds to train, for the 442 patients of
+@secref["ex-regressor"]. Each depth is scored on five folds, until the mean error has not
+fallen for 20 rounds:
 
 @chunk[<*>
-  <r32-require>
-  <r32-provide>
-  <r32-run>]
+(require datasets/core
+         racket/dict
+         racket/list
+         racket/match
+         xgboost)
+
+(provide best depth model results)
+
+(define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
+
+(define (validate depth)
+  (cv patients
+      #:folds 5
+      #:rounds 500
+      #:early-stopping-rounds 20
+      #:eta 0.05
+      #:max-depth depth))]
+
+The folds depend only on @racket[#:random-state], so all depths have the same ones. Shallow
+trees are better here, and depth 6, XGBoost's default, is the worst:
+
+@chunk[<*>
+(define results
+  (for/list ([depth (in-list '(1 2 3 6))])
+    (cons depth (validate depth))))
+
+(for ([(depth scores) (in-dict results)])
+  (printf "depth ~a: error ~a\n" depth (cv-result-best-score scores)))]
+
+Each booster of a fold has seen only a part of the rows. So train the final model on all of
+them, with the best depth and number of rounds. Rounds count from 0:
+
+@chunk[<*>
+(match-define (cons depth best)
+  (argmin (compose1 cv-result-best-score cdr) results))
+
+(define model
+  (train patients
+         #:rounds (add1 (cv-result-best-iteration best))
+         #:eta 0.05
+         #:max-depth depth))
+
+(printf "final model: depth ~a, ~a rounds\n" depth (booster-boosted-rounds model))]

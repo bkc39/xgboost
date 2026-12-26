@@ -254,7 +254,7 @@ row by its score. For half the squared error these are the error and 1:
 ]
 
 XGBoost has many objectives by name, such as @racket["reg:absoluteerror"],
-@racket["count:poisson"] and @racket["survival:aft"]; the @secref["examples"] use several.
+@racket["count:poisson"] and @racket["survival:aft"]; the @secref["examples"] uses several.
 
 @section[#:tag "own-loop"]{Your own loop}
 

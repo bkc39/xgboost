@@ -1,73 +1,59 @@
 #lang scribble/lp2
 
-@(require (for-label (only-in datasets/core load-dataset-table)
+@(require (for-label datasets/core
                      racket/base
                      racket/list
                      xgboost))
 
-@section[#:tag "ex-random-forest"]{A random forest of wines}
+@section[#:tag '("ex-random-forest" "Random_forests")]{Random forests}
 
-The trees of a random forest do not correct each other: each sees some of the rows and
-features, and they vote. @racket[xgb-rf-classifier-fit] trains one in a single round, here
-beside the boosted trees of @racket[xgb-classifier-fit].
+@margin-note{Source: @filepath{xgboost/examples/37-random-forest.rkt}}
 
-@chunk[<r37-require>
-(require (only-in datasets/core
-                  dataset-table
-                  dataset-table-column
-                  dataset-table-columns
-                  dataset-table-names
-                  dataset-table-row-count
-                  load-dataset-table)
-         racket/list
-         xgboost)]
-
-@chunk[<r37-provide>
-(provide run-example)]
-
-@bold{The data.} Thirteen measures of 178 wines, and the @tt{cultivar} each is made from.
-Every fourth wine is held out:
-
-@chunk[<r37-data>
-  (define wine (load-dataset-table 'wine))
-  (define (select rows)
-    (dataset-table (dataset-table-names wine)
-                   (for/list ([column (in-vector (dataset-table-columns wine))])
-                     (for/list ([i (in-list rows)])
-                       (vector-ref column i)))))
-  (define-values (test-rows train-rows)
-    (partition (lambda (i) (zero? (modulo i 4)))
-               (range (dataset-table-row-count wine))))
-  (define training (select train-rows))
-  (define test (select test-rows))]
-
-@bold{Training.} A forest has @racket[#:n-estimators] trees for each cultivar:
-
-@chunk[<r37-train>
-  (define forest (xgb-rf-classifier-fit training "cultivar" #:n-estimators 200))
-  (define boosted (xgb-classifier-fit training "cultivar" #:n-estimators 50))]
-
-@bold{Predicting.} The result is a classifier, like that of the boosted trees:
-
-@chunk[<r37-predict>
-  (define cultivars (vector->list (dataset-table-column test "cultivar")))
-  (define (accuracy fit)
-    (/ (count equal? (xgb-classifier-predict fit test) cultivars)
-       (length cultivars)))]
-
-@chunk[<r37-run>
-(define (run-example)
-  <r37-data>
-  <r37-train>
-  <r37-predict>
-  (define (rounds fit)
-    (booster-boosted-rounds (xgb-classifier-result-booster fit)))
-  (hash 'forest-accuracy (accuracy forest)
-        'boosted-accuracy (accuracy boosted)
-        'forest-rounds (rounds forest)
-        'boosted-rounds (rounds boosted)))]
+The trees of a random forest do not correct each other. Each one learns from a part of the
+rows and features, and the forest predicts their mean. @racket[xgb-rf-classifier-fit] trains
+one to tell from which of three cultivars a wine is made. The table @racket['wine] has 13
+measurements of each of 178 wines, and its @tt{cultivar} (S. Aeberhard and M. Forina, 1991,
+from the UCI Machine Learning Repository,
+@hyperlink["https://doi.org/10.24432/C5PC7J"]{doi:10.24432/C5PC7J}, under CC BY 4.0). Every
+fourth wine is kept to test the forest:
 
 @chunk[<*>
-  <r37-require>
-  <r37-provide>
-  <r37-run>]
+(require datasets/core
+         racket/list
+         xgboost)
+
+(provide accuracy fit)
+
+(define wine (load-dataset-table 'wine))
+
+(define (select table rows)
+  (dataset-table (dataset-table-names table)
+                 (for/list ([column (in-vector (dataset-table-columns table))])
+                   (map (lambda (row) (vector-ref column row)) rows))))
+
+(define-values (test-rows training-rows)
+  (partition (lambda (row) (zero? (modulo row 4)))
+             (range (dataset-table-row-count wine))))
+(define test (select wine test-rows))]
+
+The forest has @racket[#:n-estimators] trees for each cultivar, all in one round:
+
+@chunk[<*>
+(define fit
+  (xgb-rf-classifier-fit (select wine training-rows) "cultivar" #:n-estimators 200))]
+
+The result is a classifier like that of @secref["ex-classifier"]. At least 9 of 10
+predictions are right:
+
+@chunk[<*>
+(define cultivars (vector->list (dataset-table-column test "cultivar")))
+(define accuracy
+  (/ (count equal? cultivars (xgb-classifier-predict fit test))
+     (length cultivars)))
+
+(printf "accuracy: ~a\n" (exact->inexact accuracy))]
+
+@racket[xgb-rf-regressor-fit] predicts numbers. For @racket[train], the number of trees in
+each round is the parameter
+@hyperlink["https://xgboost.readthedocs.io/en/stable/tutorials/rf.html"]{@tt{num_parallel_tree}},
+and with several rounds, forests correct each other.

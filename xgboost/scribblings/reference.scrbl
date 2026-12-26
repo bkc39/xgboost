@@ -1197,12 +1197,12 @@ Loads a Booster from bytes produced by @racket[booster->model-bytes].
 @section{Booster Snapshots}
 
 @racket[save-model] / @racket[load-model] persist only the trained tree
-ensemble. Snapshots additionally capture XGBoost's internal training caches,
-so a restored Booster can resume per-iteration updates in lockstep with the
-original.
+ensemble. A snapshot also has the parameters, but not the state of the random
+numbers: a restored Booster trains on as the original would only if the
+training draws no random samples.
 
 @defproc[(booster->bytes [booster booster?]) bytes?]{
-Serializes @racket[booster]'s full state, including training caches.
+Serializes the trees, the attributes and the parameters of @racket[booster].
 }
 
 @defproc[(bytes->booster [data bytes?]) booster?]{
@@ -1276,48 +1276,4 @@ calls always log: each of those lines starts another such thread, without end.
 The queue is process-global: capture assumes one place calls XGBoost at a
 time, and a line logged by another place's call may be delivered with this
 one's.
-}
-
-@section{Demo Helpers}
-
-@defmodule[xgboost/private/demo-utils]
-
-These helpers are bundled with the package to support the examples and the
-@secref["getting-started"] chapter; they are not part of the modeling API. They
-stand in for the scikit-learn conveniences the upstream XGBoost quickstart
-relies on.
-
-@defproc[(load-iris)
-         (values (listof (listof real?))
-                 (listof exact-nonnegative-integer?))]{
-Returns the iris dataset as @racket[(values X y)], where @racket[X] is a list of
-four-element feature rows and @racket[y] is a list of integer class labels
-(@racket[0], @racket[1], or @racket[2]). The data is a copy of the UCI
-repository's, bundled with the package.
-}
-
-@deftogether[(@defproc[(load-diabetes) (listof (listof real?))]
-              @defproc[(load-bikes) (listof (listof real?))]
-              @defproc[(load-veteran) (listof (listof string?))])]{
-Read bundled copies of three small public datasets shared by the
-objective-focused examples, returning the data rows with the header dropped.
-@racket[load-diabetes] gives the Stanford LARS diabetes rows (ten features then
-the continuous target). @racket[load-bikes] gives the UCI Bike Sharing daily
-rows in chronological order (eleven features then the count @tt{cnt}).
-@racket[load-veteran] gives the Veterans' lung-cancer rows as raw string cells,
-since the @tt{celltype} column is categorical.
-}
-
-@defproc[(train-test-split [X (listof (listof real?))]
-                           [y (listof exact-nonnegative-integer?)]
-                           [#:test-size test-size (real-in 0 1) 0.2]
-                           [#:seed seed exact-integer? 0])
-         (values (listof (listof real?))
-                 (listof (listof real?))
-                 (listof exact-nonnegative-integer?)
-                 (listof exact-nonnegative-integer?))]{
-Shuffles and partitions @racket[X] and @racket[y] into training and test sets,
-returning @racket[(values X-train X-test y-train y-test)] like its scikit-learn
-namesake. @racket[#:test-size] is the held-out fraction; @racket[#:seed] makes
-the split reproducible.
 }

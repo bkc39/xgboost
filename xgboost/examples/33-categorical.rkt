@@ -1,106 +1,74 @@
 #lang scribble/lp2
 
-@(require (for-label (only-in polars dataframe series)
+@(require (for-label datasets/core
                      racket/base
-                     racket/file
                      racket/list
+                     threading
                      xgboost))
 
-@section[#:tag "ex-categorical"]{Categorical columns}
+@section[#:tag "ex-categorical"]{Categories and counted rows}
 
-The maker of a car says much about its price, and is not a number. XGBoost can split
-on such a column directly: one side of a split gets some of the makers, and the other
-side the rest. This example trains on a column of text, and then predicts the prices of
-other cars, one of them by a maker that is new.
+@margin-note{Source: @filepath{xgboost/examples/33-categorical.rkt}}
 
-@chunk[<r33-require>
-(require (only-in polars dataframe series)
-         racket/file
-         racket/list
-         xgboost)]
-
-@chunk[<r33-provide>
-(provide run-example)]
-
-@bold{The data.} Prices, in thousands, that depend on the maker and fall with the age.
-Every fourth car is held out:
-
-@chunk[<r33-data>
-  (define makers '("Skoda" "Audi" "Fiat" "Volvo" "Opel"))
-  (define new-prices (hash "Skoda" 24.0 "Audi" 42.0 "Fiat" 15.0 "Volvo" 38.0 "Opel" 20.0))
-  (define (maker i)
-    (list-ref makers (modulo (* i 3) 5)))
-  (define (age i)
-    (modulo (* i 7) 13))
-  (define (price i)
-    (* (hash-ref new-prices (maker i)) (expt 0.9 (age i))))
-  (define (cars rows)
-    (dataframe (list (series (map maker rows) #:name "maker")
-                     (series (map age rows) #:name "age")
-                     (series (map price rows) #:name "price"))))
-  (define-values (held-out others)
-    (partition (lambda (i) (zero? (modulo i 4))) (range 240)))]
-
-@bold{Training.} @racket[#:categorical #t] makes every column of text a categorical
-feature. Without it, text is an error. To compare, a second model knows only the age:
-
-@chunk[<r33-train>
-  (define (fit columns)
-    (train (cars others)
-           #:labels "price"
-           #:columns columns
-           #:categorical #t
-           #:objective "reg:squarederror"
-           #:max-depth 4
-           #:verbosity 0
-           #:rounds 40))
-  (define model (fit '("maker" "age")))
-  (define age-model (fit '("age")))]
-
-@bold{Predicting.} The model keeps the makers that it has seen, and reads later tables by
-them. So a table with one car gives the same price as one with all of them:
-
-@chunk[<r33-predict>
-  (define (mean-error trained)
-    (define predictions
-      (predict trained (cars held-out) #:columns (booster-feature-names trained)))
-    (/ (for/sum ([prediction (in-list predictions)] [i (in-list held-out)])
-         (abs (- prediction (price i))))
-       (length held-out)))
-  (define (price-of trained name years)
-    (first (predict trained
-                    (dataframe (list (series (list name) #:name "maker")
-                                     (series (list years) #:name "age")))
-                    #:unseen-category 'missing)))]
-
-@bold{A new maker.} A maker that the model has not seen is an error, unless
-@racket[#:unseen-category] is @racket['missing], as above. The car then has no maker.
-
-@bold{Saving.} The categories are saved with the model:
-
-@chunk[<r33-save>
-  (define file (make-temporary-file "cars-~a.ubj"))
-  (save-model model file)
-  (define loaded (load-model file))
-  (delete-file file)]
-
-The harness @filepath{test/33-categorical.rkt} prints the categories and the errors of
-both models.
-
-@chunk[<r33-run>
-(define (run-example)
-  <r33-data>
-  <r33-train>
-  <r33-predict>
-  <r33-save>
-  (hash 'categories (booster-categories loaded)
-        'error (mean-error model)
-        'error-without-maker (mean-error age-model)
-        'volvo (price-of model "Volvo" 2)
-        'volvo-after-loading (price-of loaded "Volvo" 2)
-        'new-maker (price-of loaded "Tatra" 2)))]
+A split can divide the categories of a column of text. The table @racket['titanic] counts the
+people on the ship by @tt{class}, @tt{sex}, @tt{age} and whether they @tt{survived}, and each
+of its 32 rows stands for @tt{frequency} people (R Core Team, from the R package
+@tt{datasets}, under GPL-2 or GPL-3). The model learns from the passengers. For the crew,
+@tt{class} is @racket["Crew"]:
 
 @chunk[<*>
-  <r33-require>
-  <r33-provide>
-  <r33-run>]
+(require datasets/core
+         racket/list
+         threading
+         xgboost)
+
+(provide by-class crew crew-chances fit)
+
+(define titanic (load-dataset-table 'titanic))
+
+(define (select table rows)
+  (dataset-table (dataset-table-names table)
+                 (for/list ([column (in-vector (dataset-table-columns table))])
+                   (map (lambda (row) (vector-ref column row)) rows))))
+
+(define passengers
+  (~> (dataset-table-column titanic "class")
+      vector->list
+      (indexes-where (lambda (class) (not (equal? class "Crew"))))
+      (select titanic _)))]
+
+Without @racket[#:categorical], text is an error. The weight of a row is the number of its
+people:
+
+@chunk[<*>
+(define fit
+  (xgb-classifier-fit passengers "survived"
+                      #:categorical #t
+                      #:sample-weight "frequency"
+                      #:n-estimators 50
+                      #:max-depth 3))]
+
+By the model, a woman of each class was more likely to survive than a man:
+
+@chunk[<*>
+(define (by-class sex)
+  (define adults
+    (dataset-table '("class" "sex" "age")
+                   (list '("1st" "2nd" "3rd") (make-list 3 sex) (make-list 3 "Adult"))))
+  (map second (xgb-classifier-predict-proba fit adults)))
+
+(printf "women of each class: ~a\n" (by-class "Female"))
+(printf "men of each class: ~a\n" (by-class "Male"))]
+
+The model has not seen the class @racket["Crew"], and to predict with it is an error. With
+@racket[#:unseen-category 'missing], such a value counts as missing, and takes the default
+side of each split on the class:
+
+@chunk[<*>
+(define crew
+  (dataset-table '("class" "sex" "age")
+                 '(("Crew" "Crew") ("Female" "Male") ("Adult" "Adult"))))
+(define crew-chances
+  (map second (xgb-classifier-predict-proba fit crew #:unseen-category 'missing)))
+
+(printf "women and men of the crew: ~a\n" crew-chances)]

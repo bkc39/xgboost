@@ -1,67 +1,69 @@
 #lang scribble/lp2
 
-@(require (for-label ffi/vector
+@(require (for-label datasets/core
                      racket/base
+                     racket/file
                      xgboost))
 
-@section[#:tag "ex-booster-snapshot"]{Booster snapshots}
+@section[#:tag '("ex-booster-snapshot" "ex-save-load" "ex-booster-attrs")]{Training in two parts}
 
-@racket[booster->bytes] / @racket[bytes->booster] capture a booster's
-@emph{full state} --- including XGBoost's internal training caches, not just the
-fitted trees. That means a restored handle can resume per-iteration updates in
-lockstep with the original, which @racket[save-model] (model-only) cannot
-guarantee. This example trains five rounds, snapshots, restores into a fresh
-handle, then trains five more on both and checks they stay identical.
+@margin-note{Source: @filepath{xgboost/examples/26-booster-snapshot.rkt}}
 
-@chunk[<r26-require>
-(require ffi/vector
-         xgboost)]
-
-@chunk[<r26-provide>
-(provide run-example)]
-
-@bold{Helper.} Advance a booster a few rounds by hand:
-
-@chunk[<r26-helper>
-  (define features
-    (f32vector 1.0 2.0 0.5   2.0 1.0 1.5   3.0 0.5 0.0   0.5 3.0 2.0
-               4.0 2.0 1.0   1.5 1.5 0.5   2.5 3.5 1.5   0.0 1.0 0.0))
-  (define labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
-  (define (train-rounds! b dtrain start rounds)
-    (for ([iter (in-range start (+ start rounds))])
-      (booster-update-one-iter! b iter dtrain)))]
-
-@bold{The run.} Snapshot after five rounds, restore, and confirm predictions
-match immediately and again after both continue training. @racket[run-example]
-returns the snapshot size and the two match flags:
-
-@chunk[<r26-run>
-(define (run-example)
-  (define dtrain
-    (dmatrix features #:ncol 3 #:missing -1.0 #:labels labels))
-  (define b
-    (train dtrain #:objective "reg:squarederror"
-           #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 0))
-  (train-rounds! b dtrain 0 5)
-  (define snapshot (booster->bytes b))
-  (define snapshot-preds (predict b dtrain #:as 'f32vector))
-  (define restored (bytes->booster snapshot))
-  (define restored-preds (predict restored dtrain #:as 'f32vector))
-  ;; Continue both from round 5; they must stay in lockstep.
-  (train-rounds! b dtrain 5 5)
-  (train-rounds! restored dtrain 5 5)
-  (hash 'snapshot-bytes (bytes-length snapshot)
-        'matches-immediately?
-        (equal? (f32vector->list snapshot-preds) (f32vector->list restored-preds))
-        'matches-after-resume?
-        (equal? (f32vector->list (predict b dtrain #:as 'f32vector))
-                (f32vector->list (predict restored dtrain #:as 'f32vector)))))]
-
-The harness @filepath{test/26-booster-snapshot.rkt} prints the snapshot size and
-match flags, and asserts the restored booster tracks the original exactly.
+A long training may have to stop and go on in another process. The table
+@racket['breast-cancer] has 30 measurements of each of 569 tumours, and whether the
+@tt{diagnosis} is malignant, @racket["M"], or benign, @racket["B"] (W. Wolberg and others,
+1993, from the UCI Machine Learning Repository,
+@hyperlink["https://doi.org/10.24432/C5DW2B"]{doi:10.24432/C5DW2B}, under CC BY 4.0):
 
 @chunk[<*>
-  <r26-require>
-  <r26-provide>
-  <r26-helper>
-  <r26-run>]
+(require datasets/core
+         racket/file
+         xgboost)
+
+(provide begun note resumed-exactly?)
+
+(define tumours (load-dataset-table 'breast-cancer))
+(define diagnoses (vector->list (dataset-table-column tumours "diagnosis")))
+
+(define dtrain
+  (dmatrix tumours
+           #:columns (remove* '("diagnosis" "id") (dataset-table-names tumours))
+           #:labels (map (lambda (diagnosis) (if (equal? diagnosis "M") 1 0)) diagnoses)))
+
+(define (train-rounds rounds)
+  (train dtrain
+         #:objective "binary:logistic"
+         #:rounds rounds
+         #:max-depth 3
+         #:eta 0.1))]
+
+The first part trains 20 of 50 rounds and writes a @tech{snapshot}, which has the parameters
+too. An attribute goes with it, here to say what is left to do:
+
+@chunk[<*>
+(define file (make-temporary-file "tumours-~a.snapshot"))
+
+(define begun (train-rounds 20))
+(booster-set-attr! begun "rounds-left" "30")
+(display-to-file (booster->bytes begun) file #:exists 'truncate)]
+
+The second part reads it and trains the rest:
+
+@chunk[<*>
+(define restored (bytes->booster (file->bytes file)))
+(delete-file file)
+
+(define note (booster-attr restored "rounds-left"))
+(define resumed
+  (train dtrain #:from restored #:rounds (string->number note)))]
+
+The model is the same as from one training of 50 rounds:
+
+@chunk[<*>
+(define resumed-exactly?
+  (equal? (predict resumed dtrain) (predict (train-rounds 50) dtrain)))
+
+(printf "the same predictions: ~a\n" resumed-exactly?)]
+
+A file of @racket[save-model] is smaller and serves later versions of XGBoost, but has no
+parameters: see @secref["saving"].

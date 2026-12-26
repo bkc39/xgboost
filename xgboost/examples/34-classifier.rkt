@@ -1,88 +1,67 @@
 #lang scribble/lp2
 
-@(require (for-label (only-in datasets/core load-dataset-table)
+@(require (for-label datasets/core
                      racket/base
-                     racket/file
                      racket/list
                      xgboost))
 
-@section[#:tag "ex-classifier"]{A classifier of species}
+@section[#:tag '("ex-classifier" "ex-train-classifier" "ex-train-multiclass" "ex-iris" "ex-get-started")]{Classification}
 
-@racket[xgb-classifier-fit] trains on labels as the data has them, here the names of
-three species of iris. It chooses the objective, and remembers which class is which.
+@margin-note{Source: @filepath{xgboost/examples/34-classifier.rkt}}
 
-@chunk[<r34-require>
-(require (only-in datasets/core
-                  dataset-table
-                  dataset-table-column
-                  dataset-table-columns
-                  dataset-table-names
-                  dataset-table-row-count
-                  load-dataset-table)
-         racket/file
-         racket/list
-         xgboost)]
-
-@chunk[<r34-provide>
-(provide run-example)]
-
-@bold{The data.} Four measures of 150 flowers and their @tt{species}, in order of the
-species. Every fourth flower is held out:
-
-@chunk[<r34-data>
-  (define iris (load-dataset-table 'iris))
-  (define (select rows)
-    (dataset-table (dataset-table-names iris)
-                   (for/list ([column (in-vector (dataset-table-columns iris))])
-                     (for/list ([i (in-list rows)])
-                       (vector-ref column i)))))
-  (define-values (test-rows train-rows)
-    (partition (lambda (i) (zero? (modulo i 4)))
-               (range (dataset-table-row-count iris))))
-  (define test (select test-rows))]
-
-@bold{Training.} The labels are a column of the table, which is then not a feature:
-
-@chunk[<r34-train>
-  (define fit
-    (xgb-classifier-fit (select train-rows) "species"
-                        #:n-estimators 50
-                        #:learning-rate 0.1
-                        #:max-depth 3))]
-
-@bold{Predicting.} A prediction is a label. The columns are found by their names, so the
-table may still have its species:
-
-@chunk[<r34-predict>
-  (define predicted (xgb-classifier-predict fit test))
-  (define accuracy
-    (/ (count equal? predicted (vector->list (dataset-table-column test "species")))
-       (length predicted)))]
-
-@racket[xgb-classifier-predict-proba] has a list for each flower, with the probability of
-each class in the order of @racket[xgb-classifier-result-classes].
-
-@bold{Saving.} The model is a booster, and its file keeps the labels:
-
-@chunk[<r34-save>
-  (define file (make-temporary-file "iris-~a.ubj"))
-  (save-model (xgb-classifier-result-booster fit) file)
-  (define loaded (booster->xgb-classifier-result (load-model file)))
-  (delete-file file)]
-
-@chunk[<r34-run>
-(define (run-example)
-  <r34-data>
-  <r34-train>
-  <r34-predict>
-  <r34-save>
-  (hash 'classes (xgb-classifier-result-classes fit)
-        'accuracy accuracy
-        'predicted predicted
-        'predicted-after-loading (xgb-classifier-predict loaded test)
-        'first-probabilities (first (xgb-classifier-predict-proba fit test))))]
+@racket[xgb-classifier-fit] takes labels of any kind, here the names of three species of
+iris, and predicts such labels. The table @racket['iris] has four measurements of each of
+150 flowers (R. Fisher, 1936, from the UCI Machine Learning Repository,
+@hyperlink["https://doi.org/10.24432/C56C76"]{doi:10.24432/C56C76}, under CC BY 4.0). Every
+fourth flower is kept to test the classifier:
 
 @chunk[<*>
-  <r34-require>
-  <r34-provide>
-  <r34-run>]
+(require datasets/core
+         racket/list
+         xgboost)
+
+(provide accuracy confusion fit predicted probabilities)
+
+(define iris (load-dataset-table 'iris))
+
+(define (select table rows)
+  (dataset-table (dataset-table-names table)
+                 (for/list ([column (in-vector (dataset-table-columns table))])
+                   (map (lambda (row) (vector-ref column row)) rows))))
+
+(define-values (test-rows training-rows)
+  (partition (lambda (row) (zero? (modulo row 4)))
+             (range (dataset-table-row-count iris))))
+(define test (select iris test-rows))]
+
+The labels are a column of the table, and the other columns are the features:
+
+@chunk[<*>
+(define fit
+  (xgb-classifier-fit (select iris training-rows) "species"
+                      #:n-estimators 50
+                      #:learning-rate 0.1
+                      #:max-depth 3))]
+
+At least 9 of 10 predictions are right. @racket[confusion] counts each pair of a species and
+its prediction:
+
+@chunk[<*>
+(define species (vector->list (dataset-table-column test "species")))
+(define predicted (xgb-classifier-predict fit test))
+
+(define accuracy (/ (count equal? species predicted) (length species)))
+(define confusion
+  (for/fold ([counts (hash)]) ([pair (in-list (map cons species predicted))])
+    (hash-update counts pair add1 0)))
+
+(printf "accuracy: ~a\n" (exact->inexact accuracy))
+(printf "species and prediction: ~a\n" confusion)]
+
+The probabilities of each flower are in the order of the classes:
+
+@chunk[<*>
+(define probabilities (xgb-classifier-predict-proba fit test))
+
+(printf "classes: ~a\n" (xgb-classifier-result-classes fit))
+(printf "probabilities of the first flower: ~a\n" (first probabilities))]

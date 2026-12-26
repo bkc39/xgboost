@@ -6,20 +6,42 @@
 (module+ test
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
+           json
            racket/file
            (only-in racket/flonum flvector)
            (only-in racket/list first last make-list remove-duplicates second)
            racket/match
+           (only-in racket/port with-output-to-string)
            rackunit
            (prefix-in ffi: "../foreign.rkt")
            "../foreign/raw.rkt"
            "../main.rkt")
 
   (check-regexp-match #rx"^[0-9]+\\.[0-9]+\\.[0-9]+$" (xgboost-version))
-  (check-regexp-match #rx"^\\{" (xgboost-build-info))
+  (check-pred hash? (string->jsexpr (xgboost-build-info)))
   (check-true (procedure? xgb-version/raw))
   (check-true (procedure? ffi:xgboost-version))
   (check-pred boolean? (cuda-available?))
+
+  (test-case "the settings of the process are read back, and restored"
+    (define (settings)
+      (string->jsexpr (xgboost-global-config)))
+    (define saved (xgboost-global-config))
+    (define before (settings))
+    (dynamic-wind
+      void
+      (lambda ()
+        (xgboost-set-global-config! "{\"verbosity\": 0}")
+        (check-equal? (hash-ref (settings) 'verbosity) 0))
+      (lambda () (xgboost-set-global-config! saved)))
+    (check-equal? (settings) before))
+
+  (test-case "dmatrix-show prints to the current port"
+    (check-regexp-match #rx"4.*3.*label"
+                        (with-output-to-string
+                          (lambda ()
+                            (dmatrix-show (dmatrix '((1 2 3) (4 5 6) (7 8 9) (0 1 2))
+                                                   #:labels '(3.5 3.5 6.5 2)))))))
 
   (test-case "dmatrix accepts list rows and labels"
     (define dm (dmatrix '((1 2) (3 4) (5 6)) #:labels '(1 2 3)))
@@ -124,7 +146,12 @@
         (check-equal? (predict b2 dm) base))
       (lambda () (when (file-exists? tmp) (delete-file tmp))))
     (define b3 (model-bytes->booster (booster->model-bytes b)))
-    (check-equal? (predict b3 dm) base))
+    (check-equal? (predict b3 dm) base)
+    (define json (booster->model-bytes b #:format "json"))
+    (check-pred hash? (bytes->jsexpr json))
+    (define from-json (model-bytes->booster json))
+    (check-equal? (booster->model-bytes from-json #:format "json") json)
+    (check-equal? (predict from-json dm) base))
 
   (test-case "csr->dmatrix, csc->dmatrix and columns->dmatrix"
     (define csr (csr->dmatrix
@@ -143,6 +170,8 @@
                  #:missing -1.0))
     (check-equal? (dmatrix-rows csc) 2)
     (check-equal? (dmatrix-cols csc) 3)
+    (for ([sparse (in-list (list csr csc))])
+      (check-equal? (dmatrix->list sparse) '((1.0 +nan.0 3.0) (+nan.0 5.0 6.0))))
     (define cols (columns->dmatrix
                   (list (f32vector 1.0 4.0)
                         (f32vector 2.0 5.0)
@@ -194,8 +223,8 @@
             (displayln "1 0:4 1:5 2:6"))
           #:exists 'truncate)
         (define dm (uri->dmatrix tmp #:format "libsvm"))
-        (check-equal? (dmatrix-rows dm) 2)
-        (check-equal? (dmatrix-cols dm) 3))
+        (check-equal? (dmatrix->list dm) '((1.0 2.0 3.0) (4.0 5.0 6.0)))
+        (check-equal? (dmatrix-label dm) '(0.0 1.0)))
       (lambda () (when (file-exists? tmp) (delete-file tmp)))))
 
   (test-case "the files of a DMatrix are found from the current directory"
@@ -281,15 +310,13 @@
                      #:max-depth 2
                      #:verbosity 0
                      #:rounds 1))
-    ;; suppress unused-var warnings for booster — `train` registered the
-    ;; quantile state on `dm` via its hist-mode sketch.
-    (void b)
     (define-values (indptr data) (dmatrix-quantile-cut dm))
     (check-true (pair? indptr))
     (check-equal? (car indptr) 0)
     (check-true (positive? (last indptr)))
     (check-true (f32vector? data))
-    (check-equal? (f32vector-length data) (last indptr)))
+    (check-equal? (f32vector-length data) (last indptr))
+    (check-equal? (length (predict b dm)) 4))
 
   (test-case "booster lifecycle: slice, config, reset, num-feature, rounds"
     (define dm
@@ -306,8 +333,13 @@
     (check-equal? (booster-num-feature b) 3)
     (define sliced (booster-slice b 0 3))
     (check-equal? (booster-boosted-rounds sliced) 3)
-    (define cfg (booster-config b))
-    (check-true (regexp-match? #rx"^\\{" cfg))
+    (define config (booster-config b))
+    (check-pred hash? (string->jsexpr config))
+    (booster-set-config! (booster) config)
+    (define copy (model-bytes->booster (booster->model-bytes b)))
+    (check-not-equal? (booster-config copy) config)
+    (booster-set-config! copy config)
+    (check-equal? (booster-config copy) config)
     (booster-reset! b)
     (check-equal? (booster-boosted-rounds b) 8))
 

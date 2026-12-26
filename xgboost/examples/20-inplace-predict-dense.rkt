@@ -1,56 +1,67 @@
 #lang scribble/lp2
 
-@(require (for-label ffi/vector
+@(require (for-label datasets/core
+                     ffi/vector
                      racket/base
+                     racket/list
+                     threading
                      xgboost))
 
-@section[#:tag "ex-inplace-dense"]{In-place prediction (dense)}
+@section[#:tag '("ex-inplace-dense" "ex-inplace-csr" "ex-inplace-columnar")]{A model in a server}
 
-For serving, building a @tech{DMatrix} per request is wasteful.
-@racket[inplace-predict] runs prediction directly on a row-major
-@racket[f32vector], skipping the DMatrix entirely. This example trains a
-regressor and checks the in-place result matches the DMatrix path exactly.
+@margin-note{Source: @filepath{xgboost/examples/20-inplace-predict-dense.rkt}}
 
-@chunk[<r20-require>
-(require ffi/vector
-         xgboost)]
-
-@chunk[<r20-provide>
-(provide run-example)]
-
-@bold{Helpers.} A trained booster and an approximate @racket[f32vector] equality:
-
-@chunk[<r20-helpers>
-  (define features
-    (f32vector 1.0 2.0 0.5   2.0 1.0 1.5   3.0 0.5 0.0   0.5 3.0 2.0
-               4.0 2.0 1.0   1.5 1.5 0.5   2.5 3.5 1.5   0.0 1.0 0.0))
-  (define labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
-  (define (f32vector~= a b)
-    (and (= (f32vector-length a) (f32vector-length b))
-         (for/and ([i (in-range (f32vector-length a))])
-           (< (abs (- (f32vector-ref a i) (f32vector-ref b i))) 1e-6))))
-  (define (make-trained)
-    (define dtrain (dmatrix features #:ncol 3 #:missing -1.0 #:labels labels))
-    (values (train dtrain #:objective "reg:squarederror"
-                   #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 20)
-            dtrain))]
-
-@chunk[<r20-run>
-(define (run-example)
-  (define-values (model dtrain) (make-trained))
-  (define dmatrix-preds (predict model dtrain #:as 'f32vector))
-  (define inplace-preds
-    (inplace-predict model features #:ncol 3 #:missing -1.0 #:as 'f32vector))
-  (hash 'prediction-count (f32vector-length inplace-preds)
-        'inplace-preds inplace-preds
-        'dmatrix-preds dmatrix-preds
-        'matches-dmatrix? (f32vector~= inplace-preds dmatrix-preds)))]
-
-The harness @filepath{test/20-inplace-predict-dense.rkt} prints the prediction
-count and asserts the in-place predictions equal the DMatrix predictions.
+A server loads a model once, and then answers requests of a few rows.
+@racket[inplace-predict] does so without a DMatrix. The model is of the patients of
+@secref["ex-regressor"], and its bytes stand for the file that the server reads:
 
 @chunk[<*>
-  <r20-require>
-  <r20-provide>
-  <r20-helpers>
-  <r20-run>]
+(require datasets/core
+         ffi/vector
+         racket/list
+         threading
+         xgboost)
+
+(provide expected from-columns from-rows from-sparse)
+
+(define patients (load-dataset-table 'diabetes))
+(define trained
+  (train patients #:labels "response" #:rounds 50 #:max-depth 3 #:eta 0.1))
+(define model (model-bytes->booster (booster->model-bytes trained)))]
+
+A request has the features in the order of the model:
+
+@chunk[<*>
+(define by-column
+  (for/list ([name (in-list (booster-feature-names model))])
+    (~> (dataset-table-column patients name) vector->list (take 3))))
+(define request (apply map list by-column))
+
+(define from-rows (inplace-predict model request))
+(printf "predictions: ~a\n" from-rows)]
+
+Data that is already in columns, or in compressed sparse rows, needs no change of layout:
+
+@chunk[<*>
+(define (floats numbers)
+  (list->f32vector (map exact->inexact numbers)))
+
+(define from-columns (inplace-predict-columns model (map floats by-column)))
+
+(define width (length by-column))
+(define from-sparse
+  (inplace-predict-csr model
+                       (u64vector 0 width (* 2 width) (* 3 width))
+                       (list->u32vector (append* (make-list 3 (range width))))
+                       (floats (append* request))
+                       width))]
+
+All give what @racket[predict] gives:
+
+@chunk[<*>
+(define expected
+  (take (predict trained patients #:columns (booster-feature-names trained)) 3))
+
+(printf "all equal: ~a\n"
+        (andmap (lambda (answer) (equal? answer expected))
+                (list from-rows from-columns from-sparse)))]
