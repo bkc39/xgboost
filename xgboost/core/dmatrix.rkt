@@ -200,7 +200,7 @@
        (define uris
          (for/list ([file (in-list (string-split files ";"))])
            (file->uri file #:text? #t)))
-       (string-append (string-join uris ";") query)]))
+       (string-join uris ";" #:after-last query)]))
   (define uri (if fmt (string-append base "?format=" fmt) base))
   (~> (hasheq 'uri uri 'silent (if silent? 1 0))
       jsexpr->string

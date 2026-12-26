@@ -72,7 +72,7 @@
     (for ([form (in-list '((require ffi/vector (only-in polars dataframe series) xgboost)
                            (define rows '((1.0 5.0) (2.0 3.0) (3.0 4.0) (4.0 1.0)))
                            (define data (dmatrix rows #:labels '(1 2 3 5)))
-                           (define model (train data #:rounds 3))
+                           (define model (train data #:rounds 3)) ;; noqa
                            (with-output-to-file "days.txt"
                              (lambda () (display "1 0:7\n0 0:8\n")))))])
       (ev form)))
@@ -105,7 +105,7 @@
        (prepare ev)
        (match-define `(item (racket #:iteration-end n) " is " (racket . ,range) ".")
          (item-with '(racket #:iteration-end n)))
-       (check-equal? (ev `(let ([n 2]) (predict model data ,@range)))
+       (check-equal? (ev `(let ([n 2]) (predict model data ,@range))) ;; noqa
                      (ev '(predict (booster-slice model 0 2) data)))
        (define two-targets
          (for/or ([part (in-list (item-with '(racketmodname xgboost/foreign #:indirect)))])
@@ -145,7 +145,7 @@
      (lambda (ev)
        (prepare ev)
        (ev '(define named (dmatrix rows #:labels '(1 2 3 5) #:feature-names '("a" "b"))))
-       (ev '(define table (dataframe (list (series '(1.0 2.0) #:name "a")
+       (ev '(define table (dataframe (list (series '(1.0 2.0) #:name "a") ;; noqa
                                            (series '(1.0 2.0) #:name "b")))))
        (for ([entry (in-list errors)])
          (match-define (list form message) entry)
