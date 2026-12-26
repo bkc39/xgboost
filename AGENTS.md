@@ -220,9 +220,11 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/private/cuda-*.rkt`, `cuda-wheel.rktd`, `xgboost/fetch-cuda.rkt` - the
   CUDA library; see "The CUDA library" below.
 - `xgboost/examples/NN-name.rkt` - literate `scribble/lp2` programs, the pages of the
-  Modeling Cookbook. Each is a plain program: it trains when it runs, prints its
-  results, and provides the names that `xgboost/examples/test/NN-name.rkt` checks. That
-  test holds every result which the page states, with a margin for other platforms.
+  Modeling Cookbook. Each is a plain program: it trains when it runs, prints the few
+  results that the page is about, each with a label, and provides the names that
+  `xgboost/examples/test/NN-name.rkt` checks. That test holds the results which the page
+  states of its model, with a margin for other platforms; what the page says of the library
+  in general is tested in `xgboost/tests/`.
   `xgboost/info.rkt` keeps `raco test` from the programs themselves, and
   `xgboost/examples/test/info.rkt` has the time limits and omits the CUDA program.
 - `xgboost/scribblings/guide/` - the chapters of the user guide. Their examples run
