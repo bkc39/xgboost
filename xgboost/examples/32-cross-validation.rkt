@@ -2,6 +2,7 @@
 
 @(require (for-label datasets/core
                      racket/base
+                     racket/dict
                      racket/list
                      racket/match
                      xgboost))
@@ -17,6 +18,7 @@ fallen for 20 rounds:
 
 @chunk[<*>
 (require datasets/core
+         racket/dict
          racket/list
          racket/match
          xgboost)
@@ -41,12 +43,11 @@ trees are better here, and depth 6, XGBoost's default, is the worst:
   (for/list ([depth (in-list '(1 2 3 6))])
     (cons depth (validate depth))))
 
-(for/list ([result (in-list results)])
-  (match-define (cons depth scores) result)
-  (list depth (cv-result-best-iteration scores) (cv-result-best-score scores)))]
+(for ([(depth scores) (in-dict results)])
+  (printf "depth ~a: error ~a\n" depth (cv-result-best-score scores)))]
 
-The boosters of the folds have not seen all rows. The final model has, with the best depth and
-number of rounds. Rounds count from 0:
+Each booster of a fold has seen only a part of the rows. So train the final model on all of
+them, with the best depth and number of rounds. Rounds count from 0:
 
 @chunk[<*>
 (match-define (cons depth best)
@@ -58,4 +59,4 @@ number of rounds. Rounds count from 0:
          #:eta 0.05
          #:max-depth depth))
 
-(list depth (booster-boosted-rounds model))]
+(printf "final model: depth ~a, ~a rounds\n" depth (booster-boosted-rounds model))]

@@ -3,6 +3,7 @@
 @(require (for-label (only-in polars read-csv ref series->list)
                      racket/base
                      racket/list
+                     racket/match
                      xgboost))
 
 @section[#:tag "ex-aft-survival"]{Survival times}
@@ -22,6 +23,7 @@ for the test:
 @chunk[<*>
 (require (only-in polars read-csv ref series->list)
          racket/list
+         racket/match
          xgboost)
 
 (provide able median-time model weak)
@@ -68,11 +70,14 @@ that of the others:
 @chunk[<*>
 (define karno (list->vector (cells "karno")))
 (define-values (able weak)
-  (partition (lambda (patient) (>= (car patient) 60))
-             (for/list ([row (in-list test-rows)] [time (in-list (predict model dtest))])
-               (cons (vector-ref karno row) time))))
+  (partition (match-lambda [(cons score _) (>= score 60)])
+             (map cons
+                  (map (lambda (row) (vector-ref karno row)) test-rows)
+                  (predict model dtest))))
 
 (define (median-time group)
-  (list-ref (sort (map cdr group) <) (quotient (length group) 2)))
+  (define times (sort (map cdr group) <))
+  (list-ref times (quotient (length times) 2)))
 
-(map median-time (list able weak))]
+(printf "days, for a score of 60 or more: ~a\n" (median-time able))
+(printf "days, for a lower score: ~a\n" (median-time weak))]

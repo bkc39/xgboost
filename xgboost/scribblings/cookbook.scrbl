@@ -7,8 +7,8 @@
 @title[#:tag '("examples" "cookbook" "Demo_Helpers") #:style 'toc]{Modeling Cookbook}
 
 Each page is a @deftech{literate program}: its code is a file of
-@filepath{xgboost/examples/}, which a test runs and checks. The parts after @tt{<*>} are the
-whole program. Run a page with @exec{racket} to see its results, such as
+@filepath{xgboost/examples/}. The parts after @tt{<*>}, put after @tt{#lang racket/base}, are
+the whole program. Run a page with @exec{racket} to see its results, such as
 
 @commandline{racket -l- xgboost/examples/34-classifier}
 

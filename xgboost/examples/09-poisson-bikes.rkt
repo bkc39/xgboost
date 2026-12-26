@@ -3,6 +3,8 @@
 @(require (for-label (only-in polars read-csv)
                      racket/base
                      racket/list
+                     racket/math
+                     threading
                      xgboost))
 
 @section[#:tag "ex-poisson-bikes"]{Counts over time}
@@ -19,9 +21,11 @@ a forecast, train on the earlier days and test on the later ones, here the last 
 @chunk[<*>
 (require (only-in polars read-csv)
          racket/list
+         racket/math
+         threading
          xgboost)
 
-(provide error error-of-mean predicted)
+(provide mean-rmse model-rmse predicted)
 
 (define file
   (collection-file-path "bike-sharing-daily.csv" "xgboost" "private" "data"))
@@ -42,13 +46,15 @@ The error of the forecast is less than half that of the mean of the earlier days
 
 @chunk[<*>
 (define rentals (dmatrix-label dtest))
+(define (mean values)
+  (/ (apply + values) (length values)))
 (define (rmse predictions)
-  (define squares (map (lambda (p y) (expt (- p y) 2)) predictions rentals))
-  (sqrt (/ (apply + squares) (length squares))))
+  (~> (map (compose1 sqr -) predictions rentals) mean sqrt))
 
 (define predicted (predict model dtest))
-(define mean (/ (apply + (dmatrix-label dtrain)) (dmatrix-rows dtrain)))
-(define error (rmse predicted))
-(define error-of-mean (rmse (make-list (length rentals) mean)))
+(define model-rmse (rmse predicted))
+(define mean-rmse
+  (rmse (make-list (length rentals) (mean (dmatrix-label dtrain)))))
 
-(list error error-of-mean)]
+(printf "error of the model: ~a\n" model-rmse)
+(printf "error of the mean: ~a\n" mean-rmse)]

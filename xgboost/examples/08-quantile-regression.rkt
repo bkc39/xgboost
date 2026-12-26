@@ -23,30 +23,32 @@ patients of @secref["ex-regressor"]. The list in @tt{quantile_alpha} needs its p
 (provide coverage intervals)
 
 (define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
-(define-values (test-rows training-rows)
-  (partition (lambda (row) (zero? (modulo row 4)))
-             (range (dmatrix-rows patients))))
-(define dtest (dmatrix-slice patients test-rows))
+(define (every-fourth start)
+  (range start (dmatrix-rows patients) 4))
 
-(define model
-  (train (dmatrix-slice patients training-rows)
-         #:objective "reg:quantileerror"
-         #:rounds 100
-         #:max-depth 1
-         #:eta 0.05
-         #:params '((quantile_alpha . "(0.1,0.5,0.9)"))))
+(define (intervals start)
+  (define training-rows (append-map every-fourth (remv start '(0 1 2 3))))
+  (define model
+    (train (dmatrix-slice patients training-rows)
+           #:objective "reg:quantileerror"
+           #:rounds 100
+           #:max-depth 1
+           #:eta 0.05
+           #:params '((quantile_alpha . "(0.1,0.5,0.9)"))))
+  (predict model (dmatrix-slice patients (every-fourth start))))
 
-(define intervals (predict model dtest))
-(take intervals 3)]
+(printf "quantiles of the first patient: ~a\n" (first (intervals 0)))]
 
-Four of five responses should lie between the outer two. On new patients it is about two of
-three, so measure this before you rely on such an interval:
+Four of five responses should lie between the outer two. Here each quarter of the patients is
+predicted by a model of the others, and only about three of four are inside. So measure this
+before you rely on such an interval:
 
 @chunk[<*>
-(define inside
+(define (inside start)
   (count (match-lambda** [((list low _ high) response) (<= low response high)])
-         intervals
-         (dmatrix-label dtest)))
-(define coverage (/ inside (length intervals)))
+         (intervals start)
+         (dmatrix-label (dmatrix-slice patients (every-fourth start)))))
+(define coverage
+  (/ (apply + (map inside '(0 1 2 3))) (dmatrix-rows patients)))
 
-(exact->inexact coverage)]
+(printf "share of the responses inside: ~a\n" (exact->inexact coverage))]

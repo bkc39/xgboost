@@ -3,6 +3,7 @@
 @(require (for-label datasets/core
                      racket/base
                      racket/list
+                     threading
                      xgboost))
 
 @section[#:tag "ex-categorical"]{Categories and counted rows}
@@ -18,35 +19,34 @@ of its 32 rows stands for @tt{frequency} people (R Core Team, from the R package
 @chunk[<*>
 (require datasets/core
          racket/list
+         threading
          xgboost)
 
 (provide by-class crew crew-chances fit)
 
 (define titanic (load-dataset-table 'titanic))
 
-(define (select rows)
-  (dataset-table (dataset-table-names titanic)
-                 (for/list ([column (in-vector (dataset-table-columns titanic))])
+(define (select table rows)
+  (dataset-table (dataset-table-names table)
+                 (for/list ([column (in-vector (dataset-table-columns table))])
                    (map (lambda (row) (vector-ref column row)) rows))))
 
-(define-values (crew-rows passenger-rows)
-  (partition (lambda (row)
-               (equal? (vector-ref (dataset-table-column titanic "class") row) "Crew"))
-             (range (dataset-table-row-count titanic))))
-(define crew (select crew-rows))]
+(define passengers
+  (~> (dataset-table-column titanic "class")
+      vector->list
+      (indexes-where (lambda (class) (not (equal? class "Crew"))))
+      (select titanic _)))]
 
 Without @racket[#:categorical], text is an error. The weight of a row is the number of its
 people:
 
 @chunk[<*>
 (define fit
-  (xgb-classifier-fit (select passenger-rows) "survived"
+  (xgb-classifier-fit passengers "survived"
                       #:categorical #t
                       #:sample-weight "frequency"
                       #:n-estimators 50
-                      #:max-depth 3))
-
-(booster-categories (xgb-classifier-result-booster fit))]
+                      #:max-depth 3))]
 
 By the model, a woman of each class was more likely to survive than a man:
 
@@ -57,15 +57,18 @@ By the model, a woman of each class was more likely to survive than a man:
                    (list '("1st" "2nd" "3rd") (make-list 3 sex) (make-list 3 "Adult"))))
   (map second (xgb-classifier-predict-proba fit adults)))
 
-(by-class "Female")
-(by-class "Male")]
+(printf "women of each class: ~a\n" (by-class "Female"))
+(printf "men of each class: ~a\n" (by-class "Male"))]
 
 The model has not seen the class @racket["Crew"], and to predict with it is an error. With
-@racket[#:unseen-category 'missing], such a value counts as missing, and the other columns
-decide:
+@racket[#:unseen-category 'missing], such a value counts as missing, and takes the default
+side of each split on the class:
 
 @chunk[<*>
+(define crew
+  (dataset-table '("class" "sex" "age")
+                 '(("Crew" "Crew") ("Female" "Male") ("Adult" "Adult"))))
 (define crew-chances
   (map second (xgb-classifier-predict-proba fit crew #:unseen-category 'missing)))
 
-(first crew-chances)]
+(printf "women and men of the crew: ~a\n" crew-chances)]

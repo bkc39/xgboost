@@ -2,7 +2,9 @@
 
 @(require (for-label datasets/core
                      racket/base
+                     racket/dict
                      racket/list
+                     threading
                      xgboost))
 
 @section[#:tag "ex-booster-dumps"]{What a model has learned}
@@ -14,7 +16,9 @@ how much each feature moves the predictions:
 
 @chunk[<*>
 (require datasets/core
+         racket/dict
          racket/list
+         threading
          xgboost)
 
 (provide effects model patients shares)
@@ -22,7 +26,7 @@ how much each feature moves the predictions:
 (define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
 (define model (train patients #:rounds 50 #:max-depth 3 #:eta 0.1))
 
-(display (first (booster-dump model)))]
+(printf "the first tree:\n~a" (first (booster-dump model)))]
 
 The SHAP values of a patient say how much each feature adds to the prediction or takes from it.
 The last of them is the same for all patients. A feature with a large mean size matters most, and
@@ -31,13 +35,17 @@ here these are @tt{ltg}, from a blood test, and the body mass index @tt{bmi}:
 @chunk[<*>
 (define shares (predict model patients #:output 'contribs))
 
+(define (mean values)
+  (/ (apply + values) (length values)))
 (define (mean-size values)
-  (/ (apply + (map abs values)) (length values)))
-(define effects
-  (sort (map cons
-             (booster-feature-names model)
-             (map mean-size (drop-right (apply map list shares) 1)))
-        >
-        #:key cdr))
+  (mean (map abs values)))
 
-effects]
+(define effects
+  (~> (apply map list shares)
+      (drop-right 1)
+      (map mean-size _)
+      (map cons (booster-feature-names model) _)
+      (sort > #:key cdr)))
+
+(for ([(feature size) (in-dict effects)])
+  (printf "mean size for ~a: ~a\n" feature size))]

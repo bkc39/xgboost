@@ -4,5 +4,5 @@
   (require rackunit
            "../09-poisson-bikes.rkt")
 
-  (check < error (/ error-of-mean 2))
+  (check < model-rmse (/ mean-rmse 2))
   (check-true (andmap positive? predicted)))

@@ -18,7 +18,7 @@ of @secref["ex-regressor"] by 5. The labels of the test stay as they are:
          racket/list
          xgboost)
 
-(provide mean-error)
+(provide mean-error patients)
 
 (define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
 (define-values (test-rows training-rows)
@@ -35,6 +35,9 @@ of @secref["ex-regressor"] by 5. The labels of the test stay as they are:
 The mean error of the first model is the larger one:
 
 @chunk[<*>
+(define (mean values)
+  (/ (apply + values) (length values)))
+
 (define (mean-error objective . params)
   (define model
     (train dtrain
@@ -43,14 +46,14 @@ The mean error of the first model is the larger one:
            #:max-depth 3
            #:eta 0.1
            #:params params))
-  (define errors
-    (map (compose1 abs -) (predict model dtest) (dmatrix-label dtest)))
-  (/ (apply + errors) (length errors)))
+  (mean (map (compose1 abs -) (predict model dtest) (dmatrix-label dtest))))
 
-(map mean-error '("reg:squarederror" "reg:absoluteerror"))]
+(printf "trained on the squared error: ~a\n" (mean-error "reg:squarederror"))
+(printf "trained on the absolute error: ~a\n" (mean-error "reg:absoluteerror"))]
 
-The Huber loss is between the two: it is squared for errors well below @tt{huber_slope}, and
-absolute above. The slope must fit the size of the labels, which go up to 346 here:
+The Huber loss is squared for errors well below @tt{huber_slope}, and absolute for errors well
+above. The slope must fit the size of the labels, and the true ones go up to 346 here:
 
 @chunk[<*>
-(mean-error "reg:pseudohubererror" '(huber_slope . 100))]
+(printf "trained on the Huber loss: ~a\n"
+        (mean-error "reg:pseudohubererror" '(huber_slope . 100)))]

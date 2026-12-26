@@ -3,13 +3,15 @@
 @(require (for-label datasets/core
                      racket/base
                      racket/list
+                     racket/math
+                     threading
                      xgboost))
 
 @section[#:tag '("ex-param-recipes" "recipes")]{Constraints and dropped trees}
 
 @margin-note{Source: @filepath{xgboost/examples/28-param-recipes.rkt}}
 
-Some features of XGBoost are only parameters of an ordinary training. Three of them follow.
+Some features of XGBoost are only parameters of an ordinary training.
 
 @subsection[#:tag '("recipe-monotonic" "Monotonic_constraints")]{Monotonic constraints}
 
@@ -23,13 +25,15 @@ it must not rise, and 0 for no constraint:
 @chunk[<*>
 (require datasets/core
          racket/list
+         racket/math
+         threading
          xgboost)
 
-(provide constrained error error-of-mean free grouped largest-interactions rise ungrouped)
+(provide constrained free grouped largest-interactions mean-rmse model-rmse rise ungrouped)
 
 (define cars (load-dataset-table 'mtcars))
 
-(define (fit features . params)
+(define (train-on features . params)
   (train cars
          #:labels "mpg"
          #:columns features
@@ -38,8 +42,8 @@ it must not rise, and 0 for no constraint:
          #:eta 0.1
          #:params params))
 
-(define free (fit '("wt" "hp")))
-(define constrained (fit '("wt" "hp") '(monotone_constraints . "(-1,-1)")))]
+(define free (train-on '("wt" "hp")))
+(define constrained (train-on '("wt" "hp") '(monotone_constraints . "(-1,-1)")))]
 
 These are the largest rises of the prediction as a car of 150 horsepower gets heavier. With
 the constraint there is none:
@@ -53,7 +57,8 @@ the constraint there is none:
   (define predictions (predict model heavier))
   (apply max (map - (rest predictions) (drop-right predictions 1))))
 
-(map rise (list free constrained))]
+(printf "largest rise, free: ~a\n" (rise free))
+(printf "largest rise, constrained: ~a\n" (rise constrained))]
 
 @subsection[#:tag '("recipe-interaction" "Feature_interaction_constraints")]{Interaction constraints}
 
@@ -63,19 +68,21 @@ says which features may be on one path of a tree. Here the weight and the power 
 
 @chunk[<*>
 (define features '("wt" "hp" "qsec"))
-(define ungrouped (fit features))
-(define grouped (fit features '(interaction_constraints . "[[0,1],[2]]")))]
+(define ungrouped (train-on features))
+(define grouped (train-on features '(interaction_constraints . "[[0,1],[2]]")))]
 
 The output @racket['interactions] is a matrix for each row. These are the largest interactions
 of @tt{qsec} with the weight and with the power. With the constraint they are 0:
 
 @chunk[<*>
 (define (largest-interactions model)
-  (define matrices (predict model cars #:columns features #:output 'interactions))
-  (for/list ([feature (in-list '(0 1))])
-    (apply max (map (lambda (matrix) (abs (third (list-ref matrix feature)))) matrices))))
+  (define qsec-rows
+    (map third (predict model cars #:columns features #:output 'interactions)))
+  (for/list ([column (in-list (take (apply map list qsec-rows) 2))])
+    (apply max (map abs column))))
 
-(map largest-interactions (list ungrouped grouped))]
+(printf "largest interactions, free: ~a\n" (largest-interactions ungrouped))
+(printf "largest interactions, constrained: ~a\n" (largest-interactions grouped))]
 
 @subsection[#:tag '("recipe-dart" "DART_booster")]{Dropped trees}
 
@@ -101,11 +108,13 @@ next to that of the mean:
          #:params '((booster . "dart") (rate_drop . 0.1) (skip_drop . 0.5))))
 
 (define responses (dmatrix-label dtest))
-(define mean (/ (apply + responses) (length responses)))
+(define (mean values)
+  (/ (apply + values) (length values)))
 (define (rmse predictions)
-  (define squares (map (lambda (p y) (expt (- p y) 2)) predictions responses))
-  (sqrt (/ (apply + squares) (length squares))))
-(define error (rmse (predict dart dtest)))
-(define error-of-mean (rmse (make-list (length responses) mean)))
+  (~> (map (compose1 sqr -) predictions responses) mean sqrt))
 
-(list error error-of-mean)]
+(define model-rmse (rmse (predict dart dtest)))
+(define mean-rmse (rmse (make-list (length responses) (mean responses))))
+
+(printf "error of the model: ~a\n" model-rmse)
+(printf "error of the mean: ~a\n" mean-rmse)]

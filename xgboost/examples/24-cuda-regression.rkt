@@ -21,18 +21,18 @@ This program trains on an NVIDIA GPU and predicts on the CPU, as for a server wi
 (provide accuracy)
 
 (define tumours (load-dataset-table 'breast-cancer))
-(define (select rows)
-  (dataset-table (dataset-table-names tumours)
-                 (for/list ([column (in-vector (dataset-table-columns tumours))])
+(define (select table rows)
+  (dataset-table (dataset-table-names table)
+                 (for/list ([column (in-vector (dataset-table-columns table))])
                    (map (lambda (row) (vector-ref column row)) rows))))
 
 (define-values (test-rows training-rows)
   (partition (lambda (row) (zero? (modulo row 4)))
              (range (dataset-table-row-count tumours))))
-(define test (select test-rows))
+(define test (select tumours test-rows))
 
 (define fit
-  (xgb-classifier-fit (select training-rows) "diagnosis"
+  (xgb-classifier-fit (select tumours training-rows) "diagnosis"
                       #:columns (remove* '("diagnosis" "id") (dataset-table-names tumours))
                       #:device "cuda"
                       #:n-estimators 100
@@ -49,4 +49,4 @@ The model keeps the device, so set it before the predictions. At least 9 of 10 a
             (xgb-classifier-predict fit test))
      (length test-rows)))
 
-(exact->inexact accuracy)]
+(printf "accuracy: ~a\n" (exact->inexact accuracy))]

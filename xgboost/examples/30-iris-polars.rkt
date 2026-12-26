@@ -62,4 +62,4 @@ column @tt{species}. At least 9 of 10 predictions are right:
   (/ (count equal? (series->list (ref test "species")) predicted)
      (len test)))
 
-(exact->inexact accuracy)]
+(printf "accuracy: ~a\n" (exact->inexact accuracy))]

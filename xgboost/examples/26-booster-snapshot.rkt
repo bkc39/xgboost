@@ -3,10 +3,9 @@
 @(require (for-label datasets/core
                      racket/base
                      racket/file
-                     racket/list
                      xgboost))
 
-@section[#:tag '("ex-booster-snapshot" "ex-save-load" "ex-booster-lifecycle" "ex-booster-attrs")]{A training in two parts}
+@section[#:tag '("ex-booster-snapshot" "ex-save-load" "ex-booster-attrs")]{Training in two parts}
 
 @margin-note{Source: @filepath{xgboost/examples/26-booster-snapshot.rkt}}
 
@@ -19,10 +18,9 @@ A long training may have to stop and go on in another process. The table
 @chunk[<*>
 (require datasets/core
          racket/file
-         racket/list
          xgboost)
 
-(provide note resumed-exactly?)
+(provide begun note resumed-exactly?)
 
 (define tumours (load-dataset-table 'breast-cancer))
 (define diagnoses (vector->list (dataset-table-column tumours "diagnosis")))
@@ -32,7 +30,7 @@ A long training may have to stop and go on in another process. The table
            #:columns (remove* '("diagnosis" "id") (dataset-table-names tumours))
            #:labels (map (lambda (diagnosis) (if (equal? diagnosis "M") 1 0)) diagnoses)))
 
-(define (fit rounds)
+(define (train-rounds rounds)
   (train dtrain
          #:objective "binary:logistic"
          #:rounds rounds
@@ -45,7 +43,7 @@ too. An attribute goes with it, here to say what is left to do:
 @chunk[<*>
 (define file (make-temporary-file "tumours-~a.snapshot"))
 
-(define begun (fit 20))
+(define begun (train-rounds 20))
 (booster-set-attr! begun "rounds-left" "30")
 (display-to-file (booster->bytes begun) file #:exists 'truncate)]
 
@@ -63,9 +61,9 @@ The model is the same as from one training of 50 rounds:
 
 @chunk[<*>
 (define resumed-exactly?
-  (equal? (predict resumed dtrain) (predict (fit 50) dtrain)))
+  (equal? (predict resumed dtrain) (predict (train-rounds 50) dtrain)))
 
-resumed-exactly?]
+(printf "the same predictions: ~a\n" resumed-exactly?)]
 
 A file of @racket[save-model] is smaller and serves later versions of XGBoost, but has no
 parameters: see @secref["saving"].

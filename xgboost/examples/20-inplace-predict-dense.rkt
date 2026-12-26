@@ -4,6 +4,7 @@
                      ffi/vector
                      racket/base
                      racket/list
+                     threading
                      xgboost))
 
 @section[#:tag '("ex-inplace-dense" "ex-inplace-csr" "ex-inplace-columnar")]{A model in a server}
@@ -12,12 +13,13 @@
 
 A server loads a model once, and then answers requests of a few rows.
 @racket[inplace-predict] does so without a DMatrix. The model is of the patients of
-@secref["ex-regressor"]:
+@secref["ex-regressor"], and its bytes stand for the file that the server reads:
 
 @chunk[<*>
 (require datasets/core
          ffi/vector
          racket/list
+         threading
          xgboost)
 
 (provide expected from-columns from-rows from-sparse)
@@ -30,28 +32,28 @@ A server loads a model once, and then answers requests of a few rows.
 A request has the features in the order of the model:
 
 @chunk[<*>
-(define request
-  (for/list ([row (in-list '(0 1 2))])
-    (for/list ([name (in-list (booster-feature-names model))])
-      (vector-ref (dataset-table-column patients name) row))))
+(define by-column
+  (for/list ([name (in-list (booster-feature-names model))])
+    (~> (dataset-table-column patients name) vector->list (take 3))))
+(define request (apply map list by-column))
 
 (define from-rows (inplace-predict model request))
-from-rows]
+(printf "predictions: ~a\n" from-rows)]
 
 Data that is already in columns, or in compressed sparse rows, needs no change of layout:
 
 @chunk[<*>
-(define columns
-  (map (lambda (cells) (list->f32vector (map exact->inexact cells)))
-       (apply map list request)))
-(define from-columns (inplace-predict-columns model columns))
+(define (floats numbers)
+  (list->f32vector (map exact->inexact numbers)))
 
-(define width (length (first request)))
+(define from-columns (inplace-predict-columns model (map floats by-column)))
+
+(define width (length by-column))
 (define from-sparse
   (inplace-predict-csr model
                        (u64vector 0 width (* 2 width) (* 3 width))
                        (list->u32vector (append* (make-list 3 (range width))))
-                       (list->f32vector (map exact->inexact (append* request)))
+                       (floats (append* request))
                        width))]
 
 All give what @racket[predict] gives:
@@ -60,5 +62,6 @@ All give what @racket[predict] gives:
 (define expected
   (take (predict trained patients #:columns (booster-feature-names trained)) 3))
 
-(map (lambda (answer) (equal? answer expected))
-     (list from-rows from-columns from-sparse))]
+(printf "all equal: ~a\n"
+        (andmap (lambda (answer) (equal? answer expected))
+                (list from-rows from-columns from-sparse)))]

@@ -26,23 +26,21 @@ fourth wine is kept to test the forest:
 
 (define wine (load-dataset-table 'wine))
 
-(define (select rows)
-  (dataset-table (dataset-table-names wine)
-                 (for/list ([column (in-vector (dataset-table-columns wine))])
+(define (select table rows)
+  (dataset-table (dataset-table-names table)
+                 (for/list ([column (in-vector (dataset-table-columns table))])
                    (map (lambda (row) (vector-ref column row)) rows))))
 
 (define-values (test-rows training-rows)
   (partition (lambda (row) (zero? (modulo row 4)))
              (range (dataset-table-row-count wine))))
-(define test (select test-rows))]
+(define test (select wine test-rows))]
 
 The forest has @racket[#:n-estimators] trees for each cultivar, all in one round:
 
 @chunk[<*>
 (define fit
-  (xgb-rf-classifier-fit (select training-rows) "cultivar" #:n-estimators 200))
-
-(booster-boosted-rounds (xgb-classifier-result-booster fit))]
+  (xgb-rf-classifier-fit (select wine training-rows) "cultivar" #:n-estimators 200))]
 
 The result is a classifier like that of @secref["ex-classifier"]. At least 9 of 10
 predictions are right:
@@ -53,7 +51,7 @@ predictions are right:
   (/ (count equal? cultivars (xgb-classifier-predict fit test))
      (length cultivars)))
 
-(exact->inexact accuracy)]
+(printf "accuracy: ~a\n" (exact->inexact accuracy))]
 
 @racket[xgb-rf-regressor-fit] predicts numbers. For @racket[train], the number of trees in
 each round is the parameter

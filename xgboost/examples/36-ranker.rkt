@@ -95,8 +95,8 @@ For @racket[train] and @racket[cv], the queries are in the DMatrix. The same ran
          #:verbose-eval #f))]
 
 The objective @racket["rank:ndcg"] cares most for the first places.
-@racket["rank:pairwise"] counts the pairs in the wrong order, and @racket["rank:map"] is for
-a relevance of 0 or 1. @racket[cv] keeps the rows of a query in one fold.
+@racket["rank:pairwise"] treats all pairs of rows alike, and @racket["rank:map"] is for a
+relevance of 0 or 1. @racket[cv] keeps the rows of a query in one fold.
 
 @subsection[#:tag '("ranking-scores" "Predicting_and_scoring")]{Scores}
 
@@ -108,11 +108,11 @@ five worst days by the model, each after its grade:
 (match-define (list scores) (xgb-ranker-predict fit test #:qid "month"))
 
 (define worst
-  (take (map cdr (sort (map cons scores august) > #:key car)) 5))
+  (~> (map cons scores august) (sort > #:key car) (take 5) (map cdr _)))
 
-(for/list ([day (in-list worst)])
-  (match-define (list grade _ day-of-month _ ...) day)
-  (cons grade day-of-month))]
+(for ([day (in-list worst)])
+  (match-define (list* grade _ day-of-month _) day)
+  (printf "August ~a: grade ~a\n" day-of-month grade))]
 
 The metric @tt{ndcg@"@"5} looks at the first five days of the order, and counts a day less the
 later it comes. It is 1 for the best possible order:
@@ -121,4 +121,4 @@ later it comes. It is 1 for the best possible order:
 (define ndcg
   (~> model booster-eval-history (dict-ref "august") (dict-ref "ndcg@5") last))
 
-ndcg]
+(printf "ndcg@5: ~a\n" ndcg)]

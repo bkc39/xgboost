@@ -10,4 +10,4 @@
     (check > interaction 0.05))
   (for ([interaction (in-list (largest-interactions grouped))])
     (check < interaction 1e-4))
-  (check < error (- error-of-mean 5)))
+  (check < model-rmse (- mean-rmse 5)))

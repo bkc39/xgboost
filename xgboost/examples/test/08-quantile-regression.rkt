@@ -5,7 +5,7 @@
            rackunit
            "../08-quantile-regression.rkt")
 
-  (for ([interval (in-list intervals)])
+  (for ([interval (in-list (intervals 0))])
     (check-equal? (length interval) 3)
     (check < (first interval) (third interval)))
-  (check-= coverage 2/3 0.1))
+  (check-= coverage 3/4 0.04))

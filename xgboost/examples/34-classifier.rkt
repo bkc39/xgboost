@@ -20,25 +20,25 @@ fourth flower is kept to test the classifier:
          racket/list
          xgboost)
 
-(provide accuracy confusion probabilities)
+(provide accuracy confusion fit predicted probabilities)
 
 (define iris (load-dataset-table 'iris))
 
-(define (select rows)
-  (dataset-table (dataset-table-names iris)
-                 (for/list ([column (in-vector (dataset-table-columns iris))])
+(define (select table rows)
+  (dataset-table (dataset-table-names table)
+                 (for/list ([column (in-vector (dataset-table-columns table))])
                    (map (lambda (row) (vector-ref column row)) rows))))
 
 (define-values (test-rows training-rows)
   (partition (lambda (row) (zero? (modulo row 4)))
              (range (dataset-table-row-count iris))))
-(define test (select test-rows))]
+(define test (select iris test-rows))]
 
 The labels are a column of the table, and the other columns are the features:
 
 @chunk[<*>
 (define fit
-  (xgb-classifier-fit (select training-rows) "species"
+  (xgb-classifier-fit (select iris training-rows) "species"
                       #:n-estimators 50
                       #:learning-rate 0.1
                       #:max-depth 3))]
@@ -55,13 +55,13 @@ its prediction:
   (for/fold ([counts (hash)]) ([pair (in-list (map cons species predicted))])
     (hash-update counts pair add1 0)))
 
-(exact->inexact accuracy)
-confusion]
+(printf "accuracy: ~a\n" (exact->inexact accuracy))
+(printf "species and prediction: ~a\n" confusion)]
 
 The probabilities of each flower are in the order of the classes:
 
 @chunk[<*>
 (define probabilities (xgb-classifier-predict-proba fit test))
 
-(xgb-classifier-result-classes fit)
-(take probabilities 3)]
+(printf "classes: ~a\n" (xgb-classifier-result-classes fit))
+(printf "probabilities of the first flower: ~a\n" (first probabilities))]
