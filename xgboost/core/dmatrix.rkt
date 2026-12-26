@@ -178,6 +178,11 @@
 (define (uri? v)
   (and (string? v) (regexp-match? #rx"://" v)))
 
+;; XGBoost reads a name as UTF-8, but Racket loses what is not ASCII in the locale "C".
+(define-syntax-parse-rule (with-utf-8-paths body:expr ...+)
+  (parameterize ([current-locale #f])
+    body ...))
+
 ;; XGBoost ends the name of a file at a "#", and that of a text file also at a "?" or a ";".
 (define (file->uri file #:text? text?)
   (define complete (path->string (path->complete-path file)))
@@ -193,14 +198,15 @@
                       #:format [fmt #f]
                       #:silent? [silent? #t])
   (define base
-    (match uri-or-path
-      [(? uri?) uri-or-path]
-      [(or (? path?) (? file-exists?)) (file->uri uri-or-path #:text? fmt)]
-      [(regexp #rx"^([^?#]*)(.*)$" (list _ files query))
-       (define uris
-         (for/list ([file (in-list (string-split files ";"))])
-           (file->uri file #:text? #t)))
-       (string-join uris ";" #:after-last query)]))
+    (with-utf-8-paths
+      (match uri-or-path
+        [(? uri?) uri-or-path]
+        [(or (? path?) (? file-exists?)) (file->uri uri-or-path #:text? fmt)]
+        [(regexp #rx"^([^?#]*)(.*)$" (list _ files query))
+         (define uris
+           (for/list ([file (in-list (string-split files ";"))])
+             (file->uri file #:text? #t)))
+         (string-join uris ";" #:after-last query)])))
   (define uri (if fmt (string-append base "?format=" fmt) base))
   (~> (hasheq 'uri uri 'silent (if silent? 1 0))
       jsexpr->string
@@ -217,7 +223,7 @@
 
 (define (dmatrix-save-binary! dm path #:silent? [silent? #t])
   (foreign:dmatrix-save-binary! dm
-                                (if (uri? path) path (path->complete-path path))
+                                (if (uri? path) path (with-utf-8-paths (path->complete-path path)))
                                 #:silent? silent?))
 
 (define-syntax-parse-rule (define-float-setter name:id field:str accept:expr) ;; noqa

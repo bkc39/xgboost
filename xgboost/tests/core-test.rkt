@@ -9,6 +9,7 @@
            racket/file
            (only-in racket/flonum flvector)
            (only-in racket/list first last make-list remove-duplicates second)
+           racket/match
            rackunit
            (prefix-in ffi: "../foreign.rkt")
            "../foreign/raw.rkt"
@@ -230,19 +231,26 @@
     (dynamic-wind
       void
       (lambda ()
-        (for ([directory (in-list '("C#" "why?" "a;b" "caf\u00E9 \"x\""))]
-              [ends-binary (in-list '("#" #f #f #f))]
-              [ends-text (in-list '("#" "?" ";" #f))])
-          (make-directory (build-path dir directory))
-          (parameterize ([current-directory (build-path dir directory)])
-            (dmatrix-save-binary! (dmatrix '((1.0) (2.0) (3.0))) "rows.dmatrix")
+        (for* ([locale (in-list '("" "C"))]
+               [names (in-list '(("C#" "#" "#") ("why?" #f "?") ("a;b" #f ";") ("caf\u00E9 \"x\"" #f #f)))])
+          (match-define (list directory ends-binary ends-text) names)
+          (define directory-path (bytes->path (string->bytes/utf-8 directory)))
+          (make-directory (build-path dir directory-path))
+          (parameterize ([current-directory dir]
+                         [current-locale locale])
+            (dmatrix-save-binary! (dmatrix '((1.0) (2.0) (3.0)))
+                                  (string-append directory "/rows.dmatrix")))
+          (parameterize ([current-directory (build-path dir directory-path)]
+                         [current-locale locale])
             (with-output-to-file "rows.txt" (lambda () (displayln "1 0:7")))
             (check-load 3 ends-binary "rows.dmatrix")
             (check-load 1 ends-text "rows.txt?format=libsvm"))
-          (parameterize ([current-directory dir])
+          (parameterize ([current-directory dir]
+                         [current-locale locale])
             (check-load 3 ends-binary (string-append directory "/rows.dmatrix"))
-            (check-load 3 ends-binary (build-path directory "rows.dmatrix"))
-            (check-load 1 ends-text (string-append directory "/rows.txt") #:format "libsvm"))))
+            (check-load 3 ends-binary (build-path directory-path "rows.dmatrix"))
+            (check-load 1 ends-text (string-append directory "/rows.txt") #:format "libsvm")
+            (delete-directory/files (build-path dir directory-path)))))
       (lambda () (delete-directory/files dir))))
 
   (test-case "dmatrix metadata: named info and feature info round-trip"
