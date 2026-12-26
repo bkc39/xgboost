@@ -9,10 +9,8 @@ if [ "$rc" -ne 0 ] && [ -z "$out" ]; then
   echo "raco-review exited $rc without output." >&2
   exit 1
 fi
-findings=$(grep -vE "(^|/)xgboost/examples/[0-9]{2}-[^/]+\.rkt:[0-9]+:[0-9]+:warning:identifier '[^']+' is never used$" \
-             <<<"$out" || true)
-if [ -n "$findings" ]; then
-  echo "$findings"
+if [ "$rc" -ne 0 ] || [ -n "$out" ]; then
+  echo "$out"
   exit 1
 fi
 echo "raco review: no findings in ${#files[@]} files."

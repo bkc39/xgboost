@@ -78,7 +78,7 @@ review_gate() {
 expect fail review-killed review_gate killed 'exit 137' examples/01-x.rkt
 expect pass review-clean review_gate clean 'exit 0' examples/01-x.rkt
 unused="echo \"\$1:3:9:warning:identifier 'y' is never used\"; exit 1"
-expect pass review-unused-in-program review_gate program "$unused" examples/01-x.rkt
+expect fail review-unused-in-program review_gate program "$unused" examples/01-x.rkt
 expect fail review-unused-in-companion review_gate companion "$unused" examples/test/01-x.rkt
 expect fail review-unused-in-library review_gate library "$unused" 01-x.rkt
 expect fail review-other-finding review_gate other \

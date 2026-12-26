@@ -72,10 +72,7 @@ scripts/review-gate.sh                                # raco review over xgboost
 Note: `raco review` does not expand macros, so the pure re-export facades
 (`main.rkt`, `foreign.rkt`, `foreign/raw.rkt`) and `info.rkt` carry a
 `#|review: ignore|#` directive — every `contract-out` re-export would
-otherwise be misreported as "provided but not defined". In the literate
-programs of the cookbook it sees no use of a definition, so
-`scripts/review-gate.sh` drops "never used" for `xgboost/examples/NN-name.rkt` and
-nothing else.
+otherwise be misreported as "provided but not defined".
 
 The `Nix checks` workflow runs `resyntax analyze` as a CI gate (the
 `resyntax` job): a pull request fails if Resyntax reports any suggestion, so
