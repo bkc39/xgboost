@@ -1,54 +1,52 @@
 #lang scribble/lp2
 
-@(require (for-label ffi/vector
+@(require (for-label datasets/core
                      racket/base
+                     racket/list
                      xgboost))
 
-@section[#:tag "ex-cuda-regression"]{CUDA regression}
+@section[#:tag '("ex-cuda-regression" "ex-cuda-classification")]{Train on a GPU, predict on a CPU}
 
-This is @secref["ex-train-regression"] moved onto the GPU: the same synthetic
-data and the same high-level @racket[train] / @racket[predict], but with
-@racket["device=cuda"] and @racket["tree_method=hist"] passed through
-@racket[#:params] so tree construction runs on an NVIDIA GPU. Running it needs a
-CUDA build of XGBoost (see @secref["gpu-training"]) and a physical GPU; @racket[cuda-available?] gates
-the work so the example skips gracefully on CPU-only builds.
+@margin-note{Source: @filepath{xgboost/examples/24-cuda-regression.rkt}}
 
-@chunk[<r24-require>
-(require ffi/vector
-         xgboost)]
-
-@chunk[<r24-provide>
-(provide run-example cuda-available?)]
-
-@bold{The run.} The only difference from the CPU regressor is the
-@racket[#:params] device/tree-method pair. @racket[run-example] returns the
-prediction count and training MSE:
-
-@chunk[<r24-run>
-(define features
-  (f32vector 1.0 2.0 0.5   2.0 1.0 1.5   3.0 0.5 0.0   0.5 3.0 2.0
-             4.0 2.0 1.0   1.5 1.5 0.5   2.5 3.5 1.5   0.0 1.0 0.0))
-(define labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
-
-(define (run-example)
-  (define dtrain (dmatrix features #:ncol 3 #:labels labels))
-  (define model
-    (train dtrain
-           #:objective "reg:squarederror"
-           #:params '((device . "cuda") (tree_method . "hist"))
-           #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 50))
-  (define preds (predict model dtrain #:as 'f32vector))
-  (define n (f32vector-length labels))
-  (define mse
-    (/ (for/sum ([i (in-range n)])
-         (expt (- (f32vector-ref preds i) (f32vector-ref labels i)) 2)) n))
-  (hash 'prediction-count n 'mse mse 'improved? (< mse 1.0)))]
-
-The harness @filepath{test/24-cuda-regression.rkt} runs the example only when
-@racket[cuda-available?] is true, printing the MSE and asserting it drops below
-@racket[1.0]; on CPU-only builds it prints a skip notice.
+This program trains on an NVIDIA GPU and predicts on the CPU, as for a server without one.
+@secref["gpu-training"] says what it needs. The tumours are those of
+@secref["ex-booster-snapshot"], and every fourth is kept for the test:
 
 @chunk[<*>
-  <r24-require>
-  <r24-provide>
-  <r24-run>]
+(require datasets/core
+         racket/list
+         xgboost)
+
+(provide accuracy)
+
+(define tumours (load-dataset-table 'breast-cancer))
+(define (select rows)
+  (dataset-table (dataset-table-names tumours)
+                 (for/list ([column (in-vector (dataset-table-columns tumours))])
+                   (map (lambda (row) (vector-ref column row)) rows))))
+
+(define-values (test-rows training-rows)
+  (partition (lambda (row) (zero? (modulo row 4)))
+             (range (dataset-table-row-count tumours))))
+(define test (select test-rows))
+
+(define fit
+  (xgb-classifier-fit (select training-rows) "diagnosis"
+                      #:columns (remove* '("diagnosis" "id") (dataset-table-names tumours))
+                      #:device "cuda"
+                      #:n-estimators 100
+                      #:max-depth 3))]
+
+The model keeps the device, so set it before the predictions. At least 9 of 10 are right:
+
+@chunk[<*>
+(booster-set-param! (xgb-classifier-result-booster fit) 'device "cpu")
+
+(define accuracy
+  (/ (count equal?
+            (vector->list (dataset-table-column test "diagnosis"))
+            (xgb-classifier-predict fit test))
+     (length test-rows)))
+
+(exact->inexact accuracy)]

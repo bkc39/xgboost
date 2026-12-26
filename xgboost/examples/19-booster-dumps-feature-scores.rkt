@@ -1,69 +1,43 @@
 #lang scribble/lp2
 
-@(require (for-label ffi/vector
+@(require (for-label datasets/core
                      racket/base
+                     racket/list
                      xgboost))
 
-@section[#:tag "ex-booster-dumps"]{Model dumps and feature importance}
+@section[#:tag "ex-booster-dumps"]{What a model has learned}
 
-A trained model can be dumped as text or JSON, optionally with feature names,
-and its feature importances read out. This example attaches names/types to both
-the @tech{DMatrix} and the booster, then exercises @racket[booster-dump] (text,
-JSON, and name-annotated) and @racket[booster-feature-score] (importance by
-@racket["weight"]).
+@margin-note{Source: @filepath{xgboost/examples/19-booster-dumps-feature-scores.rkt}}
 
-@chunk[<r19-require>
-(require ffi/vector
-         xgboost)]
-
-@chunk[<r19-provide>
-(provide run-example)]
-
-@bold{Helpers.} The usual data plus shared feature metadata, and an
-@racket[f32vector]→list converter:
-
-@chunk[<r19-helpers>
-  (define features
-    (f32vector 1.0 2.0 0.5   2.0 1.0 1.5   3.0 0.5 0.0   0.5 3.0 2.0
-               4.0 2.0 1.0   1.5 1.5 0.5   2.5 3.5 1.5   0.0 1.0 0.0))
-  (define labels (f32vector 3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
-  (define feature-names '("x0" "x1" "x2"))
-  (define feature-types '("q" "q" "q"))
-  (define (f32vector->plain-list vec)
-    (for/list ([i (in-range (f32vector-length vec))]) (f32vector-ref vec i)))]
-
-@chunk[<r19-run>
-(define (run-example)
-  (define dm (dmatrix features #:ncol 3 #:missing -1.0 #:labels labels))
-  (dmatrix-set-feature-names! dm feature-names)
-  (dmatrix-set-feature-types! dm feature-types)
-  (define model
-    (train dm #:objective "reg:squarederror"
-           #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 20))
-  (booster-set-feature-names! model feature-names)
-  (booster-set-feature-types! model feature-types)
-  (define json-dumps (booster-dump model #:format "json"))
-  (define named-dumps
-    (booster-dump model #:format "text"
-                  #:feature-names feature-names #:feature-types feature-types))
-  (define scores
-    (booster-feature-score model #:importance-type "weight"
-                           #:feature-names feature-names))
-  (hash 'feature-info (booster-feature-names model)
-        'text-dump-count (length (booster-dump model #:format "text"))
-        'json-dump-has-object? (regexp-match? #rx"\\{" (car json-dumps))
-        'named-dump-mentions-feature?
-        (ormap (lambda (d) (regexp-match? #rx"x[0-2]" d)) named-dumps)
-        'score-features (hash-ref scores 'features)
-        'score-shape (hash-ref scores 'shape)
-        'score-values (f32vector->plain-list (hash-ref scores 'scores))))]
-
-The harness @filepath{test/19-booster-dumps-feature-scores.rkt} prints the
-dump count and importances, and asserts the dumps and feature scores are
-well-formed.
+This program looks into a model of the patients of @secref["ex-regressor"]: at a tree, and at
+how much each feature moves the predictions:
 
 @chunk[<*>
-  <r19-require>
-  <r19-provide>
-  <r19-helpers>
-  <r19-run>]
+(require datasets/core
+         racket/list
+         xgboost)
+
+(provide effects model patients shares)
+
+(define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
+(define model (train patients #:rounds 50 #:max-depth 3 #:eta 0.1))
+
+(display (first (booster-dump model)))]
+
+The SHAP values of a patient say how much each feature adds to the prediction or takes from it.
+The last of them is the same for all patients. A feature with a large mean size matters most, and
+here these are @tt{ltg}, from a blood test, and the body mass index @tt{bmi}:
+
+@chunk[<*>
+(define shares (predict model patients #:output 'contribs))
+
+(define (mean-size values)
+  (/ (apply + (map abs values)) (length values)))
+(define effects
+  (sort (map cons
+             (booster-feature-names model)
+             (map mean-size (drop-right (apply map list shares) 1)))
+        >
+        #:key cdr))
+
+effects]

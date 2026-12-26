@@ -149,7 +149,7 @@ categories. The tree method must be @racket["hist"], which is the default, or
 @racket["approx"]. See @secref["reference-categories"] for the order of the categories,
 and for data that has codes.
 
-@section[#:tag "guide-row-values"]{Labels, weights and other values}
+@section[#:tag '("guide-row-values" "ex-dmatrix-metadata")]{Labels, weights and other values}
 
 Values for each row are a sequence, or the name of a column:
 
@@ -179,7 +179,7 @@ exists, and most have a getter:
 (dmatrix-weight people)
 ]
 
-@section[#:tag '("guide-sparse" "Sparse_and_columnar_inputs")]{Sparse and columnar data}
+@section[#:tag '("guide-sparse" "Sparse_and_columnar_inputs" "ex-dmatrix-constructors")]{Sparse and columnar data}
 
 @racket[csr->dmatrix], @racket[csc->dmatrix] and @racket[columns->dmatrix] take data that is
 already in such a layout. @racket[csr->dmatrix] takes row offsets, column indices, values
@@ -232,7 +232,11 @@ which @racket[uri->dmatrix] reads too:
 (dmatrix-rows (uri->dmatrix "ozone.dmatrix"))
 ]
 
-@section[#:tag '("guide-contents" "Inspecting_a_DMatrix")]{Rows and contents}
+@section[#:tag '("guide-contents"
+                 "Inspecting_a_DMatrix"
+                 "ex-print-dmatrix"
+                 "ex-dmatrix-slicing-binary"
+                 "ex-quantile-cuts")]{Rows and contents}
 
 @racket[dmatrix-slice] copies rows into a new DMatrix, with their labels and weights. Here
 every fourth day is kept for a test:

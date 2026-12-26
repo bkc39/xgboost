@@ -1,106 +1,111 @@
 #lang scribble/lp2
 
-@(require (for-label ffi/vector
+@(require (for-label datasets/core
                      racket/base
                      racket/list
                      xgboost))
 
-@section[#:tag "ex-param-recipes"]{Parameter recipes}
+@section[#:tag '("ex-param-recipes" "recipes")]{Constraints and dropped trees}
 
-Several upstream XGBoost tutorials are really just parameter settings on top of
-ordinary training. This example collects four, all expressed through
-@racket[#:params]: the DART booster (@racket["booster=dart"] with drop rates),
-monotonic constraints (@racket["monotone_constraints"]), feature-interaction
-constraints (@racket["interaction_constraints"]), and random-forest mode
-(@racket["num_parallel_tree"] with subsampling, one boosting round). The headline
-check is that the monotone model really is non-decreasing in the constrained
-feature.
+@margin-note{Source: @filepath{xgboost/examples/28-param-recipes.rkt}}
 
-@chunk[<r28-require>
-(require ffi/vector
-         racket/list
-         xgboost)]
+Some features of XGBoost are only parameters of an ordinary training. Three of them follow.
 
-@chunk[<r28-provide>
-(provide run-example)]
+@subsection[#:tag '("recipe-monotonic" "Monotonic_constraints")]{Monotonic constraints}
 
-@bold{Synthetic data.} A deterministic 200-row set where @tt{y} increases in
-feature 0, depends mildly on feature 1, and feature 2 is noise:
-
-@chunk[<r28-data>
-  (define ncol 3)
-  (define (make-data)
-    (random-seed 20260531)
-    (define (rnd) (- (* 2.0 (random)) 1.0))
-    (define xs (for/list ([_ (in-range 200)]) (list (rnd) (rnd) (rnd))))
-    (values xs (for/list ([x (in-list xs)])
-                 (+ (* 2.0 (first x)) (* 0.5 (second x)) (* 0.2 (rnd))))))
-  (define (rows->dmatrix xs ys)
-    (dmatrix (list->f32vector (map exact->inexact (append* xs)))
-             #:ncol ncol
-             #:labels (list->f32vector (map exact->inexact ys))))]
-
-@bold{The recipes.} Each is a thin wrapper over @racket[train] with a different
-@racket[#:params]:
-
-@chunk[<r28-recipes>
-  (define (train-recipe xs ys extra)
-    (train (rows->dmatrix xs ys)
-           #:params (cons '(objective . "reg:squarederror") extra)
-           #:max-depth 3 #:eta 0.1 #:verbosity 0 #:rounds 30))
-  (define (recipe-dart xs ys)
-    (train-recipe xs ys '((booster . "dart") (rate_drop . "0.1") (skip_drop . "0.5"))))
-  (define (recipe-monotone xs ys)
-    (train-recipe xs ys '((monotone_constraints . "(1,0,0)"))))
-  (define (recipe-interaction xs ys)
-    (train-recipe xs ys '((interaction_constraints . "[[0,1],[2]]"))))
-  (define (recipe-random-forest xs ys)
-    (train (rows->dmatrix xs ys)
-           #:params '((objective . "reg:squarederror") (num_parallel_tree . "20")
-                      (subsample . "0.8") (colsample_bynode . "0.8"))
-           #:max-depth 4 #:eta 1.0 #:verbosity 0 #:rounds 1))]
-
-@bold{Monotonicity probe.} Sweep feature 0 with the others held at 0 and count
-any decrease in the prediction:
-
-@chunk[<r28-probe>
-  (define (monotone-violations bst)
-    (define probe (for/list ([k (in-range 21)]) (list (+ -1.0 (* 0.1 k)) 0.0 0.0)))
-    (define preds
-      (inplace-predict bst (list->f32vector (map exact->inexact (append* probe)))
-                       #:ncol ncol))
-    (for/sum ([a (in-list preds)] [b (in-list (cdr preds))])
-      (if (< b (- a 1e-6)) 1 0)))]
-
-@bold{The run.} Train all four, record their round counts and a sample
-prediction, and probe the monotone model. @racket[run-example] returns the
-per-recipe summary plus the violation count (expected 0):
-
-@chunk[<r28-run>
-(define (run-example)
-  (define-values (xs ys) (make-data))
-  (define recipes
-    (list (cons "dart" (recipe-dart xs ys))
-          (cons "monotone" (recipe-monotone xs ys))
-          (cons "interaction" (recipe-interaction xs ys))
-          (cons "random-forest" (recipe-random-forest xs ys))))
-  (define summary
-    (for/list ([r (in-list recipes)])
-      (define preds (predict (cdr r) (rows->dmatrix xs ys)))
-      (list (car r) (booster-boosted-rounds (cdr r)) (car preds)
-            (for/and ([p (in-list preds)]) (= p p)))))
-  (define mono (cdr (assoc "monotone" recipes)))
-  (hash 'summary summary 'violations (monotone-violations mono)))]
-
-The harness @filepath{test/28-param-recipes.rkt} prints each recipe's round
-count and a sample prediction, and asserts every recipe gives finite
-predictions and the monotone constraint holds across the sweep (zero
-violations).
+A heavier car does not go farther on a gallon, but a model of a few cars can say so by chance.
+The table @racket['mtcars] has the fuel economy @tt{mpg}, the weight @tt{wt} and the power
+@tt{hp} of 32 cars (R Core Team, from the R package @tt{datasets}, under GPL-2 or GPL-3).
+@hyperlink["https://xgboost.readthedocs.io/en/stable/tutorials/monotonic.html"]{@tt{monotone_constraints}}
+has a number for each feature: 1 if the prediction must not fall as the feature grows, -1 if
+it must not rise, and 0 for no constraint:
 
 @chunk[<*>
-  <r28-require>
-  <r28-provide>
-  <r28-data>
-  <r28-recipes>
-  <r28-probe>
-  <r28-run>]
+(require datasets/core
+         racket/list
+         xgboost)
+
+(provide constrained error error-of-mean free grouped largest-interactions rise ungrouped)
+
+(define cars (load-dataset-table 'mtcars))
+
+(define (fit features . params)
+  (train cars
+         #:labels "mpg"
+         #:columns features
+         #:rounds 50
+         #:max-depth 3
+         #:eta 0.1
+         #:params params))
+
+(define free (fit '("wt" "hp")))
+(define constrained (fit '("wt" "hp") '(monotone_constraints . "(-1,-1)")))]
+
+These are the largest rises of the prediction as a car of 150 horsepower gets heavier. With
+the constraint there is none:
+
+@chunk[<*>
+(define weights (range 1.5 5.6 0.1))
+(define heavier
+  (dataset-table '("wt" "hp") (list weights (make-list (length weights) 150))))
+
+(define (rise model)
+  (define predictions (predict model heavier))
+  (apply max (map - (rest predictions) (drop-right predictions 1))))
+
+(map rise (list free constrained))]
+
+@subsection[#:tag '("recipe-interaction" "Feature_interaction_constraints")]{Interaction constraints}
+
+@hyperlink["https://xgboost.readthedocs.io/en/stable/tutorials/feature_interaction_constraint.html"]{@tt{interaction_constraints}}
+says which features may be on one path of a tree. Here the weight and the power may, and
+@tt{qsec}, the time for a quarter of a mile, is alone:
+
+@chunk[<*>
+(define features '("wt" "hp" "qsec"))
+(define ungrouped (fit features))
+(define grouped (fit features '(interaction_constraints . "[[0,1],[2]]")))]
+
+The output @racket['interactions] is a matrix for each row. These are the largest interactions
+of @tt{qsec} with the weight and with the power. With the constraint they are 0:
+
+@chunk[<*>
+(define (largest-interactions model)
+  (define matrices (predict model cars #:columns features #:output 'interactions))
+  (for/list ([feature (in-list '(0 1))])
+    (apply max (map (lambda (matrix) (abs (third (list-ref matrix feature)))) matrices))))
+
+(map largest-interactions (list ungrouped grouped))]
+
+@subsection[#:tag '("recipe-dart" "DART_booster")]{Dropped trees}
+
+The booster
+@hyperlink["https://xgboost.readthedocs.io/en/stable/tutorials/dart.html"]{@tt{dart}} leaves
+out some of the trees when it learns the next, so that the later trees count too. In each
+round, @tt{skip_drop} is the chance to leave out none, and @tt{rate_drop} is the share to
+leave out otherwise. This is a model of the patients of @secref["ex-regressor"], and its error
+next to that of the mean:
+
+@chunk[<*>
+(define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
+(define-values (test-rows training-rows)
+  (partition (lambda (row) (zero? (modulo row 4)))
+             (range (dmatrix-rows patients))))
+(define dtest (dmatrix-slice patients test-rows))
+
+(define dart
+  (train (dmatrix-slice patients training-rows)
+         #:rounds 200
+         #:max-depth 4
+         #:eta 0.1
+         #:params '((booster . "dart") (rate_drop . 0.1) (skip_drop . 0.5))))
+
+(define responses (dmatrix-label dtest))
+(define mean (/ (apply + responses) (length responses)))
+(define (rmse predictions)
+  (define squares (map (lambda (p y) (expt (- p y) 2)) predictions responses))
+  (sqrt (/ (apply + squares) (length squares))))
+(define error (rmse (predict dart dtest)))
+(define error-of-mean (rmse (make-list (length responses) mean)))
+
+(list error error-of-mean)]

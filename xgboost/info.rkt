@@ -25,7 +25,7 @@
 (define pkg-tags '("machine-learning" "statistics" "data-science" "regression" "classification"))
 (define pre-install-collection "private/install-xgboost-native.rkt")
 
-(define test-omit-paths '("scribblings"))
+(define test-omit-paths '("scribblings" #rx"/examples/[0-9][^/]*[.]rkt$"))
 
 (define test-timeouts
   '(("tests/callback-test.rkt" 300)
