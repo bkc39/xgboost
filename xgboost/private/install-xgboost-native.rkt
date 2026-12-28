@@ -15,7 +15,7 @@
 
 (provide pre-installer)
 
-(define native-entry #px"^lib(xgbcompat|xgboost|gomp|omp|stdc\\+\\+)\\.|^(xgboost([.]libs)?|fallback)$")
+(define native-entry #px"^lib(xgbcompat|xgboost|gomp|stdc\\+\\+)\\.|^(xgboost(_cpu[.]libs)?|fallback)$")
 
 (define (copy-native-libs! source-dir dest-dir)
   (for ([entry (in-list (directory-list source-dir))]

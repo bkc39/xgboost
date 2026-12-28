@@ -94,6 +94,12 @@ int xgb_booster_load_model_from_buffer(xgb_booster_t handle, const void* data,
         "xgb_booster_load_model_from_buffer: invalid argument";
     return 1;
   }
+  // XGBoost 3.5.0 reads the first byte, and ends the process if there is none.
+  if (len == 0) {
+    xgbcompat::g_last_error =
+        "xgb_booster_load_model_from_buffer: the buffer is empty";
+    return 1;
+  }
   try {
     xgbcompat::check(
         XGBoosterLoadModelFromBuffer(static_cast<BoosterHandle>(handle), data,

@@ -28,12 +28,12 @@
            (only-in "gates.rkt" binary binary-problems leaked-paths needed-versions version<=?)
            (only-in "pins.rkt" abi-problem check-tag check-versions repository))
 
-  (define shipped '("libxgbcompat.so" "libxgboost.so" "libgomp-a34b3233.so.1.0.0"))
+  (define shipped '("libxgbcompat.so" "libxgboost.so.3" "libgomp-e985bcbb.so.1.0.0"))
 
   (define (shim #:machine [machine "Advanced Micro Devices X86-64"]
-                #:needed [needed '("libxgboost.so" "libstdc++.so.6" "ld-linux-x86-64.so.2")]
+                #:needed [needed '("libxgboost.so.3" "libstdc++.so.6" "ld-linux-x86-64.so.2")]
                 #:rpaths [rpaths '("$ORIGIN/xgboost/lib")]
-                #:versions [versions '(("GLIBC" . "2.17") ("GLIBCXX" . "3.4.19"))]
+                #:versions [versions '(("GLIBC" . "2.28") ("GLIBCXX" . "3.4.24"))]
                 #:leaks [leaks '()]
                 #:size [size 88904])
     (binary "shim" machine needed rpaths versions leaks size))
@@ -50,13 +50,13 @@
                   '("shim has the rpath /nix/store/x/lib"))
     (check-equal? (problems (shim #:rpaths '())) '("shim has no rpath to libxgboost"))
     (check-equal? (problems (shim #:versions '(("GLIBC" . "2.34") ("GLIBCXX" . "3.4.30"))))
-                  '("shim needs GLIBC 2.34, above 2.17" "shim needs GLIBCXX 3.4.30, above 3.4.19"))
+                  '("shim needs GLIBC 2.34, above 2.28" "shim needs GLIBCXX 3.4.30, above 3.4.24"))
     (check-equal? (problems (shim #:leaks '("/home/builder")))
                   '("shim names the build path /home/builder"))
-    (check-equal? (problems (shim #:size 20000000)) '("shim is 20000000 bytes, over 20000000")))
+    (check-equal? (problems (shim #:size 30000000)) '("shim is 30000000 bytes, over 30000000")))
 
   (test-case "upstream's files keep their own rpath, and no other"
-    (check-equal? (problems (shim #:rpaths '("$ORIGIN/../../xgboost.libs")) #:shim? #f) '())
+    (check-equal? (problems (shim #:rpaths '("$ORIGIN/../../xgboost_cpu.libs")) #:shim? #f) '())
     (check-equal? (problems (shim #:rpaths '("/usr/local/lib")) #:shim? #f)
                   '("shim has the rpath /usr/local/lib")))
 

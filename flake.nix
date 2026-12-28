@@ -27,7 +27,7 @@
       # builds the C++ library alone (as glmnet does).
       hasPolars = system: builtins.elem system [ "x86_64-linux" "aarch64-darwin" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
-      version = "0.4.0";
+      version = "0.5.0";
 
       # On a busy builder, XGBoost's threads, one per core, mostly spin.
       capOpenMP = "export OMP_NUM_THREADS=4 OMP_WAIT_POLICY=passive";
@@ -40,6 +40,7 @@
       packages = forAllSystems (system:
         let
           pkgs = import nixpkgs { inherit system; };
+          xgboost = pkgs.callPackage ./nix/xgboost.nix { };
 
           cpp = pkgs.stdenv.mkDerivation {
             pname = "xgboost-cpp";
@@ -53,7 +54,7 @@
             ];
 
             buildInputs = [
-              pkgs.xgboost
+              xgboost
               pkgs.gtest
             ];
 
@@ -83,7 +84,7 @@
             ];
 
             buildInputs = [
-              pkgs.xgboost
+              xgboost
               pkgs.gtest
             ];
 
@@ -117,7 +118,7 @@
             ];
 
             buildInputs = [
-              pkgs.xgboost
+              xgboost
               pkgs.gtest
             ];
 
@@ -320,7 +321,7 @@
               DEST="$(pwd)/xgboost/native-libs"
               mkdir -p "$DEST"
               cp -v --no-preserve=mode ${cpp}/lib/libxgbcompat.* "$DEST/"
-              cp -v --no-preserve=mode ${pkgs.xgboost}/lib/libxgboost.so "$DEST/"
+              cp -v --no-preserve=mode ${xgboost}/lib/lib*.so.* "$DEST/"
               patchelf --set-rpath "\$ORIGIN" "$DEST/libxgbcompat.so"
               echo "Native libraries copied to $DEST"
               ls -la "$DEST"
@@ -328,16 +329,12 @@
           };
 
           hasCuda = system == "x86_64-linux";
-          pkgs-cuda = import nixpkgs {
-            inherit system;
-            config = { cudaSupport = true; allowUnfree = true; };
-          };
-          cpp-cuda = pkgs-cuda.stdenv.mkDerivation {
+          cpp-cuda = pkgs.stdenv.mkDerivation {
             pname = "xgboost-cpp-cuda";
             inherit version;
             src = ./cpp;
-            nativeBuildInputs = [ pkgs-cuda.cmake pkgs-cuda.ninja ];
-            buildInputs = [ pkgs-cuda.xgboost pkgs-cuda.gtest ];
+            nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+            buildInputs = [ (xgboost.override { cuda = true; }) pkgs.gtest ];
             cmakeFlags = [ "-DBUILD_TESTING=ON" "-DCMAKE_CXX_STANDARD=20" ];
             doCheck = true;
             checkPhase = ''
@@ -378,10 +375,6 @@
           pkgs = import nixpkgs { inherit system; };
           cpp = self.packages.${system}.cpp;
           hasCuda = system == "x86_64-linux";
-          pkgs-cuda = import nixpkgs {
-            inherit system;
-            config = { cudaSupport = true; allowUnfree = true; };
-          };
           cpp-cuda = self.packages.${system}.cpp-cuda;
         in
         {
@@ -392,7 +385,7 @@
               pkgs.gtest
               pkgs.ninja
               pkgs.racket
-              pkgs.xgboost
+              (pkgs.callPackage ./nix/xgboost.nix { })
               pkgs.stdenv.cc
               self.packages.${system}.racket-review
             ];
@@ -431,15 +424,15 @@
             '';
           };
         } // nixpkgs.lib.optionalAttrs hasCuda {
-          cuda = pkgs-cuda.mkShell {
+          cuda = pkgs.mkShell {
             buildInputs = [
-              pkgs-cuda.cmake
-              pkgs-cuda.clang-tools
-              pkgs-cuda.gtest
-              pkgs-cuda.ninja
-              pkgs-cuda.racket
-              pkgs-cuda.xgboost
-              pkgs-cuda.stdenv.cc
+              pkgs.cmake
+              pkgs.clang-tools
+              pkgs.gtest
+              pkgs.ninja
+              pkgs.racket
+              (pkgs.callPackage ./nix/xgboost.nix { cuda = true; })
+              pkgs.stdenv.cc
             ];
 
             shellHook = ''
@@ -448,7 +441,7 @@
               # Expose host NVIDIA driver libs (libcuda.so etc.) without
               # overriding Nix-packaged glibc. We symlink only the NVIDIA/CUDA
               # files into a temp dir so the full system lib dir isn't on the path.
-              export LD_LIBRARY_PATH="${pkgs-cuda.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               if [ -d /usr/lib/x86_64-linux-gnu ]; then
                 _nvidia_stub=$(mktemp -d)
                 ln -sf /usr/lib/x86_64-linux-gnu/libcuda.so* "$_nvidia_stub/" 2>/dev/null || true

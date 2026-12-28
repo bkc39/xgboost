@@ -157,8 +157,6 @@ TEST(XgbBoosterTest, InplacePredictionsMatchDMatrix) {
   for (const Kind& kind : kTreeKinds) {
     SCOPED_TRACE(kind.booster + " of " + std::to_string(kind.outputs));
     const Model m(kind);
-    // XGBoost sums the weighted trees of dart in another order in place.
-    const float tolerance = kind.booster == "dart" ? 1e-5f : 0.0f;
     for (const int output : {XGB_OUTPUT_VALUE, XGB_OUTPUT_MARGIN}) {
       for (const Range range : {Range{0, 0}, Range{0, 1}, Range{0, 4},
                                 Range{1, 3}, Range{3, 4}, Range{2, 0}}) {
@@ -168,23 +166,17 @@ TEST(XgbBoosterTest, InplacePredictionsMatchDMatrix) {
         const Request request{.output = output, .range = range};
         const Prediction plain = predict_dmatrix(m, request);
         for (const Prediction& p : predict_in_place(m, request)) {
-          expect_same(p, plain, tolerance);
+          expect_same(p, plain);
         }
         const Request shift = request.with_margin(m.margin);
         const Prediction shifted = predict_dmatrix(m, shift);
         ASSERT_NE(shifted.values, plain.values);
-        if (kind.booster == "dart") {
-          expect_refused(in_place_calls(m, shift),
-                         "invalid argument: a dart booster cannot predict in "
-                         "place with a base_margin");
-        } else {
-          for (const Prediction& p : predict_in_place(m, shift)) {
-            expect_same(p, shifted);
-          }
+        for (const Prediction& p : predict_in_place(m, shift)) {
+          expect_same(p, shifted);
         }
         // Nothing of a margin is left for the next call.
         for (const Prediction& p : predict_in_place(m, request)) {
-          expect_same(p, plain, tolerance);
+          expect_same(p, plain);
         }
       }
     }
@@ -241,8 +233,8 @@ TEST(XgbBoosterTest, OutputsThatXGBoostStartsAtTheFirstRoundRefuseOthers) {
   for (const Kind& kind :
        {Kind{"gbtree", 1, 4}, Kind{"dart", 1, 4, kDropTrees}}) {
     const Model m(kind);
-    for (int output = XGB_OUTPUT_CONTRIBS; output <= XGB_OUTPUT_LEAF;
-         ++output) {
+    for (const int output : {XGB_OUTPUT_CONTRIBS, XGB_OUTPUT_APPROX_CONTRIBS,
+                             XGB_OUTPUT_INTERACTIONS, XGB_OUTPUT_LEAF}) {
       EXPECT_NE(predict(m, output, {0, 2}).values, predict(m, output).values);
       for (const Range range : {Range{2, 4}, Range{2, 0}}) {
         expect_refused({[&] { return predict(m, output, range); }},
@@ -262,24 +254,24 @@ TEST(XgbBoosterTest, OnlyValuesAndMarginsArePredictedInPlace) {
   }
 }
 
-TEST(XgbBoosterTest, AModelWithoutRoundsPredictsItsBaseScore) {
+TEST(XgbBoosterTest, AModelWithoutRoundsPredictsOnceTrainingStartsIt) {
   for (const std::string booster : {"gbtree", "dart"}) {
     const Model m(Kind{booster, 1, 0, {{"base_score", "0.25"}}});
-    // In place, dart returns what this leaves in the booster's buffer.
-    const Prediction shifted =
-        predict_dmatrix(m, Request{}.with_margin(m.margin));
-    EXPECT_EQ(shifted.values, m.margin);
-    if (booster == "dart") {
-      expect_refused(in_place_calls(m, {}),
-                     "invalid argument: a dart booster without rounds cannot "
-                     "predict in place");
-    } else {
-      for (const Prediction& p : predict_in_place(m, {})) {
-        EXPECT_EQ(p.values, std::vector<float>(8, 0.25f)) << xgb_last_error();
-      }
+    expect_refused(all_calls(m, {}), "Model is not yet initialized");
+    const Prediction training = predicted(1000, [&](auto... out) {
+      return xgb_booster_predict(m.booster, XGB_OUTPUT_VALUE, 0, 0, m.dtrain, 1,
+                                 out...);
+    });
+    EXPECT_EQ(training.values, std::vector<float>(8, 0.25f))
+        << xgb_last_error();
+    for (const Call& call : all_calls(m, {})) {
+      EXPECT_EQ(call().values, std::vector<float>(8, 0.25f))
+          << xgb_last_error();
     }
-    EXPECT_EQ(predict(m, XGB_OUTPUT_VALUE).values,
-              std::vector<float>(8, 0.25f));
+    for (const Prediction& p :
+         predict_in_place(m, Request{}.with_margin(m.margin))) {
+      EXPECT_EQ(p.values, m.margin) << xgb_last_error();
+    }
     const Prediction leaves = predict(m, XGB_OUTPUT_LEAF);
     EXPECT_EQ(leaves.rc, 0) << xgb_last_error();
     EXPECT_EQ(leaves.shape, (std::vector<std::uint64_t>{8, 0}));

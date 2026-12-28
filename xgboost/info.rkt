@@ -3,9 +3,9 @@
 #|review: ignore|#
 
 (define collection "xgboost")
-(define version "0.4")
-(define native-version "0.4")
-(define native-abi-versions '((1 "0.2") (2 "0.3") (3 "0.4")))
+(define version "0.5")
+(define native-version "0.5")
+(define native-abi-versions '((1 "0.2") (2 "0.3") (3 "0.4") (4 "0.5")))
 (define deps
   `(("base" #:version "9.0")
     ("datasets-core" #:version "0.4")

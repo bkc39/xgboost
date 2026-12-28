@@ -106,9 +106,8 @@ bool is_booster(BoosterHandle booster, const std::string& name) {
              .find("\"booster\":\"" + name + "\"") != std::string_view::npos;
 }
 
-// Returns the number of boosted rounds.  XGBoost follows a range past them out
-// of bounds, returns whatever its buffer holds for an empty one, and ignores
-// the bounds that a gblinear booster or an output does not support.
+// Returns the number of boosted rounds.  XGBoost predicts the base score for an
+// empty range, and ignores the bounds that a gblinear booster does not support.
 std::uint64_t check_rounds(BoosterHandle booster, int output, Rounds range) {
   int boosted = 0;
   xgbcompat::check(XGBoosterBoostedRounds(booster, &boosted),
@@ -161,7 +160,9 @@ std::string json_number(float value) {
 
 std::string dmatrix_config(BoosterHandle booster, int output, Rounds range,
                            bool training) {
-  if (output < XGB_OUTPUT_VALUE || output > XGB_OUTPUT_LEAF) {
+  constexpr int kApproxInteractions = 5;
+  if (output < XGB_OUTPUT_VALUE || output > XGB_OUTPUT_LEAF ||
+      output == kApproxInteractions) {
     xgbcompat::refuse("there is no output " + std::to_string(output));
   }
   check_rounds(booster, output, range);
@@ -175,12 +176,7 @@ std::string inplace_config(BoosterHandle booster, int output, Rounds range,
                       " needs a DMatrix; only values and margins are "
                       "predicted in place");
   }
-  if (check_rounds(booster, output, range) == 0 &&
-      is_booster(booster, "dart")) {
-    xgbcompat::refuse(
-        "a dart booster without rounds cannot predict in place; predict from "
-        "a DMatrix");
-  }
+  check_rounds(booster, output, range);
   return "{" + predict_config(output, range, false) +
          ",\"missing\":" + json_number(missing) + "}";
 }
@@ -193,9 +189,8 @@ struct FreeDMatrix {
 using OwnedDMatrix = std::unique_ptr<void, FreeDMatrix>;
 
 // XGBoost takes the base margin of an inplace prediction from a proxy DMatrix,
-// which is NULL without one.  Of dart, it adds the margin once per tree.
-OwnedDMatrix margin_proxy(BoosterHandle booster, BaseMargin base_margin,
-                          std::uint64_t nrow) {
+// which is NULL without one.
+OwnedDMatrix margin_proxy(BaseMargin base_margin, std::uint64_t nrow) {
   const auto [values, length] = base_margin;
   if (!values && length == 0) {
     return nullptr;
@@ -208,11 +203,6 @@ OwnedDMatrix margin_proxy(BoosterHandle booster, BaseMargin base_margin,
   }
   if (nrow == 0) {
     return nullptr;
-  }
-  if (is_booster(booster, "dart")) {
-    xgbcompat::refuse(
-        "a dart booster cannot predict in place with a base_margin; set it on "
-        "a DMatrix and predict from that");
   }
   const std::string margin =
       xgbcompat::array_interface("base_margin", values, {nrow, length / nrow});
@@ -247,8 +237,12 @@ int xgb_booster_refresh_predictions(xgb_booster_t handle, xgb_dmatrix_t dmat) {
   auto* const booster = static_cast<BoosterHandle>(handle);
   try {
     const std::uint64_t rounds = check_rounds(booster, XGB_OUTPUT_MARGIN, {});
-    // It keeps no predictions, and refuses a range that does not begin at 0.
-    if (is_booster(booster, "gblinear")) {
+    // A model without features has yet to be initialized, so it has predicted
+    // nothing, and cannot.  A gblinear booster keeps no predictions.
+    bst_ulong features = 0;
+    xgbcompat::check(XGBoosterGetNumFeature(booster, &features),
+                     "XGBoosterGetNumFeature");
+    if (features == 0 || is_booster(booster, "gblinear")) {
       return 0;
     }
     // The rounds after the last are none, and XGBoost keeps nothing for a range
@@ -306,8 +300,7 @@ int xgb_booster_predict_from_dense(xgb_booster_t handle, int output,
             xgbcompat::array_interface("values", values, {nrow, ncol});
         const std::string config = inplace_config(
             booster, output, {iteration_begin, iteration_end}, missing);
-        const auto proxy =
-            margin_proxy(booster, {base_margin, n_base_margin}, nrow);
+        const auto proxy = margin_proxy({base_margin, n_base_margin}, nrow);
         xgbcompat::check(XGBoosterPredictFromDense(
                              booster, array.c_str(), config.c_str(),
                              proxy.get(), &out.shape, &out.dim, &out.values),
@@ -337,7 +330,7 @@ int xgb_booster_predict_from_csr(
         const std::string config = inplace_config(
             booster, output, {iteration_begin, iteration_end}, missing);
         const auto proxy =
-            margin_proxy(booster, {base_margin, n_base_margin}, n_indptr - 1);
+            margin_proxy({base_margin, n_base_margin}, n_indptr - 1);
         xgbcompat::check(
             XGBoosterPredictFromCSR(
                 booster, arrays.indptr.c_str(), arrays.indices.c_str(),
@@ -361,8 +354,7 @@ int xgb_booster_predict_from_columnar(
       [&, booster = static_cast<BoosterHandle>(handle)](Prediction& out) {
         const std::string config = inplace_config(
             booster, output, {iteration_begin, iteration_end}, missing);
-        const auto proxy =
-            margin_proxy(booster, {base_margin, n_base_margin}, nrow);
+        const auto proxy = margin_proxy({base_margin, n_base_margin}, nrow);
         xgbcompat::check(XGBoosterPredictFromColumnar(
                              booster, values, config.c_str(), proxy.get(),
                              &out.shape, &out.dim, &out.values),

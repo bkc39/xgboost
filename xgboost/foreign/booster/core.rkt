@@ -4,6 +4,7 @@
 ;; shape queries, parameter setting, and the per-iteration update calls.
 
 (require ffi/vector
+         (only-in json jsexpr->string)
          "../error.rkt"
          "../raw/booster.rkt"
          "../structs.rkt"
@@ -22,6 +23,7 @@
          booster-boosted-rounds
          booster-num-feature
          booster-set-param!
+         booster-set-params!
          booster-update-one-iter!
          booster-train-one-iter!)
 
@@ -51,11 +53,24 @@
   (xgb-check who (xgb-booster-num-feature/raw h)))
 
 ;; A learning rate may change in every round, and to learn the widths again is slow.
+(define (rate? key)
+  (member key '("eta" "learning_rate")))
+
 (define (booster-set-param! h key value #:who [who 'booster-set-param!])
   (define (raw)
     (xgb-booster-set-param/raw h key value))
   (xgb-check who
-             (change-params! h raw #:outputs? (not (member key '("eta" "learning_rate"))))))
+             (change-params! h raw #:outputs? (not (rate? key)))))
+
+(define (booster-set-params! h params #:who [who 'booster-set-params!])
+  (define config
+    (jsexpr->string (hasheq 'params
+                            (for/list ([param (in-list params)])
+                              (list (car param) (cdr param))))))
+  (define (raw)
+    (xgb-booster-set-params/raw h config))
+  (xgb-check who
+             (change-params! h raw #:outputs? (not (andmap rate? (map car params))))))
 
 (define (booster-update-one-iter! h iter dtrain #:who [who 'booster-update-one-iter!])
   (define (raw)

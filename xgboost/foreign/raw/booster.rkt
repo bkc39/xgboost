@@ -23,6 +23,7 @@
          xgb-booster-boosted-rounds/raw
          xgb-booster-num-feature/raw
          xgb-booster-set-param/raw
+         xgb-booster-set-params/raw
          xgb-booster-update-one-iter/raw
          xgb-booster-train-one-iter/raw
          xgb-booster-refresh-predictions/raw
@@ -89,6 +90,10 @@
   (_fun _Booster _string/utf-8 _string/utf-8 -> _int)
   #:c-id xgb_booster_set_param)
 
+(define-xgb xgb-booster-set-params/raw
+  (_fun _Booster _string/utf-8 -> _int)
+  #:c-id xgb_booster_set_params)
+
 (define-xgb xgb-booster-update-one-iter/raw
   (_fun _Booster _int _DMatrix -> _int)
   #:c-id xgb_booster_update_one_iter)
@@ -125,7 +130,7 @@
     (u64vector-ref shape i)))
 
 (define _output
-  (_enum '(value margin contribs approx-contribs interactions approx-interactions leaf)))
+  (_enum '(value margin contribs approx-contribs interactions leaf = 6)))
 
 ;; Every predict function takes the booster, the output, the first round and the
 ;; one after the last, its `input`s, and the vector for the predictions. rc=2:

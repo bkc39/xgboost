@@ -17,16 +17,15 @@
 
 (struct binary (name machine needed rpaths versions leaks size) #:transparent)
 
-(define size-limit 20000000)
+(define size-limit 30000000)
 
 (define shim-rpaths
   (hash "x86_64-linux" '("$ORIGIN/xgboost/lib")
         "aarch64-linux" '("$ORIGIN/xgboost/lib")
-        "aarch64-macosx" '("@loader_path" "@loader_path/xgboost/lib")))
+        "aarch64-macosx" '("@loader_path/xgboost/lib")))
 
-;; Homebrew's libomp is upstream's own choice; the shim's rpath backs it up.
-(define upstream-rpaths
-  '("$ORIGIN/../../xgboost.libs" "$ORIGIN/." "/opt/homebrew/opt/libomp/lib" "@loader_path/"))
+;; Of libxgboost, and of conda-forge's libstdc++.
+(define upstream-rpaths '("$ORIGIN/../../xgboost_cpu.libs" "$ORIGIN/."))
 
 (define machines
   (hash "x86_64-linux" "Advanced Micro Devices X86-64"
@@ -38,8 +37,9 @@
     #rx"^ld-linux-(x86-64|aarch64)[.]so[.][0-9]$"
     #rx"^/usr/lib/lib(c[+][+][.]1|System[.]B)[.]dylib$"))
 
+;; Those of manylinux_2_28.
 (define version-limits
-  (hash "GLIBC" "2.17" "GLIBCXX" "3.4.19" "CXXABI" "1.3.7" "GCC" "4.8.0" "macOS" "12.0"))
+  (hash "GLIBC" "2.28" "GLIBCXX" "3.4.24" "CXXABI" "1.3.11" "GCC" "7.0.0" "macOS" "12.0"))
 
 (define (version->list version)
   (map string->number (string-split version ".")))
