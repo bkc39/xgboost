@@ -10,6 +10,7 @@ import sys
 import textwrap
 from dataclasses import dataclass, replace
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -933,6 +934,237 @@ def generate_categorical(case, version):
     ]
 
 
+@dataclass(frozen=True)
+class EstimatorCase:
+    name: str
+    estimator: type
+    params: dict
+    label: object
+    seed: int = 0
+    missing: float = 0.0
+    weighted: bool = False
+    eval_sets: int = 1
+    keeps_model: bool = False
+
+
+# No column is sampled: the standard library draws them, and each platform's in its own way.
+ESTIMATOR_CASES = [
+    EstimatorCase(
+        name="regressor",
+        estimator=xgb.XGBRegressor,
+        params={"n_estimators": 12, "max_depth": 2, "min_child_weight": 5.5},
+        label=regression_label,
+        seed=1,
+        missing=0.1,
+        weighted=True,
+    ),
+    EstimatorCase(
+        name="regressor-stopping",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 200,
+            "learning_rate": 0.4,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+            "early_stopping_rounds": 5,
+        },
+        label=regression_label,
+        weighted=True,
+        eval_sets=2,
+    ),
+    EstimatorCase(
+        name="regressor-sampled",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 12,
+            "learning_rate": 0.4,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+            "subsample": 0.5,
+            "random_state": 7,
+        },
+        label=regression_label,
+    ),
+    EstimatorCase(
+        name="regressor-linear",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 200,
+            "booster": "gblinear",
+            "early_stopping_rounds": 2,
+        },
+        label=regression_label,
+    ),
+    # At this rate every tree is dropped, whatever the platform's random numbers are.
+    EstimatorCase(
+        name="regressor-dart",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+            "booster": "dart",
+            "rate_drop": 1,
+        },
+        label=regression_label,
+    ),
+    EstimatorCase(
+        name="classifier-linear",
+        estimator=xgb.XGBClassifier,
+        params={
+            "n_estimators": 20,
+            "learning_rate": 1.0,
+            "booster": "gblinear",
+            "updater": "coord_descent",
+        },
+        label=class_label,
+        seed=8,
+    ),
+    EstimatorCase(
+        name="classifier-binary",
+        estimator=xgb.XGBClassifier,
+        params={
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 2,
+            "scale_pos_weight": 1.5,
+            "missing": -999.0,
+        },
+        label=binary_label,
+        missing=0.1,
+        keeps_model=True,
+    ),
+    EstimatorCase(
+        name="classifier-multiclass",
+        estimator=xgb.XGBClassifier,
+        params={
+            "n_estimators": 200,
+            "learning_rate": 0.4,
+            "max_depth": 2,
+            "min_child_weight": 3,
+            "gamma": 0.1,
+            "reg_alpha": 0.05,
+            "reg_lambda": 2.0,
+            "eval_metric": ["merror", "mlogloss"],
+            "early_stopping_rounds": 5,
+        },
+        label=class_label,
+    ),
+]
+
+
+def fit_recorded(model, x, y, **options):
+    """Fits, and returns the parameters and the rounds that the class gives to `train`."""
+    train, calls = xgb.sklearn.train, []
+
+    def recording(params, dtrain, num_boost_round, **others):
+        calls.append(
+            ({key: value for key, value in params.items() if value is not None}, num_boost_round)
+        )
+        return train(params, dtrain, num_boost_round, **others)
+
+    with mock.patch.object(xgb.sklearn, "train", recording):
+        model.fit(x, y, verbose=False, **options)
+    [(sent, rounds)] = calls
+    return sent, rounds
+
+
+def refuse_cancelling(booster):
+    """The importances are divided by the sum of the weights, which must not be only rounding."""
+    weights = np.array([*booster.get_score(importance_type="weight").values()])
+    if abs(weights.sum()) < 0.1 * np.abs(weights).sum():
+        raise Unsuitable("the weights cancel")
+
+
+def generate_estimator(case, version):
+    rng = np.random.default_rng(case.seed)
+    params = {**case.params, "n_jobs": 1}
+    marker = params.get("missing", np.nan)
+
+    def draw_marked(rows):
+        x, y, weight = draw(case, rng, rows)
+        return np.where(np.isnan(x), marker, x), y, weight
+
+    x, y, weight = draw_marked(TRAIN_ROWS)
+    evals = {f"validation_{i}": draw_marked(EVAL_ROWS) for i in range(case.eval_sets)}
+    model = case.estimator(**params)
+    sent, rounds = fit_recorded(
+        model,
+        x,
+        y,
+        sample_weight=weight,
+        eval_set=[(x, y) for x, y, _ in evals.values()],
+        sample_weight_eval_set=[w for _, _, w in evals.values()] if case.weighted else None,
+    )
+    booster = model.get_booster()
+
+    best = []
+    if "early_stopping_rounds" in params:
+        if not 0 < model.best_iteration < rounds - params["early_stopping_rounds"]:
+            raise Unsuitable(f"early stopping has nothing to find; best round {model.best_iteration}")
+        best = [("best-iteration", model.best_iteration)]
+    # The weights of gblinear follow smoothly from the data: it chooses no split.
+    if params.get("booster") == "gblinear":
+        refuse_cancelling(booster)
+    else:
+        without_marker = np.where(x == marker, np.nan, x)
+        refuse_fragile(sent, without_marker, y, weight, booster.num_boosted_rounds(), rng)
+
+    def outputs(name, predict):
+        sets = {"train": x, **{name: rows for name, (rows, _, _) in evals.items()}}
+        return (name, *((set_name, *predict(rows).tolist()) for set_name, rows in sets.items()))
+
+    classifies = isinstance(model, xgb.XGBClassifier)
+    return [
+        ("case", case.name),
+        ("xgboost", version),
+        ("estimator", case.estimator.__name__),
+        param_field(params),
+        ("sent", *param_field(sent)[1:]),
+        ("rounds", rounds),
+        data("train", x, y, weight),
+        ("evals", *(data(name, *drawn) for name, drawn in evals.items())),
+        outputs("predictions", model.predict),
+        *([outputs("probabilities", model.predict_proba)] if classifies else []),
+        ("history", *history(model.evals_result())),
+        *best,
+        ("importances", *model.feature_importances_.tolist()),
+        *([("model", booster.save_raw("json").decode())] if case.keeps_model else []),
+    ]
+
+
+def generate_estimator_defaults(version):
+    """What the classes give to `train` when they are given nothing."""
+    x = np.arange(12.0).reshape(6, 2)
+    fits = [
+        ("regressor", xgb.XGBRegressor, [0, 1, 2, 3, 4, 5]),
+        ("classifier-binary", xgb.XGBClassifier, [0, 1, 0, 1, 0, 1]),
+        ("classifier-multiclass", xgb.XGBClassifier, [0, 1, 2, 0, 1, 2]),
+    ]
+    results = [("xgboost", version)]
+    for name, estimator, labels in fits:
+        sent, rounds = fit_recorded(estimator(), x, np.array(labels))
+        results.append(
+            (name, ("labels", *labels), ("sent", *param_field(sent)[1:]), ("rounds", rounds))
+        )
+    return results
+
+
+def generate_multi_label(version):
+    """A classifier of two labels for each row, which each have a probability of their own."""
+    rng = np.random.default_rng(0)
+    x = rng.choice(LEVELS, (PREDICTION_TRAIN_ROWS, PREDICTION_COLUMNS))
+    model = xgb.XGBClassifier(n_estimators=2, max_depth=2, n_jobs=1).fit(x, two_labels(x, rng))
+    rows = rng.choice(LEVELS, (PREDICTION_ROWS, PREDICTION_COLUMNS))
+    return [
+        ("xgboost", version),
+        ("rows", *rows.tolist()),
+        ("predictions", *model.predict(rows).tolist()),
+        ("probabilities", *model.predict_proba(rows).tolist()),
+        ("model", model.get_booster().save_raw("json").decode()),
+    ]
+
+
 def atom(value):
     if value is None:
         return "auto"
@@ -983,6 +1215,7 @@ def main():
         (fixtures, CASES, generate),
         (fixtures / "predictions", PREDICTION_CASES, generate_prediction),
         (fixtures / "categorical", CATEGORICAL_CASES, generate_categorical),
+        (fixtures / "estimators", ESTIMATOR_CASES, generate_estimator),
     ]:
         directory.mkdir(parents=True, exist_ok=True)
         stale = {file.stem for file in directory.glob("*.rktd")} - {case.name for case in cases}
@@ -997,6 +1230,8 @@ def main():
     other = fixtures / "other"
     other.mkdir(exist_ok=True)
     save(other / "stopping.rktd", generate_stopping(version))
+    save(other / "estimator-defaults.rktd", generate_estimator_defaults(version))
+    save(other / "multi-label.rktd", generate_multi_label(version))
     try:
         ranking = generate_ranking(version)
     except Unsuitable as problem:

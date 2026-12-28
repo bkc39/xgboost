@@ -20,6 +20,7 @@
          check-same-metrics
          check-same-names
          eval-history->dataframe
+         evaluation-set-name
          log->history
          metric-fn-scores
          parse-scores
@@ -41,6 +42,10 @@
         (cons set
               (remove-duplicates (for/list ([part (in-list own)]) (without-set set part))
                                  #:key car)))))
+
+;; As Python's estimators name them.
+(define (evaluation-set-name i)
+  (format "validation_~a" i))
 
 (define (metric-fn-scores metric-fn predictions dm)
   (define result (metric-fn predictions dm))

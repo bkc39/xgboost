@@ -1,0 +1,99 @@
+#lang racket/base
+
+;; What a fit knows and XGBoost does not is saved with its model, in an attribute:
+;; {"classes":{"type":"string","values":["no","yes"]},"kind":"classifier",
+;;  "missing":"+nan.0","version":1}
+
+(require (only-in json jsexpr->string)
+         (only-in racket/match match)
+         (only-in racket/math nan?)
+         (only-in "booster.rkt" booster-attr booster-set-attr! read-attribute)
+         (only-in "classes.rkt" classes-kind classes? labels->classes)
+         (only-in "input.rkt" missing->flonum))
+
+(provide (struct-out estimator)
+         booster-estimator
+         check-marker
+         estimator-attribute
+         refuse-damaged
+         set-estimator!)
+
+;; kind: 'regressor or 'classifier; missing: a flonum; classes: a list, or #f for a
+;; regressor.
+(struct estimator (kind missing classes))
+
+(define estimator-attribute "xgboost-rkt:estimator")
+
+(define (classes->jsexpr classes)
+  (define kind (classes-kind classes))
+  (hasheq 'type (symbol->string kind)
+          'values (if (eq? kind 'symbol) (map symbol->string classes) classes)))
+
+(define (set-estimator! b own)
+  (define fields
+    (hasheq 'version 1
+            'kind (symbol->string (estimator-kind own))
+            'missing (number->string (estimator-missing own))))
+  (define classes (estimator-classes own))
+  (booster-set-attr! b
+                     estimator-attribute
+                     (jsexpr->string (if classes
+                                         (hash-set fields 'classes (classes->jsexpr classes))
+                                         fields)
+                                     #:encode 'all)))
+
+(define (read-classes value)
+  (define classes
+    (match value
+      [(hash* ['type "symbol"] ['values (list (? string? names) ...)]) (map string->symbol names)]
+      [(hash* ['type type] ['values (? classes? classes)])
+       #:when (equal? type (symbol->string (classes-kind classes)))
+       classes]
+      [_ #f]))
+  (and (classes? classes) (labels->classes classes)))
+
+(define (kind-fits? kind fields classes)
+  (match kind
+    ["classifier" (and classes #t)]
+    ["regressor" (not (hash-has-key? fields 'classes))]
+    [_ #f]))
+
+(define (parse-estimator fields)
+  (match fields
+    [(hash* ['version 1] ['kind (? string? kind)] ['missing (? string? marker)])
+     (define missing (string->number marker 10 'number-or-false 'decimal-as-inexact))
+     (define classes (read-classes (hash-ref fields 'classes #f)))
+     (and (flonum? missing)
+          (kind-fits? kind fields classes)
+          (estimator (string->symbol kind) missing classes))]
+    [_ #f]))
+
+(define (refuse-damaged who b)
+  (raise-arguments-error who
+                         "the model's estimator attribute is damaged"
+                         "attribute" (booster-attr b estimator-attribute)))
+
+(define (booster-estimator who b)
+  (define text (booster-attr b estimator-attribute))
+  (and text
+       (or (parse-estimator (read-attribute text))
+           (refuse-damaged who b))))
+
+(define (same-marker? a b)
+  (define x (missing->flonum a))
+  (define y (missing->flonum b))
+  (or (= x y) (and (nan? x) (nan? y))))
+
+;; What a fit has as missing is also missing where it predicts, so the training that
+;; continues its model cannot have another marker.
+(define (check-marker who b missing)
+  (define own (booster-estimator who b))
+  (unless (or (not own) (same-marker? (estimator-missing own) missing))
+    (raise-arguments-error
+     who
+     (string-append "#:missing is not the missing marker of the fit that #:from is the model of; "
+                    "give that one, or first remove the attribute from the model with "
+                    "booster-delete-attr!")
+     "#:missing" missing
+     "marker of the fit" (estimator-missing own)
+     "attribute" estimator-attribute)))

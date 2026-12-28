@@ -51,7 +51,8 @@
          "core/persist.rkt"
          "core/predict.rkt"
          "core/prediction-contracts.rkt"
-         "core/train.rkt")
+         "core/train.rkt"
+         "estimators.rkt")
 
 ;; In `->i`, an argument is named after its keyword: a violation then reads "in:
 ;; the #:labels argument of dmatrix".
@@ -185,8 +186,7 @@
          #:eta [|#:eta| any/c]
          #:max-depth [|#:max-depth| any/c]
          #:num-class [|#:num-class| any/c]
-         #:eval-metric [|#:eval-metric|
-                        (or/c #f metric-name/c (non-empty-listof metric-name/c))]
+         #:eval-metric [|#:eval-metric| eval-metric/c]
          #:early-stopping-rounds [early-stopping-rounds (or/c #f exact-positive-integer?)]
          #:maximize? [|#:maximize?| (or/c 'auto boolean?)]
          #:verbose-eval [|#:verbose-eval| (or/c boolean? exact-positive-integer?)]
@@ -387,6 +387,7 @@
   [booster-cache (-> booster? (listof dmatrix?))]
   [parse-eval-line (-> string? (hash/c string? real?))]
   [cuda-available? (-> boolean?)])
+ (all-from-out "estimators.rkt")
  dmatrix?
  booster?)
 

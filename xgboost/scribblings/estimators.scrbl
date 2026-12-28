@@ -1,0 +1,301 @@
+#lang scribble/manual
+
+@(require (for-label racket/base
+                     racket/contract
+                     "../main.rkt"))
+
+@title[#:tag "reference-estimators"]{Estimators}
+
+A regressor and a classifier in the manner of scikit-learn: a fit takes data and targets,
+and gives a result that predicts. The result holds a booster, for everything else in this
+reference.
+
+@section{Fits}
+
+@defproc[(xgb-regressor-fit [X data/c]
+                            [y row-values/c]
+                            [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+                            [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
+                            [#:missing missing real? +nan.0]
+                            [#:categorical categorical categorical/c #f]
+                            [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
+                            [#:sample-weight sample-weight row-values/c #f]
+                            [#:eval-set eval-set (listof (cons/c data/c row-values/c)) '()]
+                            [#:sample-weight-eval-set sample-weight-eval-set
+                                                      (or/c #f (listof row-values/c))
+                                                      #f]
+                            [#:eval-metric eval-metric
+                                           (or/c #f string? symbol?
+                                                 (non-empty-listof (or/c string? symbol?)))
+                                           #f]
+                            [#:early-stopping-rounds early-stopping-rounds
+                                                     (or/c #f exact-positive-integer?)
+                                                     #f]
+                            [#:verbose-eval verbose-eval (or/c boolean? exact-positive-integer?) #t]
+                            [#:n-estimators n-estimators exact-positive-integer? 100]
+                            [#:objective objective (or/c string? symbol?) "reg:squarederror"]
+                            [#:learning-rate learning-rate (or/c #f (>=/c 0)) #f]
+                            [#:max-depth max-depth (or/c #f exact-nonnegative-integer?) #f]
+                            [#:min-child-weight min-child-weight (or/c #f (>=/c 0)) #f]
+                            [#:gamma gamma (or/c #f (>=/c 0)) #f]
+                            [#:subsample subsample (or/c #f (real-in 0 1)) #f]
+                            [#:colsample-bytree colsample-bytree (or/c #f (real-in 0 1)) #f]
+                            [#:colsample-bynode colsample-bynode (or/c #f (real-in 0 1)) #f]
+                            [#:reg-alpha reg-alpha (or/c #f (>=/c 0)) #f]
+                            [#:reg-lambda reg-lambda (or/c #f (>=/c 0)) #f]
+                            [#:tree-method tree-method
+                                           (or/c #f "auto" "hist" "approx" "exact"
+                                                 'auto 'hist 'approx 'exact)
+                                           #f]
+                            [#:device device (or/c #f string? symbol?) #f]
+                            [#:n-jobs n-jobs (or/c #f -1 exact-nonnegative-integer?) #f]
+                            [#:random-state random-state (integer-in 0 2147483647) 0]
+                            [#:params params (or/c #f hash? (listof pair?)) #f])
+         xgb-regressor-result?]{
+Trains a regressor, as Python's @tt{XGBRegressor}. @racket[y] has one number per row, or is
+the name of a column of @racket[X]. Names such as @racketidfont{data/c} are those of
+@secref["reference-input"].
+
+@racketblock[
+(define fit
+  (xgb-regressor-fit houses "price"
+                     #:n-estimators 500
+                     #:learning-rate 0.1
+                     #:eval-set (list (cons other-houses "price"))
+                     #:early-stopping-rounds 20))
+(xgb-regressor-predict fit new-houses)]
+
+The arguments up to @racket[unseen-category] are those of @racket[train]. A column that
+@racket[y] or @racket[sample-weight] names is not a feature.
+
+An evaluation set is a pair of data and its targets. Its scores have the names
+@racket["validation_0"], @racket["validation_1"] and so on in
+@racket[booster-eval-history]. A table or DataFrame is read by the names of the features,
+and may have other columns. The weights of the sets are only those of
+@racket[sample-weight-eval-set], one entry for each set. Metrics, output and early stopping
+are as for @racket[train]: the last metric of the last set decides.
+
+A hyperparameter that is @racket[#f] has XGBoost's default. @racket[device] is
+@racket["cpu"], @racket["cuda"] or @racket["gpu"], the last two also with a number, as
+@racket["cuda:0"]. @racket[objective] is any but a ranking one, and but
+@racket["multi:softmax"] and @racket["multi:softprob"], which need the number of classes:
+@racket[xgb-classifier-fit] trains the second, and @racket[train] both.
+
+@racket[params] has any other parameter of XGBoost, by the name that XGBoost or this
+function has for it, with hyphens or underscores. A keyword wins over it, and it wins over
+the default of a keyword. A parameter that is there twice is an error, also by two names,
+such as @tt{eta} and @tt{learning_rate}. So is another argument of the fit, or of
+Python's classes, such as @tt{missing}.
+
+@racketblock[
+(xgb-regressor-fit X y #:max-depth 3 #:params '((max_leaves . 8) (grow_policy . "lossguide")))]}
+
+@defproc[(xgb-classifier-fit [X data/c]
+                             [y (or/c sequence? string? symbol?)]
+                             [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+                             [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
+                             [#:missing missing real? +nan.0]
+                             [#:categorical categorical categorical/c #f]
+                             [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
+                             [#:sample-weight sample-weight row-values/c #f]
+                             [#:eval-set eval-set (listof (cons/c data/c any/c)) '()]
+                             [#:sample-weight-eval-set sample-weight-eval-set
+                                                       (or/c #f (listof row-values/c))
+                                                       #f]
+                             [#:eval-metric eval-metric
+                                            (or/c #f string? symbol?
+                                                  (non-empty-listof (or/c string? symbol?)))
+                                            #f]
+                             [#:early-stopping-rounds early-stopping-rounds
+                                                      (or/c #f exact-positive-integer?)
+                                                      #f]
+                             [#:verbose-eval verbose-eval (or/c boolean? exact-positive-integer?) #t]
+                             [#:n-estimators n-estimators exact-positive-integer? 100]
+                             [#:learning-rate learning-rate (or/c #f (>=/c 0)) #f]
+                             [#:max-depth max-depth (or/c #f exact-nonnegative-integer?) #f]
+                             [#:min-child-weight min-child-weight (or/c #f (>=/c 0)) #f]
+                             [#:gamma gamma (or/c #f (>=/c 0)) #f]
+                             [#:subsample subsample (or/c #f (real-in 0 1)) #f]
+                             [#:colsample-bytree colsample-bytree (or/c #f (real-in 0 1)) #f]
+                             [#:colsample-bynode colsample-bynode (or/c #f (real-in 0 1)) #f]
+                             [#:reg-alpha reg-alpha (or/c #f (>=/c 0)) #f]
+                             [#:reg-lambda reg-lambda (or/c #f (>=/c 0)) #f]
+                             [#:scale-pos-weight scale-pos-weight (or/c #f (>=/c 0)) #f]
+                             [#:tree-method tree-method
+                                            (or/c #f "auto" "hist" "approx" "exact"
+                                                  'auto 'hist 'approx 'exact)
+                                            #f]
+                             [#:device device (or/c #f string? symbol?) #f]
+                             [#:n-jobs n-jobs (or/c #f -1 exact-nonnegative-integer?) #f]
+                             [#:random-state random-state (integer-in 0 2147483647) 0]
+                             [#:params params (or/c #f hash? (listof pair?)) #f])
+         xgb-classifier-result?]{
+Trains a classifier, as Python's @tt{XGBClassifier}. @racket[y] is a list, vector or Polars
+series with one label per row, or the name of a column of @racket[X]. The labels are exact
+integers, strings or symbols, all of one kind; those of a column of text are strings.
+
+@racketblock[
+(define fit
+  (xgb-classifier-fit X '("yes" "no" "no" "yes") #:max-depth 3))
+(xgb-classifier-predict fit X-test)]
+
+There must be at least two classes. Two train @racket["binary:logistic"], and more
+@racket["multi:softprob"]; @racket[train] has the other objectives. The labels of an
+evaluation set must be among those of @racket[y]. The other arguments are those of
+@racket[xgb-regressor-fit]. @racket[scale-pos-weight] is for two classes: the weight of the
+second.}
+
+@deftogether[(
+@defproc[(xgb-regressor-params [#:params params (or/c #f hash? (listof pair?)) #f]
+                               [#:<hyperparameter> hyperparameter any/c] ...)
+         (and/c hash-eq? immutable?)]
+@defproc[(xgb-classifier-params [#:params params (or/c #f hash? (listof pair?)) #f]
+                                [#:<hyperparameter> hyperparameter any/c] ...)
+         (and/c hash-eq? immutable?)])]{
+The hyperparameters of a fit with these arguments, by name. The keywords are those of the
+fit from @racket[#:n-estimators] on. The hash is for the @racket[#:params] of the fits, not
+for that of @racket[train] and @racket[cv]: XGBoost has no @racket[#f] for a default.
+
+@racketblock[
+(define params (xgb-regressor-params #:learning-rate 0.1 #:max-depth 3))
+(hash-ref params 'learning-rate)
+(xgb-regressor-fit X y #:params params #:max-depth 4)]}
+
+@section{Predictions}
+
+@defproc[(xgb-regressor-predict [result xgb-regressor-result?]
+                                [X data/c]
+                                [#:unseen-category unseen-category (or/c 'error 'missing) 'error])
+         list?]{
+Predicts for each row of @racket[X]: a flonum, or a list of them if the objective gives
+several. If training stopped early, only the rounds up to the best one are used.
+
+A table or DataFrame is read by the names of the model's features, in any order, and may
+have other columns. A flat vector needs no @racket[#:ncol]. What was missing for the fit is
+missing here.}
+
+@defproc[(xgb-classifier-predict [result xgb-classifier-result?]
+                                 [X data/c]
+                                 [#:unseen-category unseen-category (or/c 'error 'missing) 'error])
+         (listof (or/c exact-integer? string? symbol?))]{
+The label of the most probable class of each row, or of the first of equally probable ones.
+@racket[X] is as for @racket[xgb-regressor-predict].}
+
+@defproc[(xgb-classifier-predict-proba [result xgb-classifier-result?]
+                                       [X data/c]
+                                       [#:unseen-category unseen-category (or/c 'error 'missing)
+                                                          'error])
+         (listof (listof flonum?))]{
+The probability of each class for each row, in the order of
+@racket[xgb-classifier-result-classes]. Margins, contributions and leaves are given by
+@racket[predict] of the booster.}
+
+@section{Results}
+
+@deftogether[(
+@defproc[(xgb-regressor-result? [v any/c]) boolean?]
+@defproc[(xgb-classifier-result? [v any/c]) boolean?])]{
+Whether @racket[v] is a fit.}
+
+@deftogether[(
+@defproc[(xgb-regressor-result-booster [result xgb-regressor-result?]) booster?]
+@defproc[(xgb-classifier-result-booster [result xgb-classifier-result?]) booster?])]{
+The trained model itself. @racket[booster-best-iteration], @racket[booster-eval-history] and
+@racket[booster-categories], for example, read what it knows.}
+
+@defproc[(xgb-classifier-result-classes [result xgb-classifier-result?])
+         (listof (or/c exact-integer? string? symbol?))]{
+The labels, sorted, each once.}
+
+@deftogether[(
+@defproc[(xgb-regressor-result-n-features-in [result xgb-regressor-result?])
+         exact-positive-integer?]
+@defproc[(xgb-classifier-result-n-features-in [result xgb-classifier-result?])
+         exact-positive-integer?])]{
+The number of features.}
+
+@deftogether[(
+@defproc[(xgb-regressor-result-feature-importances [result xgb-regressor-result?])
+         (listof (or/c flonum? (listof flonum?)))]
+@defproc[(xgb-classifier-result-feature-importances [result xgb-classifier-result?])
+         (listof (or/c flonum? (listof flonum?)))])]{
+The share of each feature in the gain of all splits, in the order of the features, as
+Python's @tt{feature_importances_}. For a @tt{gblinear} model it is the share in the
+weights, with a list for each feature if there are more than two classes. The weights of
+several classes may have a sum near 0, by which they are divided: the shares then mean
+little, and differ from Python's.
+@racket[booster-feature-score] has other kinds of importance. It has no gain for
+@tt{multi_output_tree} trees, so neither do these.}
+
+@section[#:tag "reference-estimators-save"]{Save and Load}
+
+A result is saved as its booster. The classes and the missing marker are in the model's
+attribute @racket["xgboost-rkt:estimator"], which @racket[booster-set-attr!] does not set.
+A slice of the model has it too, and so has a model that @racket[train] continues.
+
+@racketblock[
+(save-model (xgb-classifier-result-booster fit) "iris.ubj")
+(define loaded (booster->xgb-classifier-result (load-model "iris.ubj")))]
+
+Python loads the file too, and predicts the same. Its classes are the integers from 0, and
+it needs @tt{missing=} again.
+
+To go on from a model with an attribute, @racket[train] needs data with the same
+@racket[#:missing], and labels that are the numbers of the classes, from 0. What was missing
+for a DMatrix is not known: there the attribute stays, and is wrong if the DMatrix had
+another marker. Nor does Python change the attribute: after
+@racketidfont{set_attr(**other.attributes())} the model has the classes and the marker of
+the other, and after more training there it keeps its own. Remove an attribute that is
+wrong; the classes are then the integers from 0, and NaN is missing:
+
+@racketblock[
+(booster-delete-attr! model "xgboost-rkt:estimator")]
+
+@defproc[(booster->xgb-classifier-result [b booster?]) xgb-classifier-result?]{
+The fit whose booster @racket[b] was. A model from @racket[train] or Python is a classifier
+if its objective is @racket["binary:logistic"], with one label for each row, or
+@racket["multi:softprob"]; its classes are the integers from 0, and only NaN is missing.}
+
+@defproc[(booster->xgb-regressor-result [b booster?]) xgb-regressor-result?]{
+The fit whose booster @racket[b] was. A model from @racket[train] or Python is a regressor
+unless its objective is a ranking one or a fit made it a classifier; only NaN is missing.}
+
+@section{Differences from Python}
+
+@tabular[#:style 'boxed #:column-properties '(left left) #:row-properties '(bottom-border ())
+ (list
+  (list @bold{Racket} @bold{Python 3.0.5})
+  (list "Labels are any integers, strings or symbols." "Labels are 0 to K-1.")
+  (list "Labels that are floats or booleans are an error." "They are read as integers.")
+  (list "An evaluation label that is not in the training data is an error."
+        "For two classes it is scored.")
+  (list "The objective of a classifier follows from its classes." "It may be any.")
+  (list "A regressor has no ranking objective." "It may have one.")
+  (list @elem{A regressor cannot train @racket["multi:softmax"] or
+              @racket["multi:softprob"].}
+        @elem{It can, with @tt{num_class}.})
+  (list @elem{@racket[#:params] may have @tt{eta} for @racket[#:learning-rate], and other
+              names of XGBoost; a parameter that is there twice is an error.}
+        "One of two names is ignored.")
+  (list @elem{@racket[#:n-estimators] is at least 1.} "It may be 0.")
+  (list @elem{@racket[#:random-state] is from 0 to 2147483647, and is 0 by default.}
+        @elem{Any integer, or @tt{None}, which is 0.})
+  (list "A table that is predicted may have more columns, in any order."
+        "It has the same columns, in the same order.")
+  (list "The missing marker is saved with the model." "It is not.")
+  (list @elem{@racket[#:missing], @racket[#:eval-metric] and
+              @racket[#:early-stopping-rounds] are arguments of the fit.}
+        "They are arguments of the class.")
+  (list @elem{@racket[#:missing] is for the columns of numbers only.}
+        @elem{A category is missing too if its code is equal to @tt{missing}.})
+  (list @elem{A model without a split has importances of 0, and so has a @tt{gblinear}
+              model whose weights sum to 0. Where the sum is near 0, it is that of
+              double precision.}
+        @elem{The second has its weights, undivided. The sum is that of single
+              precision, so the shares differ.})
+  (list "One target for each row." "Several.")
+  (list @elem{@racket[train] has callbacks, other models to go on from, and objectives
+              and metrics that are procedures; @racket[dmatrix] has base margins.
+              @racket[booster->xgb-regressor-result] makes a fit of such a model.}
+        @elem{They are arguments of the class or of @tt{fit}.})
+  (list "There is no score." @elem{@tt{score} is the accuracy or R@superscript{2}.}))]

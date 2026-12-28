@@ -120,7 +120,7 @@
       (define dtest (take-part data (fold-test fold)))
       (define b (foreign:booster-create (list dtrain dtest)))
       (adopt-features! s b dtrain #:new? #t)
-      (set-params! b pairs)
+      (set-params! 'cv b pairs)
       (define-values (update! fold-scores)
         (round-procedures 'cv b dtrain (list (cons "train" dtrain) (cons "test" dtest))
                           #:objective-fn objective-fn

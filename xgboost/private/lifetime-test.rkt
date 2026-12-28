@@ -3,15 +3,13 @@
 (module+ test
   (require "test-runtime.rkt" ;; noqa
            ffi/vector
-           (only-in racket/file display-to-file file->lines)
+           (only-in racket/file display-to-file)
            racket/list
-           (only-in racket/match match-define)
-           (only-in racket/string string-prefix? string-split)
            rackunit
            (prefix-in ffi: "../foreign.rkt")
            (only-in "../foreign/array-interface.rkt" pinned-buffer-count)
            "../main.rkt"
-           (only-in "../tests/fixtures.rkt" call-with-temporary-directory)
+           (only-in "../tests/fixtures.rkt" call-with-temporary-directory process-memory)
            "../tests/input-kinds.rkt")
 
   (define (force-gc!)
@@ -199,25 +197,18 @@
     (force-gc!)
     (check-equal? (pinned-buffer-count) baseline))
 
-  ;; In KiB.
-  (define (memory key)
-    (for/first ([line (in-list (file->lines "/proc/self/status"))]
-                #:when (string-prefix? line key))
-      (match-define (list* _ kib _) (string-split line))
-      (string->number kib)))
-
   (define (reset-peak-memory!)
     (and (file-exists? "/proc/self/clear_refs")
          (with-handlers ([exn:fail:filesystem? (lambda (_e) #f)])
            (display-to-file "5" "/proc/self/clear_refs" #:exists 'append)
-           (< (- (memory "VmHWM:") (memory "VmRSS:")) 4096))))
+           (< (- (process-memory "VmHWM:") (process-memory "VmRSS:")) 4096))))
 
   (define (peak-growth thunk)
     (force-gc!)
     (reset-peak-memory!)
-    (define before (memory "VmRSS:"))
+    (define before (process-memory "VmRSS:"))
     (thunk)
-    (- (memory "VmHWM:") before))
+    (- (process-memory "VmHWM:") before))
 
   (cond
     [(reset-peak-memory!)

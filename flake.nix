@@ -309,6 +309,7 @@
               (pkgs.python3.withPackages (ps: [
                 (pkgs.callPackage ./nix/python-xgboost.nix { })
                 ps.pandas
+                ps.scikit-learn
               ]))
             ];
             text = ''

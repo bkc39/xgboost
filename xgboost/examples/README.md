@@ -55,6 +55,8 @@ Racket counterpart of XGBoost's
 | `05-train-with-eval.rkt` | Scores of a held-out set each round, and early stopping | `demo/guide-python` (eval watchlist) |
 | `30-iris-polars.rkt` | Iris from a Polars DataFrame: labels and features by column name | [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) |
 | `33-categorical.rkt` | Text columns as categorical features: training, tables read by the model's categories, a new category | [Categorical Data](https://xgboost.readthedocs.io/en/stable/tutorials/categorical.html), `demo/guide-python/categorical.py` |
+| `34-classifier.rkt` | `xgb-classifier-fit` on labels of text: predictions, probabilities, save and load | `XGBClassifier`, [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) |
+| `35-regressor.rkt` | `xgb-regressor-fit` with an evaluation set, early stopping and importances | `XGBRegressor`, `demo/guide-python/sklearn_examples.py` |
 | `06-iris.rkt` | Batteries-included Iris classification (embedded CSV) | `demo/multiclass_classification` |
 
 ### Objectives (built-in and custom)
