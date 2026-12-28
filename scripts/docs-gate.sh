@@ -11,8 +11,8 @@ log=$(raco setup -j 2 --check-pkg-deps --pkgs xgboost 2>&1) || rc=$?
 echo "$log"
 [ "$rc" -eq 0 ] || { echo "raco setup exited $rc." >&2; exit 1; }
 
-# lp2 tags every example's `<*>` chunk "<*>:1"; nothing links to them.
-warnings=$(grep -vF "WARNING: collected information for key multiple times: '(elem (chunk \"<*>:1\"));" <<<"$log" \
+# lp2 tags the `<*>` chunks of every program alike; a link to one stays on its own page.
+warnings=$(grep -vE "WARNING: collected information for key multiple times: '\(elem \(chunk \"<\*>:[0-9]+\"\)\);" <<<"$log" \
              | grep -iE "multiple times|undefined tag|warning" || true)
 badlinks=$(grep -l 'class="badlink"' "$doc"/*.html || true)
 if [ -n "$warnings$badlinks" ]; then

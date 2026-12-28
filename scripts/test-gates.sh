@@ -68,19 +68,22 @@ expect pass resyntax-untouched-file-fixed-on-base resyntax_gate "$scratch/moved-
 
 review_gate() {
   local repo=$scratch/review-$1
-  mkdir -p "$repo/bin" "$repo/xgboost/examples"
-  printf '#lang racket/base\n' > "$repo/xgboost/examples/01-x.rkt"
+  mkdir -p "$repo/bin" "$repo/xgboost/${3%/*}"
+  printf '#lang racket/base\n' > "$repo/xgboost/$3"
   printf '#!/usr/bin/env bash\n%s\n' "$2" > "$repo/bin/raco-review"
   chmod +x "$repo/bin/raco-review"
   (cd "$repo" && PATH="$repo/bin:$PATH" bash "$gates/review-gate.sh")
 }
 
-expect fail review-killed review_gate killed 'exit 137'
-expect pass review-clean review_gate clean 'exit 0'
-expect pass review-run-example-only review_gate lp2 \
-  "echo \"\$1:3:9:warning:identifier 'run-example' is never used\"; exit 1"
-expect fail review-finding review_gate finding \
-  "echo \"\$1:3:9:warning:identifier 'y' is never used\"; exit 1"
+expect fail review-killed review_gate killed 'exit 137' examples/01-x.rkt
+expect pass review-clean review_gate clean 'exit 0' examples/01-x.rkt
+unused="echo \"\$1:3:9:warning:identifier 'y' is never used\"; exit 1"
+expect fail review-unused-in-program review_gate program "$unused" examples/01-x.rkt
+expect fail review-unused-in-companion review_gate companion "$unused" examples/test/01-x.rkt
+expect fail review-unused-in-library review_gate library "$unused" 01-x.rkt
+expect fail review-other-finding review_gate other \
+  "echo \"\$1:3:9:warning:identifier 'y' shadows an earlier binding\"; exit 1" \
+  examples/01-x.rkt
 
 expect pass release-scripts raco test "$gates/release/release-test.rkt"
 

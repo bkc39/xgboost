@@ -14,7 +14,7 @@ library. It trains regressors, classifiers, rankers and random forests on lists,
 tables of @racketmodname[datasets/core] and Polars DataFrames, and predicts with them.
 
 The @secref["user-guide"] begins with @secref["getting-started"]. The @secref["examples"]
-are complete programs. The @secref["reference"] covers @racketmodname[xgboost] and its
+has complete programs. The @secref["reference"] covers @racketmodname[xgboost] and its
 lower layers, @racketmodfont{xgboost/foreign} and @racketmodfont{xgboost/foreign/raw}.
 
 @bold{License.} This package is distributed under @bold{Apache-2.0}.
@@ -29,5 +29,5 @@ use of AI tools.
 @local-table-of-contents[]
 
 @include-section["guide.scrbl"]
-@include-section["examples.scrbl"]
+@include-section["cookbook.scrbl"]
 @include-section["reference.scrbl"]

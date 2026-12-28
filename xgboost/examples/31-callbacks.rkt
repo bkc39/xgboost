@@ -1,107 +1,91 @@
 #lang scribble/lp2
 
-@(require (for-label ffi/vector
+@(require (for-label datasets/core
+                     ffi/vector
                      racket/base
-                     racket/dict
                      racket/list
+                     threading
                      xgboost))
 
-@section[#:tag "ex-callbacks"]{Metrics, callbacks and continuing}
+@section[#:tag '("ex-callbacks" "ex-custom-objective")]{A loss of your own}
 
-XGBoost's own metrics do not always say what matters. This example scores each round
-by the share of predictions that are close enough, stops when half of them are, and
-then continues from that model until the share no longer grows.
+@margin-note{Source: @filepath{xgboost/examples/31-callbacks.rkt}}
 
-@chunk[<r31-require>
-(require ffi/vector
-         racket/dict
-         racket/list
-         xgboost)]
-
-@chunk[<r31-provide>
-(provide run-example)]
-
-@bold{The data.} Prices that grow with the area and fall with the distance, plus a
-disturbance; every fourth house is held out:
-
-@chunk[<r31-data>
-  (define (area i)
-    (+ 40.0 (modulo (* i 37) 90)))
-  (define (distance i)
-    (/ (modulo (* i 23) 40) 4.0))
-  (define (price i)
-    (define disturbance (- (modulo (* i 17) 11) 5.0))
-    (+ (* 2.0 (area i)) (* -6.0 (distance i)) disturbance))
-  (define (houses->dmatrix houses)
-    (dmatrix (map (lambda (i) (list (area i) (distance i))) houses)
-             #:labels (map price houses)
-             #:feature-names '("area" "distance")))
-  (define-values (held-out others)
-    (partition (lambda (i) (zero? (modulo i 4))) (range 160)))
-  (define dtrain (houses->dmatrix others))
-  (define dvalid (houses->dmatrix held-out))]
-
-@bold{The metric.} A metric function gets the predictions and the DMatrix, and returns
-a name and a number:
-
-@chunk[<r31-metric>
-  (define (share-within-10 predictions data)
-    (define close
-      (count (lambda (prediction label) (< (abs (- prediction label)) 10.0))
-             (f32vector->list predictions)
-             (dmatrix-label data)))
-    (cons "within-10" (/ close (dmatrix-rows data))))]
-
-@bold{Your own callback.} A procedure called after each round gets the model, the round
-and its scores. Training stops when it returns @racket[#t]:
-
-@chunk[<r31-callback>
-  (define (half-are-close? _model _round scores)
-    (>= (dict-ref (dict-ref scores "valid") "within-10") 0.5))]
-
-@bold{Training.} The limit of 300 rounds is never reached:
-
-@chunk[<r31-train>
-  (define evals (list (cons "valid" dvalid)))
-  (define first-model
-    (train dtrain
-           #:rounds 300
-           #:evals evals
-           #:params '((max_depth . 3) (verbosity . 0))
-           #:metric-fn share-within-10
-           #:callbacks (list (training-callback #:after-iteration half-are-close?))
-           #:verbose-eval #f))]
-
-@bold{Continuing.} The new rounds are added to those of @racket[first-model], which
-does not change. Each learns a little less than the one before. More is better here,
-which the metric's name cannot tell, and the model that @racket[train] returns has the
-rounds up to the best only:
-
-@chunk[<r31-continue>
-  (define best-model
-    (train dtrain
-           #:from first-model
-           #:rounds 300
-           #:evals evals
-           #:metric-fn share-within-10
-           #:callbacks
-           (list (learning-rate-scheduler (lambda (round) (* 0.3 (expt 0.95 round))))
-                 (early-stopping #:rounds 10 #:maximize? #t #:save-best? #t))
-           #:verbose-eval #f))]
-
-The harness @filepath{test/31-callbacks.rkt} prints the rounds and the share of both
-models.
-
-@chunk[<r31-run>
-(define (run-example)
-  <r31-data>
-  <r31-metric>
-  <r31-callback>
-  <r31-train>
-  <r31-continue>
-  (values first-model best-model))]
+Sometimes a prediction that is too low costs more than one that is too high. This program
+trains on such a cost, for the patients of @secref["ex-regressor"]. Of every four patients, one
+is for the test and one for the evaluation set:
 
 @chunk[<*>
-  <r31-require>
-  <r31-provide>
-  <r31-run>]
+(require datasets/core
+         ffi/vector
+         racket/list
+         threading
+         xgboost)
+
+(provide by-cost by-square shortfalls test-cost)
+
+(define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
+(define (part . places)
+  (dmatrix-slice patients
+                 (filter (lambda (row) (memv (modulo row 4) places))
+                         (range (dmatrix-rows patients)))))
+(define dtest (part 0))
+(define dvalid (part 1))
+(define dtrain (part 2 3))]
+
+The square of an error counts nine times if the prediction is too low. The objective returns
+the derivatives of half that cost, and the metric is the mean cost:
+
+@chunk[<*>
+(define (weight error)
+  (if (negative? error) 9.0 1.0))
+(define (errors scores dm)
+  (map - (f32vector->list scores) (dmatrix-label dm)))
+
+(define (cost-derivatives scores dm)
+  (define es (errors scores dm))
+  (define weights (map weight es))
+  (values (map * weights es) weights))
+
+(define (mean values)
+  (/ (apply + values) (length values)))
+(define (cost scores dm)
+  (define es (errors scores dm))
+  (cons "cost" (mean (map * (map weight es) es es))))]
+
+The callback stops the training by that metric and keeps the rounds up to the best. The
+second model has the same metric, but learns by the plain squared error:
+
+@chunk[<*>
+(define (train-with objective)
+  (train dtrain
+         #:rounds 1000
+         #:max-depth 1
+         #:eta 0.05
+         #:objective-fn objective
+         #:metric-fn cost
+         #:evals (list (cons "valid" dvalid))
+         #:callbacks
+         (list (early-stopping #:rounds 20 #:metric-name "cost" #:save-best? #t))
+         #:verbose-eval #f))
+
+(define by-cost (train-with cost-derivatives))
+(define by-square (train-with #f))]
+
+The first model has the lower cost for the test patients, and predicts too little for fewer of
+them:
+
+@chunk[<*>
+(define (test-cost model)
+  (~> (predict model dtest #:as 'f32vector) (cost dtest) cdr))
+(define (shortfalls model)
+  (count < (predict model dtest) (dmatrix-label dtest)))
+
+(define (report objective model)
+  (printf "trained on the ~a: cost ~a, too low for ~a patients\n"
+          objective
+          (test-cost model)
+          (shortfalls model)))
+
+(report "cost" by-cost)
+(report "squared error" by-square)]

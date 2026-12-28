@@ -102,6 +102,7 @@
        (check-equal? (ev '(booster-attr (model-bytes->booster (booster->model-bytes model))
                                         "trained-on"))
                      "diabetes")
+       (check-true (ev '(equal? (predict restored patients) (predict model patients))))
        (ev '(define own-gains
               (booster-feature-score (xgb-regressor-result-booster fit) #:importance-type "gain")))
        (ev '(define gain-by-name

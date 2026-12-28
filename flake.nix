@@ -241,11 +241,6 @@
               runHook preCheck
               ${capOpenMP}
               raco test ./xgboost/
-              # Each xgboost/examples/NN-name.rkt is a literate scribble/lp2
-              # program; its runner + RackUnit checks live in
-              # xgboost/examples/test/NN-name.rkt.
-              # The CUDA harnesses self-skip when no GPU is available.
-              raco test xgboost/examples/test/
               runHook postCheck
             '';
 
@@ -476,7 +471,7 @@
                   --name xgboost "$PWD/xgboost"
                 raco setup -j 2 --no-docs --pkgs xgboost
                 touch "$deps_stamp"
-                echo "Done. Run: racket xgboost/examples/24-cuda-regression.rkt"
+                echo "Done. Run: raco test xgboost/examples/test/24-cuda-regression.rkt"
               fi
             '';
           };

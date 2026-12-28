@@ -1,39 +1,13 @@
 #lang racket/base
 
-;; Runner + tests for the literate example ../32-cross-validation.rkt.
-;; The example is a #lang scribble/lp2 program; main/test live here and require
-;; its `run-example` provide (lp2 submodules can't see chunk-level bindings).
-
-(require (only-in polars tail)
-         (only-in racket/dict dict-ref dict-values in-dict)
-         (only-in racket/list append* last range)
-         (only-in threading ~>)
-         xgboost
-         "../32-cross-validation.rkt")
-
-(module+ main
-  (define-values (results best model) (run-example))
-  (for ([(depth result) (in-dict results)])
-    (printf "depth ~a: rmse ~a after ~a rounds\n"
-            depth
-            (~> result cv-result-best-score (real->decimal-string 2))
-            (add1 (cv-result-best-iteration result))))
-  (~> best cv-result->dataframe (tail 5) println)
-  (printf "the model has ~a rounds\n" (booster-boosted-rounds model)))
-
 (module+ test
-  (require rackunit)
-  (define-values (results best model) (run-example))
-  (define folds (cv-result-folds (cdar results)))
-  (check-equal? (map length folds) '(89 89 88 88 88))
-  (check-equal? (sort (append* folds) <) (range 442))
-  (for ([(depth result) (in-dict results)])
-    (define scores (dict-ref (cv-result-scores result) "test-rmse-mean"))
-    (check-equal? (cv-result-folds result) folds)
-    (check-equal? (length scores) (add1 (cv-result-best-iteration result)))
-    (check-equal? (last scores) (cv-result-best-score result))
-    (check-equal? (apply min scores) (cv-result-best-score result))
-    (check-true (< (last scores) 70.0) (format "depth ~a" depth)))
-  (check-equal? (cv-result-best-score best)
-                (apply min (map cv-result-best-score (dict-values results))))
+  (require racket/dict
+           rackunit
+           xgboost
+           "../32-cross-validation.rkt")
+
+  (define deepest (cv-result-best-score (dict-ref results 6)))
+  (for ([(tried scores) (in-dict results)] #:unless (= tried 6))
+    (check < (+ (cv-result-best-score scores) 1) deepest))
+  (check-not-equal? depth 6)
   (check-equal? (booster-boosted-rounds model) (add1 (cv-result-best-iteration best))))

@@ -109,6 +109,6 @@ round, so the loaded fit predicts the same:
 ]
 
 @secref["choosing"] says when to use @racket[train] and @racket[cv] instead of a fit. The
-@secref["examples"] are complete programs, one for each kind of task.
+@secref["examples"] has a complete program for each kind of task.
 
 @(close-xgboost-eval ev)

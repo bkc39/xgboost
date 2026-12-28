@@ -14,7 +14,7 @@ set -euo pipefail
 # the catalog can fail while our regular checks stay green. This script closes
 # that gap: run it to catch stderr/timeout regressions before the catalog does.
 #
-# The literate examples now ship inside the package (xgboost/examples/), so the
+# The programs of the cookbook ship inside the package (xgboost/examples/), so the
 # `--package xgboost` run below also exercises xgboost/examples/test/. Before the
 # tests we render the manual from a package-only copy of xgboost/ — the same view
 # the catalog builds (source=...?path=xgboost) — so a doc @lp-include that escapes

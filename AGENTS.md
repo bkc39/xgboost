@@ -54,10 +54,7 @@ cmake --build cpp/build
 ctest --test-dir cpp/build --output-on-failure
 
 raco test xgboost/
-# Each xgboost/examples/NN-name.rkt is a literate scribble/lp2 program; its
-# runner + RackUnit checks live in xgboost/examples/test/NN-name.rkt (CUDA
-# self-skips on CPU).
-raco test xgboost/examples/test/
+raco test xgboost/examples/test/   # the programs of the cookbook alone
 racket -l xgboost
 ```
 
@@ -75,9 +72,7 @@ scripts/review-gate.sh                                # raco review over xgboost
 Note: `raco review` does not expand macros, so the pure re-export facades
 (`main.rkt`, `foreign.rkt`, `foreign/raw.rkt`) and `info.rkt` carry a
 `#|review: ignore|#` directive — every `contract-out` re-export would
-otherwise be misreported as "provided but not defined". In the literate
-examples it reads each chunk apart, so `scripts/review-gate.sh` drops the
-`run-example` "never used" finding there and nothing else.
+otherwise be misreported as "provided but not defined".
 
 The `Nix checks` workflow runs `resyntax analyze` as a CI gate (the
 `resyntax` job): a pull request fails if Resyntax reports any suggestion, so
@@ -86,11 +81,8 @@ run `resyntax fix` before pushing.
 `scripts/install-checkout.sh` installs the checkout without Nix, with a native
 package built from it (see "Native packages").
 
-The default `nix build` runs both `raco test ./xgboost/` and the example
-harnesses under `xgboost/examples/test/` (every `xgboost/examples/NN-name.rkt`
-is a literate `scribble/lp2` program; its runner and RackUnit checks live in the
-matching `xgboost/examples/test/NN-name.rkt`). The CUDA harnesses self-skip on
-CPU-only builds.
+The default `nix build` runs `raco test ./xgboost/`, which tests the programs of the
+cookbook too, except the one for the GPU.
 
 To force re-provisioning of the dev-shell Racket user scope, remove `.racket-user/`.
 
@@ -153,12 +145,11 @@ build gives the wheel's numbers exactly. Another platform may round otherwise: i
 regression prediction changed by up to 6.0e-7, a probability by 1.2e-7 and a score
 by 7.4e-8. A larger difference is not rounding: find it, do not widen the tolerance.
 
-### CUDA examples (requires physical NVIDIA GPU)
+### The CUDA program (requires a physical NVIDIA GPU)
 
 ```bash
 nix develop .#cuda
-racket xgboost/examples/test/24-cuda-regression.rkt
-racket xgboost/examples/test/25-cuda-classification.rkt
+raco test xgboost/examples/test/24-cuda-regression.rkt
 ```
 
 ## Architecture
@@ -228,12 +219,16 @@ in sub-collection modules (target ≤ 500 lines/file).
   `setup-cuda!`.
 - `xgboost/private/cuda-*.rkt`, `cuda-wheel.rktd`, `xgboost/fetch-cuda.rkt` - the
   CUDA library; see "The CUDA library" below.
-- `xgboost/examples/NN-name.rkt` - literate `scribble/lp2` programs woven into
-  the Examples chapter; each exports a `run-example` thunk and does no top-level
-  work. The runner (`module+ main`) and RackUnit checks (`module+ test`) live in
-  the companion `xgboost/examples/test/NN-name.rkt` (lp2 submodules can't see
-  chunk-level bindings). `xgboost/examples/test/info.rkt` carries the per-test
-  timeouts.
+- `xgboost/examples/NN-name.rkt` - literate `scribble/lp2` programs, the pages of the
+  Modeling Cookbook. Each is a plain program: it trains when it runs, prints the few
+  results that the page is about, each with a label, and provides the names that
+  `xgboost/examples/test/NN-name.rkt` checks. That test holds the results which the page
+  states of its model, with a margin for other platforms; what the page says of the library
+  in general is tested in `xgboost/tests/`.
+  It requires `xgboost`, as the program does, and not `../../main.rkt`: the Nix checks test
+  the checkout with an installed copy, whose structs are other ones.
+  `xgboost/info.rkt` keeps `raco test` from the programs themselves, and
+  `xgboost/examples/test/info.rkt` has the time limits and omits the CUDA program.
 - `xgboost/scribblings/guide/` - the chapters of the user guide. Their examples run
   when the manual is built, in the evaluator of `scribblings/utils.rkt`: it starts
   empty, so a chapter shows every `require`, and in a new directory. A native library
@@ -277,13 +272,11 @@ XGBoost, to try a change in `cpp/` on a GPU before a release:
 ```bash
 nix develop .#cuda
 
-# Run CUDA examples (requires a physical NVIDIA GPU)
-racket xgboost/examples/test/24-cuda-regression.rkt
-racket xgboost/examples/test/25-cuda-classification.rkt
+raco test xgboost/examples/test/24-cuda-regression.rkt
 ```
 
-The examples skip where `cuda-available?` is `#f`, that is, on a CPU build. They
-are NOT in the default `nix build` test suite.
+The test skips where `cuda-available?` is `#f`, that is, on a CPU build. It is not in
+the default test suite.
 
 ## Native packages
 

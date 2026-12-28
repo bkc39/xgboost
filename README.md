@@ -21,8 +21,8 @@ The [manual](https://docs.racket-lang.org/xgboost/) has
 
 - [Getting Started](https://docs.racket-lang.org/xgboost/getting-started.html),
   the first chapter of the user guide,
-- [complete programs](https://docs.racket-lang.org/xgboost/examples.html), one for
-  each kind of task,
+- the [Modeling Cookbook](https://docs.racket-lang.org/xgboost/examples.html), a
+  complete program for each kind of task,
 - the [reference](https://docs.racket-lang.org/xgboost/reference.html),
 - [Changes since 0.3](https://docs.racket-lang.org/xgboost/changes-since-0_3.html).
 
