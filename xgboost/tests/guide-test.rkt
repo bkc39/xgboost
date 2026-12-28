@@ -3,6 +3,7 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
+           (only-in racket/list second)
            rackunit
            "chapter.rkt")
 
@@ -55,6 +56,20 @@
      #:errors '(#rx"#:labels has a missing value" #rx"Guest")
      (lambda (ev)
        (check-equal? (ev '(dataset-table-row-count air)) 153)
+       (define by-list (ev '(dmatrix->list by-list)))
+       (check-equal? (length by-list) 153)
+       (check-equal? (ev '(dmatrix->list by-number)) by-list)
+       (check-equal? (ev '(dmatrix->list by-vector)) by-list)
+       (check-equal? (ev '(dmatrix-label by-frame)) (map second by-list))
+       (define table-days
+         (ev '(dmatrix->list
+               (dmatrix-slice (dmatrix air #:columns '("ozone" "solar-r" "wind")) '(3 4 5)))))
+       (check-equal? (ev '(dmatrix->list by-row)) table-days)
+       (check-equal? (ev '(dmatrix->list by-column)) table-days)
+       (check-equal? (ev '(dmatrix->list from-file))
+                     (ev '(dmatrix->list
+                           (dmatrix-slice (dmatrix air #:columns '("wind" "temp")) '(0 1)))))
+       (check-equal? (ev '(dmatrix->list (dmatrix coded #:missing -1))) (ev 'sun))
        (check-equal? (ev '(count (lambda (row) (nan? (first row))) sun)) 7)
        (check-equal? (ev '(dmatrix-rows dtrain)) (- 153 37))
        (check-equal? (ev '(dmatrix-label (uri->dmatrix "ozone.dmatrix")))
