@@ -945,6 +945,13 @@ class EstimatorCase:
     weighted: bool = False
     eval_sets: int = 1
     keeps_model: bool = False
+    # How the fit is told the queries of the rows: "qid" or "group".
+    queries: str | None = None
+
+
+def grade_label(x, rng):
+    signal = 2 * x[:, 0] + x[:, 1] * x[:, 2] + rng.normal(0, 0.5, len(x))
+    return np.digitize(np.nan_to_num(signal), [-1, 0.5, 2])
 
 
 # No column is sampled: the standard library draws them, and each platform's in its own way.
@@ -1050,6 +1057,83 @@ ESTIMATOR_CASES = [
         },
         label=class_label,
     ),
+    EstimatorCase(
+        name="ranker-ndcg",
+        estimator=xgb.XGBRanker,
+        params={
+            "n_estimators": 200,
+            "learning_rate": 0.1,
+            "max_depth": 2,
+            "min_child_weight": 0.5,
+            "early_stopping_rounds": 5,
+        },
+        label=grade_label,
+        seed=2,
+        queries="qid",
+    ),
+    EstimatorCase(
+        name="ranker-map",
+        estimator=xgb.XGBRanker,
+        params={
+            "objective": "rank:map",
+            "n_estimators": 8,
+            "max_depth": 2,
+            "min_child_weight": 0.5,
+        },
+        label=binary_label,
+        queries="group",
+        eval_sets=2,
+    ),
+    EstimatorCase(
+        name="ranker-pairwise",
+        estimator=xgb.XGBRanker,
+        params={
+            "objective": "rank:pairwise",
+            "n_estimators": 8,
+            "max_depth": 2,
+            "min_child_weight": 0.5,
+            "eval_metric": ["ndcg@3", "ndcg"],
+        },
+        label=grade_label,
+        missing=0.1,
+        weighted=True,
+        queries="qid",
+    ),
+    EstimatorCase(
+        name="forest-regressor",
+        estimator=xgb.XGBRFRegressor,
+        params={
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+            "colsample_bynode": 1.0,
+        },
+        label=regression_label,
+    ),
+    EstimatorCase(
+        name="forest-binary",
+        estimator=xgb.XGBRFClassifier,
+        params={
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 2,
+            "colsample_bynode": 1.0,
+        },
+        label=binary_label,
+        weighted=True,
+    ),
+    EstimatorCase(
+        name="forest-multiclass",
+        estimator=xgb.XGBRFClassifier,
+        params={
+            "n_estimators": 8,
+            "max_depth": 2,
+            "min_child_weight": 3,
+            "colsample_bynode": 1.0,
+            "random_state": 7,
+        },
+        label=class_label,
+    ),
 ]
 
 
@@ -1076,6 +1160,23 @@ def refuse_cancelling(booster):
         raise Unsuitable("the weights cancel")
 
 
+def draw_queries(case, rng, rows):
+    """The sizes of the queries of the rows, and the weights of the queries."""
+    if case.queries is None:
+        return None, None
+    sizes = []
+    while sum(sizes) < rows:
+        sizes.append(min(int(rng.integers(*QUERY_ROWS, endpoint=True)), rows - sum(sizes)))
+    weights = rng.choice([0.5, 1.0, 2.0], len(sizes)) if case.weighted else None
+    return sizes, weights
+
+
+def query_values(case, sizes):
+    if case.queries == "group":
+        return sizes
+    return np.repeat(np.arange(len(sizes)), sizes)
+
+
 def generate_estimator(case, version):
     rng = np.random.default_rng(case.seed)
     params = {**case.params, "n_jobs": 1}
@@ -1083,18 +1184,28 @@ def generate_estimator(case, version):
 
     def draw_marked(rows):
         x, y, weight = draw(case, rng, rows)
-        return np.where(np.isnan(x), marker, x), y, weight
+        sizes, query_weight = draw_queries(case, rng, rows)
+        if sizes is not None:
+            weight = query_weight
+        return np.where(np.isnan(x), marker, x), y, weight, sizes
 
-    x, y, weight = draw_marked(TRAIN_ROWS)
+    x, y, weight, sizes = draw_marked(TRAIN_ROWS)
     evals = {f"validation_{i}": draw_marked(EVAL_ROWS) for i in range(case.eval_sets)}
     model = case.estimator(**params)
+    queries = {}
+    if case.queries is not None:
+        queries = {
+            case.queries: query_values(case, sizes),
+            f"eval_{case.queries}": [query_values(case, s) for *_, s in evals.values()],
+        }
     sent, rounds = fit_recorded(
         model,
         x,
         y,
         sample_weight=weight,
-        eval_set=[(x, y) for x, y, _ in evals.values()],
-        sample_weight_eval_set=[w for _, _, w in evals.values()] if case.weighted else None,
+        eval_set=[(x, y) for x, y, _, _ in evals.values()],
+        sample_weight_eval_set=[w for _, _, w, _ in evals.values()] if case.weighted else None,
+        **queries,
     )
     booster = model.get_booster()
 
@@ -1108,11 +1219,16 @@ def generate_estimator(case, version):
         refuse_cancelling(booster)
     else:
         without_marker = np.where(x == marker, np.nan, x)
-        refuse_fragile(sent, without_marker, y, weight, booster.num_boosted_rounds(), rng)
+        rounds_run = booster.num_boosted_rounds()
+        refuse_fragile(sent, without_marker, y, weight, rounds_run, rng, sizes=sizes)
 
     def outputs(name, predict):
-        sets = {"train": x, **{name: rows for name, (rows, _, _) in evals.items()}}
+        sets = {"train": x, **{name: rows for name, (rows, *_) in evals.items()}}
         return (name, *((set_name, *predict(rows).tolist()) for set_name, rows in sets.items()))
+
+    def estimator_data(name, x, y, weight, sizes):
+        queries = [] if sizes is None else [(case.queries, *map(int, query_values(case, sizes)))]
+        return (*data(name, x, y, weight), *queries)
 
     classifies = isinstance(model, xgb.XGBClassifier)
     return [
@@ -1122,8 +1238,8 @@ def generate_estimator(case, version):
         param_field(params),
         ("sent", *param_field(sent)[1:]),
         ("rounds", rounds),
-        data("train", x, y, weight),
-        ("evals", *(data(name, *drawn) for name, drawn in evals.items())),
+        estimator_data("train", x, y, weight, sizes),
+        ("evals", *(estimator_data(name, *drawn) for name, drawn in evals.items())),
         outputs("predictions", model.predict),
         *([outputs("probabilities", model.predict_proba)] if classifies else []),
         ("history", *history(model.evals_result())),
@@ -1140,10 +1256,15 @@ def generate_estimator_defaults(version):
         ("regressor", xgb.XGBRegressor, [0, 1, 2, 3, 4, 5]),
         ("classifier-binary", xgb.XGBClassifier, [0, 1, 0, 1, 0, 1]),
         ("classifier-multiclass", xgb.XGBClassifier, [0, 1, 2, 0, 1, 2]),
+        ("ranker", xgb.XGBRanker, [0, 1, 2, 0, 1, 2]),
+        ("forest-regressor", xgb.XGBRFRegressor, [0, 1, 2, 3, 4, 5]),
+        ("forest-binary", xgb.XGBRFClassifier, [0, 1, 0, 1, 0, 1]),
+        ("forest-multiclass", xgb.XGBRFClassifier, [0, 1, 2, 0, 1, 2]),
     ]
     results = [("xgboost", version)]
     for name, estimator, labels in fits:
-        sent, rounds = fit_recorded(estimator(), x, np.array(labels))
+        queries = {"group": [3, 3]} if estimator is xgb.XGBRanker else {}
+        sent, rounds = fit_recorded(estimator(), x, np.array(labels), **queries)
         results.append(
             (name, ("labels", *labels), ("sent", *param_field(sent)[1:]), ("rounds", rounds))
         )

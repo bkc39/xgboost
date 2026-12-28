@@ -37,6 +37,8 @@
     ("33-categorical.rkt" 300)
     ("34-classifier.rkt" 300)
     ("35-regressor.rkt" 300)
+    ("36-ranker.rkt" 300)
+    ("37-random-forest.rkt" 300)
     ("07-robust-regression.rkt" 300)
     ("08-quantile-regression.rkt" 300)
     ("09-poisson-bikes.rkt" 300)

@@ -3,6 +3,7 @@
 @(require (for-label ffi/vector
                      racket/base
                      racket/contract
+                     racket/list
                      "../../main.rkt"))
 
 @title[#:tag "ranking"]{Learning to Rank}
@@ -82,3 +83,26 @@ To measure quality, compute a ranking metric such as nDCG per query and average
 across queries. The @secref["ex-learning-to-rank"] example is a fully worked
 version — synthesizing graded-relevance queries, training @racket["rank:ndcg"],
 and asserting a high held-out nDCG.
+
+@section{A ranker from a table}
+
+@racket[xgb-ranker-fit] does all this from a table that has the relevance and the query of
+each row as columns:
+
+@racketblock[
+(define fit
+  (xgb-ranker-fit table "relevance"
+                  #:qid "query"
+                  #:eval-set (list (cons other-table "relevance"))
+                  #:eval-qid '("query")
+                  #:early-stopping-rounds 10))
+]
+
+The scores come by query, so the place of the best document in each is:
+
+@racketblock[
+(map (lambda (scores) (index-of scores (apply max scores)))
+     (xgb-ranker-predict fit new-table #:qid "query"))
+]
+
+The @secref["ex-ranker"] example ranks the days of a month by the quality of their air.

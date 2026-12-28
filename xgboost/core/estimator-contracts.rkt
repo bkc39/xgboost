@@ -1,9 +1,11 @@
 #lang racket/base
 
 (require (only-in racket/format ~a ~s)
+         (only-in racket/list make-list)
          (only-in racket/match match-define match-lambda)
          (only-in "classes.rkt" classes-problem label-cells labels->classes labels-problem)
          (only-in "evaluation.rkt" evaluation-set-name)
+         (only-in "hyperparameters.rkt" no-early-stopping)
          (only-in "input-contracts.rkt"
                   data-problem
                   data-source
@@ -15,12 +17,16 @@
                   source-X
                   source-names)
          (only-in "input.rkt" counted named-data?)
-         (only-in "parameter-table.rkt" hyperparameters-problem))
+         (only-in "parameter-table.rkt" hyperparameters-problem)
+         (only-in "query-contracts.rkt" group-problem qid-problem query-count weights-problem))
 
 (provide classification-target/c
          estimator-params/c
+         eval-group/c
+         eval-qid/c
          eval-set/c
          eval-weights/c
+         forest-early-stopping/c
          label-target-problem
          number-target-problem
          prediction-data/c
@@ -63,22 +69,62 @@
                   (set-problem i (pair-problem X y)))]
                [_ "expected a list of pairs (cons X y)"])))
 
-(define (eval-weights/c eval-set src used)
+;; A list with an entry for each evaluation set. entry-problem: the source of the set's data,
+;; the entry, and the set's own in each of `others`, or #f -> #f, or a sentence.
+(define (per-set/c name entry-problem
+                   #:eval-set eval-set
+                   #:source src
+                   #:used used
+                   #:others [others '()]
+                   #:expected expected)
   (define features (feature-count src used))
   (match-define (list (cons Xs _) ...) (or (given eval-set) '())) ;; noqa
   (define n (length Xs))
-  (explained 'eval-weights/c
+  (define other-lists
+    (for/list ([entries (in-list others)])
+      (or (given entries) (make-list n #f))))
+  (explained name
              (match-lambda
                [#f #f]
                [(? list? entries)
                 #:when (= (length entries) n)
-                (for/or ([X (in-list Xs)] [weights (in-list entries)] [i (in-naturals)])
-                  (set-problem i (row-values-problem (data-source X features) weights)))]
+                (for/or ([X (in-list Xs)]
+                         [own (in-list (apply map list entries other-lists))]
+                         [i (in-naturals)])
+                  (set-problem i (apply entry-problem (data-source X features) own)))]
                [(? list? entries)
                 (~a (if (= n 1) "there is " "there are ")
                     (counted n "evaluation set" "evaluation sets")
                     ", but " (counted (length entries) "entry" "entries"))]
-               [_ "expected a list of the weights of each evaluation set, or #f for one without"])))
+               [_ (~a "expected a list of " expected)])))
+
+;; groups: as in `weights/c`, for each set without a group and qid of its own.
+(define (eval-weights/c eval-set src used #:group [group #f] #:qid [qid #f] #:groups [groups #f])
+  (define (problem set-src weights set-group set-qid)
+    (weights-problem set-src (query-count set-src set-group set-qid groups) weights))
+  (per-set/c 'eval-weights/c problem
+             #:eval-set eval-set
+             #:source src
+             #:used used
+             #:others (list group qid)
+             #:expected "the weights of each evaluation set, or #f for one without"))
+
+(define (eval-group/c eval-set src used)
+  (per-set/c 'eval-group/c group-problem
+             #:eval-set eval-set
+             #:source src
+             #:used used
+             #:expected "the group sizes of each evaluation set"))
+
+(define (eval-qid/c eval-set src used)
+  (per-set/c 'eval-qid/c qid-problem
+             #:eval-set eval-set
+             #:source src
+             #:used used
+             #:expected "the query ids of each evaluation set"))
+
+(define forest-early-stopping/c
+  (explained #f (lambda (rounds) (and rounds no-early-stopping))))
 
 (define (estimator-params/c table)
   (explained 'estimator-params/c (lambda (params) (hyperparameters-problem table params))))

@@ -126,9 +126,12 @@ training data, and the shape and values of each of its outputs, of ranges of its
 and from a base margin, for `prediction-shape-test.rkt`. `python/categorical/` holds
 tables with text and integer categories, as columns, and what Python predicts for them
 from pandas categoricals, for `categorical-test.rkt`, with its `xgb.cv` output, for
-`categorical-cv-test.rkt`. `python/estimators/` holds what `XGBRegressor` and
-`XGBClassifier` are given, what they give to `train`, and their predictions, scores and
-importances, for `estimator-python-test.rkt`. `python/other/` holds results of another shape:
+`categorical-cv-test.rkt`. `python/estimators/` holds what `XGBRegressor`,
+`XGBClassifier`, `XGBRanker`, `XGBRFRegressor` and `XGBRFClassifier` are given, what they
+give to `train`, and their predictions, scores and importances. `estimator-fixtures.rkt`
+compares them, for `estimator-python-test.rkt`, `ranker-test.rkt` and `forest-test.rkt`.
+No column is sampled there, as each platform draws the columns in its own way: a forest
+with the default `colsample_bynode` has no fixture. `python/other/` holds results of another shape:
 `stopping.rktd` has scripted scores, and where Python's early stopping ends them, for
 `training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries,
 `estimator-defaults.rktd` has what the estimators give to `train` without arguments, and
@@ -176,19 +179,21 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/info.rkt` - package metadata and native-library pre-install hook.
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
-  `input-contracts`, `categories`, `category-contracts`, `prediction-contracts`,
-  `features`, `global`, `dmatrix`, `booster`, `evaluation`, `callback`, `train`, `folds`,
-  `cv`, `predict`, `persist`, `parameter-table`, `hyperparameters`, `classes`,
-  `estimator-attribute`, `estimator-contracts`, `estimator`. `cv` trains with the loop of `train.rkt`. Every input to
-  `dmatrix`, `train`, `cv`, `predict` and the setters goes through `core/input.rkt`;
-  `core/categories.rkt` codes the categorical columns, and keeps the categories in the
+  `input-contracts`, `query-contracts`, `query-limits`, `training-contracts`,
+  `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`,
+  `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
+  `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
+  `estimator-contracts`, `estimator`, `ranker`. `cv` trains with the loop of `train.rkt`.
+  Every input to `dmatrix`, `train`, `cv`, `predict` and the setters goes through
+  `core/input.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
   DMatrix struct and in the model's attribute `xgboost-rkt:categories`. The input never
   makes array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
   for columns and for the `xgb_*` functions that take JSON.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
-  default, contract and names in XGBoost. The keywords, the contracts and the check of
-  `#:params` come from it. `core/estimator.rkt` trains with `core/train.rkt`, whose
+  default, contract and names in XGBoost; the tables of the ranker and the forests change
+  some rows of the regressor's or the classifier's. The keywords, the contracts and the
+  check of `#:params` come from it. `core/estimator.rkt` trains with `core/train.rkt`, whose
   internal `#:who` puts the caller's name in the errors. It predicts in place where
   Python's estimators do, as `dart` rounds otherwise.
   The attribute `xgboost-rkt:estimator` keeps the classes and the missing marker.

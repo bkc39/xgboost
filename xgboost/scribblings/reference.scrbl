@@ -225,7 +225,9 @@ named column is not a feature; @racket[columns] selects and orders the features.
 @racket[types]; see @secref["reference-categories"].
 
 Ranking data has @racket[group], the number of rows of each query, or
-@racket[qid], a non-decreasing query id per row, and then one weight per query.
+@racket[qid], a non-decreasing query id per row, and then one weight per query. The
+objective @racket["rank:map"] cannot train with a query that has no rows, nor the booster
+@tt{gblinear} with a weight for each query.
 @racket[base-margin] is the raw score to start from, such as the @racket['margin]
 prediction of another model.
 @racket[upper] is @racket[+inf.0] for a right-censored row.
@@ -589,7 +591,7 @@ its metrics, before those of @racket[eval-metric]. A file or bytes have only the
 trees, the kind of booster and the objective: give the other parameters again. Another
 @tt{booster} than the model's is an error; Python drops the earlier rounds without
 saying so. The data must have the model's feature names and number of features, and for
-the model of an estimator the missing marker of its fit; see
+the model of an estimator the missing marker of its fit, or a ranker's queries; see
 @secref["reference-estimators-save"]. Rounds are counted from 0 in callbacks
 and printed scores, and @racket[booster-eval-history] has those of this call.
 @racket[booster-best-iteration] counts the earlier rounds too; it is the earlier

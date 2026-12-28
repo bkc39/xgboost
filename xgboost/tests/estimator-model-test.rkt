@@ -21,20 +21,6 @@
 
   (define key "xgboost-rkt:estimator")
 
-  (define (copies b)
-    (call-with-temporary-directory
-     (lambda (dir)
-       (append (for/list ([name (in-list '("model.ubj" "model.json"))])
-                 (define file (build-path dir name))
-                 (save-model b file)
-                 (load-model file))
-               (list (bytes->booster (booster->bytes b))
-                     (model-bytes->booster (booster->model-bytes b)))))))
-
-  (define (mark rows marker)
-    (for/list ([row (in-list rows)])
-      (for/list ([x (in-list row)]) (if (eqv? x +nan.0) marker x))))
-
   (test-case "the missing marker of a fit is that of its predictions, also when it is loaded"
     (define plain (xgb-regressor-fit X numbers #:params quiet))
     (define marked (xgb-regressor-fit (mark X -999) numbers #:missing -999 #:params quiet
@@ -142,6 +128,29 @@
     (check-equal? (xgb-classifier-result-classes of-several) '(0 1 2 3))
     (check-equal? (xgb-classifier-predict-proba of-several X-test) (predict several X-test)))
 
+  (test-case "a model of `train` that stopped early predicts up to its best round"
+    (define (check-best objective labels labels-test make-result predict-rows . groups)
+      (define (matrix rows ys sizes)
+        (dmatrix rows #:labels ys #:group sizes))
+      (define-values (sizes sizes-test)
+        (if (null? groups) (values #f #f) (apply values groups)))
+      (define b
+        (train (matrix X labels sizes)
+               #:evals (list (cons "test" (matrix X-test labels-test sizes-test)))
+               #:rounds 60 #:eta 1 #:objective objective #:verbosity 0 #:verbose-eval #f
+               #:early-stopping-rounds 2))
+      (check-false (booster-attr b key))
+      (check < (add1 (booster-best-iteration b)) (booster-boosted-rounds b))
+      (define best (predict b X-test #:iteration-range 'best))
+      (check-not-equal? best (predict b X-test))
+      (check-equal? (predict-rows (make-result b) X-test) best))
+    (define ((above limit) number)
+      (if (> number limit) 1 0))
+    (check-best "reg:squarederror" numbers numbers-test
+                booster->xgb-regressor-result xgb-regressor-predict)
+    (check-best "rank:pairwise" (map (above 3) numbers) (map (above 3) numbers-test)
+                booster->xgb-ranker-result xgb-ranker-predict '(40 50) '(15 25)))
+
   (test-case "a model of `train` is a regressor, whatever its objective but a ranking one"
     (define b (train X #:labels numbers #:rounds 3 #:objective "reg:absoluteerror"))
     (define result (booster->xgb-regressor-result b))
@@ -179,6 +188,8 @@
           (cons "a marker that is no number" (hash-set fields 'missing "none"))
           (cons "a marker that is no text" (hash-set fields 'missing 0.5))
           (cons "a complex marker" (hash-set fields 'missing "1+2i"))
+          (cons "an inexact marker with a #" (hash-set fields 'missing "#i1/2"))
+          (cons "a marker with a digit that is a #" (hash-set fields 'missing "1#.0"))
           (cons "no classes" (hash-remove fields 'classes))
           (cons "classes that are a list" (hash-set fields 'classes classes))
           (cons "unsorted classes" (with-classes '("low" "high" "mid")))
@@ -193,6 +204,7 @@
           (cons "an unknown type" (with-classes #:type "float" classes))
           (cons "an unknown kind" (hash-set fields 'kind "classifiers"))
           (cons "a regressor with classes" (hash-set fields 'kind "regressor"))
+          (cons "a ranker with classes" (hash-set fields 'kind "ranker"))
           (cons "a regressor with classes that are no classes"
                 (~> fields (hash-set 'kind "regressor") (hash-set 'classes 5)))
           (list "a list" 1)))
@@ -220,6 +232,29 @@
         (unless (member damage model-damage)
           (refused read booster->xgb-regressor-result (sentence "attribute: ")
                    (booster->xgb-regressor-result b))))))
+
+  (define (within seconds thunk)
+    (define finished (thread thunk))
+    (begin0 (sync/timeout seconds finished)
+            (kill-thread finished)))
+
+  (test-case "a marker does not make a number of a billion digits"
+    (for ([marker (in-list '("#e1e999999999" "1e999999999" "-1.5e-999999999" "1/3e999999999"
+                                             "#e1/3e-999999999"))])
+      (define b (with-attribute (jsexpr->string (hash-set fields 'missing marker))))
+      (define (read-model)
+        (with-handlers ([exn:fail:contract? void])
+          (booster->xgb-classifier-result b)))
+      (with-check-info (['marker marker])
+        (check-not-false (within 20 read-model)))))
+
+  (test-case "every marker of a fit is read again"
+    (for ([marker (in-list '(+nan.0 +inf.0 -inf.0 0 -0.0 -999 1/3 1e-7 -1.5e300 5e-324 1e21))])
+      (define b
+        (booster-of (xgb-regressor-fit X numbers #:missing marker #:n-estimators 1
+                                       #:params '((verbosity . 0)))))
+      (with-check-info (['marker marker])
+        (check-pred xgb-regressor-result? (booster->xgb-regressor-result b)))))
 
   (test-case "a best round that the model does not have is refused"
     (define short (xgb-regressor-fit X numbers #:n-estimators 5))

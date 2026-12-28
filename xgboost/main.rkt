@@ -51,7 +51,9 @@
          "core/persist.rkt"
          "core/predict.rkt"
          "core/prediction-contracts.rkt"
+         "core/query-contracts.rkt"
          "core/train.rkt"
+         "core/training-contracts.rkt"
          "estimators.rkt")
 
 ;; In `->i`, an argument is named after its keyword: a violation then reads "in:

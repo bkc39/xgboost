@@ -13,13 +13,13 @@
 
 (provide (struct-out estimator)
          booster-estimator
-         check-marker
+         check-raw-data
          estimator-attribute
          refuse-damaged
          set-estimator!)
 
-;; kind: 'regressor or 'classifier; missing: a flonum; classes: a list, or #f for a
-;; regressor.
+;; kind: 'regressor, 'ranker or 'classifier; missing: a flonum; classes: a list, or #f
+;; for the first two.
 (struct estimator (kind missing classes))
 
 (define estimator-attribute "xgboost-rkt:estimator")
@@ -55,15 +55,23 @@
 (define (kind-fits? kind fields classes)
   (match kind
     ["classifier" (and classes #t)]
-    ["regressor" (not (hash-has-key? fields 'classes))]
+    [(or "regressor" "ranker") (not (hash-has-key? fields 'classes))]
     [_ #f]))
+
+;; As `number->string` writes a flonum. The reader would obey a "#e", which makes the exact
+;; number of a large exponent for hours.
+(define (read-marker text)
+  (define marker
+    (and (regexp-match? #px"^[+-]?(?:nan[.]0|inf[.]0|[0-9]+(?:[.][0-9]+)?(?:e[+-]?[0-9]+)?)$" text)
+         (string->number text 10 'number-or-false 'decimal-as-inexact)))
+  (and (flonum? marker) marker))
 
 (define (parse-estimator fields)
   (match fields
     [(hash* ['version 1] ['kind (? string? kind)] ['missing (? string? marker)])
-     (define missing (string->number marker 10 'number-or-false 'decimal-as-inexact))
+     (define missing (read-marker marker))
      (define classes (read-classes (hash-ref fields 'classes #f)))
-     (and (flonum? missing)
+     (and missing
           (kind-fits? kind fields classes)
           (estimator (string->symbol kind) missing classes))]
     [_ #f]))
@@ -84,10 +92,16 @@
   (define y (missing->flonum b))
   (or (= x y) (and (nan? x) (nan? y))))
 
-;; What a fit has as missing is also missing where it predicts, so the training that
-;; continues its model cannot have another marker.
-(define (check-marker who b missing)
+;; Whether training can continue the model of a fit with raw data. That has no queries. What a
+;; fit has as missing is also missing where it predicts, so there cannot be another marker.
+(define (check-raw-data who b missing)
   (define own (booster-estimator who b))
+  (when (and own (eq? (estimator-kind own) 'ranker))
+    (raise-arguments-error
+     who
+     (string-append "#:from is the model of a ranker, and raw data has no queries; "
+                    "give a DMatrix that has them, as (dmatrix X #:labels y #:group sizes)")
+     "attribute" estimator-attribute))
   (unless (or (not own) (same-marker? (estimator-missing own) missing))
     (raise-arguments-error
      who

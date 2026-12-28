@@ -57,6 +57,8 @@ Racket counterpart of XGBoost's
 | `33-categorical.rkt` | Text columns as categorical features: training, tables read by the model's categories, a new category | [Categorical Data](https://xgboost.readthedocs.io/en/stable/tutorials/categorical.html), `demo/guide-python/categorical.py` |
 | `34-classifier.rkt` | `xgb-classifier-fit` on labels of text: predictions, probabilities, save and load | `XGBClassifier`, [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) |
 | `35-regressor.rkt` | `xgb-regressor-fit` with an evaluation set, early stopping and importances | `XGBRegressor`, `demo/guide-python/sklearn_examples.py` |
+| `36-ranker.rkt` | `xgb-ranker-fit` with a column of query ids, and scores by query | `XGBRanker`, [Learning to Rank](https://xgboost.readthedocs.io/en/stable/tutorials/learning_to_rank.html) |
+| `37-random-forest.rkt` | `xgb-rf-classifier-fit` beside boosted trees | `XGBRFClassifier`, [Random Forests](https://xgboost.readthedocs.io/en/stable/tutorials/rf.html) |
 | `06-iris.rkt` | Batteries-included Iris classification (embedded CSV) | `demo/multiclass_classification` |
 
 ### Objectives (built-in and custom)

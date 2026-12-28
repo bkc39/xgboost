@@ -6,11 +6,10 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in ffi/vector list->f32vector)
-           (only-in json string->jsexpr)
            (only-in polars dataframe series)
            (only-in racket/dict dict-keys dict-ref dict-set in-dict)
            (only-in racket/list append* argmax index-of last make-list remove-duplicates)
-           (only-in racket/match match match-define)
+           (only-in racket/match match-define)
            (only-in racket/port with-output-to-string)
            rackunit
            (only-in threading ~>)
@@ -72,27 +71,6 @@
                           #:params hyperparameters))
     (check-equal? (map last (xgb-classifier-predict-proba binary X-test))
                   (predict trained-binary X-test)))
-
-  ;; Every value in the JSON of a configuration that has the name `key`.
-  (define (config-values config key)
-    (match config
-      [(? hash?)
-       (for*/list ([(own-key value) (in-hash config)]
-                   [found (in-list (if (eq? own-key key) (list value) (config-values value key)))])
-         found)]
-      [(? list?) (append* (map (lambda (part) (config-values part key)) config))]
-      [_ '()]))
-
-  (define (configured result key)
-    (match (~> result booster-of booster-config string->jsexpr (config-values key))
-      [(cons (? string? value) _) (or (string->number value) value)]
-      [_ #f]))
-
-  (define-check (check-configured result key expected)
-    (define value (configured result key))
-    (unless (if (number? expected) (< (abs (- value expected)) 1e-6) (equal? value expected))
-      (with-check-info (['parameter key] ['value value] ['expected expected])
-        (fail-check))))
 
   (test-case "every hyperparameter reaches XGBoost by its name there"
     (define fitted

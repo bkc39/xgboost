@@ -44,6 +44,7 @@
          gblinear?
          multi-output-trees?
          param-key->string
+         param-value->string
          params->pairs
          predicts-in-place?
          read-attribute
