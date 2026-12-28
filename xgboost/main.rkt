@@ -149,8 +149,7 @@
                 [|#:unseen-category| (X) (raw-only/c X unseen-category/c 'error)]
                 #:base-margin
                 [|#:base-margin| (b X |#:ncol|)
-                 (raw-only/c X (prediction-margin/c name b (data-source X |#:ncol|)
-                                                    #:in-place? in-place?))])
+                 (raw-only/c X (prediction-margin/c name b (data-source X |#:ncol|)))])
                #:pre/desc (X |#:ncol| |#:columns| |#:base-margin|)
                (input-agrees (data-source X |#:ncol| |#:columns|)
                              #:named `(("#:base-margin" . ,|#:base-margin|)))))
@@ -163,7 +162,7 @@
                (#:missing [|#:missing| missing/c]
                 #:base-margin
                 [|#:base-margin| (b arg ...)
-                 (prediction-margin/c name b (buffer-source rows #f) #:in-place? #t)])))
+                 (prediction-margin/c name b (buffer-source rows #f))])))
 
 ;; The contract of `train` and of `cv`, whose own options and preconditions may use `X`
 ;; and the arguments bound for them here.

@@ -180,12 +180,6 @@
            (check-equal? (dmatrix-base-margin dm) (f32vector->list flat))
            (check-equal? (predict b dm) (predict b (dmatrix rows #:base-margin flat))))))))
 
-  (test-case "a model without rounds has a row of no leaves for each row"
-    (define untrained (train '((1.0) (2.0)) #:labels '(1 2) #:rounds 0 #:verbosity 0))
-    (define leaves (predict untrained '((1.0) (2.0)) #:output 'leaf #:as 'predictions))
-    (check-equal? (predictions-shape leaves) '(2 0))
-    (check-equal? (predict untrained '((1.0) (2.0)) #:output 'leaf) '(() ())))
-
   (define check-nothing
     (make-keyword-procedure
      (lambda (keywords arguments predict-with b)
@@ -216,10 +210,9 @@
          (check-nothing (on-data inplace-predict empty-table) b #:output output)
          (check-nothing csr-predict b #:output output)
          (check-nothing columns-predict b #:output output))
-       (unless (dart? t)
-         (check-nothing (on-data inplace-predict empty-table) b #:base-margin '())
-         (check-nothing csr-predict b #:base-margin '())
-         (check-nothing columns-predict b #:base-margin (f32vector))))))
+       (check-nothing (on-data inplace-predict empty-table) b #:base-margin '())
+       (check-nothing csr-predict b #:base-margin '())
+       (check-nothing columns-predict b #:base-margin (f32vector)))))
 
   (define (row-sums nested)
     (match nested
@@ -231,12 +224,12 @@
      (lambda (t)
        (define (output-of output)
          (predict (trained-model t) (trained-rows t) #:output output))
-       (for ([contribs (in-list '(contribs approx-contribs))]
-             [interactions (in-list '(interactions approx-interactions))]
-             #:when (memq contribs (outputs-of t)))
-         (define contributions (output-of contribs))
-         (check-near (flatten (row-sums contributions)) (flatten (output-of 'margin)) 1e-4)
-         (check-near (flatten (row-sums (output-of interactions))) (flatten contributions) 1e-4)))))
+       (define (check-sums output total)
+         (when (memq output (outputs-of t))
+           (check-near (flatten (row-sums (output-of output))) (flatten (output-of total)) 1e-4)))
+       (check-sums 'contribs 'margin)
+       (check-sums 'approx-contribs 'margin)
+       (check-sums 'interactions 'contribs))))
 
   (define (rounds-of t)
     (booster-boosted-rounds (trained-model t)))
@@ -244,7 +237,7 @@
   (test-case "a range predicts as the booster of those rounds does"
     (for-each-model
      (lambda (t)
-       (unless (or (dart? t) (= (rounds-of t) 1))
+       (unless (= (rounds-of t) 1)
          (for* ([(begin end) (in-dict '((0 . 1) (0 . 3) (1 . 4) (2 . 0) (4 . 5)))]
                 [output (in-list (outputs-of t))]
                 #:when (or (zero? begin) (memq output '(value margin))))
@@ -259,13 +252,14 @@
            (check-equal? (predictions-shape from-range) (predictions-shape from-slice))
            (check-near (numbers-of from-range) (numbers-of from-slice) 1e-6))))))
 
-  (define (base-score t)
+  ;; One for each output of the model.
+  (define (base-scores t)
     (define learner (~> t trained-model booster-config string->jsexpr (hash-ref 'learner)))
-    (define score
-      (~> learner (hash-ref 'learner_model_param) (hash-ref 'base_score) string->number))
+    (define scores
+      (~> learner (hash-ref 'learner_model_param) (hash-ref 'base_score) string->jsexpr))
     (match (dict-ref (fixture-ref (trained-fixture t) 'params) "objective")
-      ['("binary:logistic") (log (/ score (- 1 score)))]
-      [_ score]))
+      ['("binary:logistic") (for/list ([p (in-list scores)]) (log (/ p (- 1 p))))]
+      [_ scores]))
 
   (test-case "two ranges that meet add up to the whole and a base score"
     (for-each-model
@@ -275,5 +269,7 @@
            (flatten (predict (trained-model t) (trained-rows t)
                              #:output 'margin #:iteration-range range)))
          (check-near (map + (margins (cons 0 k)) (margins (cons k 0)))
-                     (map (lambda (whole) (+ whole (base-score t))) (margins '(0 . 0)))
+                     (for/list ([whole (in-list (margins '(0 . 0)))]
+                                [score (in-cycle (base-scores t))])
+                       (+ whole score))
                      1e-5))))))

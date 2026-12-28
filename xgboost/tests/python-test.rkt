@@ -19,6 +19,9 @@
            "../main.rkt"
            "python-fixture.rkt")
 
+  ;; XGBoost warns that the boosters gblinear and dart are deprecated.
+  (xgboost-set-global-config! "{\"verbosity\": 0}")
+
   (define (fit fixture evals rounds
                #:patience [patience #f]
                #:from [from #f]

@@ -28,7 +28,7 @@
                     cblock->f32vector
                     current-pointer-window-hook
                     with-borrowed)
-           (only-in "../foreign/raw.rkt" xgb-booster-update-one-iter/raw)
+           (only-in "../foreign/raw.rkt" xgb-booster-set-param/raw)
            (only-in "fixtures.rkt" predicted)
            (only-in "log-lines.rkt" call-with-log-callback))
 
@@ -83,17 +83,16 @@
     (define dm (dmatrix-create-from-mat (features) nrow 2))
     (dmatrix-set-float-info! dm "label" (list->f32vector labels))
     (define b (booster-create (list dm)))
-    (for ([param (in-list `(("nthread" "1") ,@params))])
-      (apply booster-set-param! b param))
+    (booster-set-params! b (cons '("nthread" . "1") params))
     (for ([i (in-range 5)])
       (booster-update-one-iter! b i dm))
     (values b dm))
 
   (define (make-multiclass-booster)
-    (make-booster '(("objective" "multi:softprob") ("num_class" "3"))))
+    (make-booster '(("objective" . "multi:softprob") ("num_class" . "3"))))
 
   (define (make-regression-booster)
-    (make-booster '(("objective" "reg:squarederror"))))
+    (make-booster '(("objective" . "reg:squarederror"))))
 
   (define csr-indptr (for/list ([r (in-inclusive-range 0 nrow)]) (* 2 r)))
   (define csr-indices (for*/list ([_r (in-range nrow)] [c (in-range 2)]) c))
@@ -238,11 +237,16 @@
                  interface)))
 
   (define unused-parameter
-    '(("verbosity" "1") ("validate_parameters" "1") ("xgbcompat_unused" "1")))
+    '(("verbosity" . "1") ("validate_parameters" . "1") ("xgbcompat_unused" . "1")))
 
   (define (set-unused-parameter! b)
-    (for ([param (in-list unused-parameter)])
-      (apply booster-set-param! b param)))
+    (booster-set-params! b unused-parameter))
+
+  (define (make-talkative! b)
+    (call-with-log-callback
+     void
+     (lambda ()
+       (booster-set-params! b '(("verbosity" . "3") ("validate_parameters" . "1"))))))
 
   (define (train-with-unused-parameter)
     (define-values (b dm) (make-multiclass-booster))
@@ -290,56 +294,54 @@
     (set! raised-lines (add1 index))
     (raise (sink-failure index)))
 
+  ;; The raw function leaves the line for the next call to deliver.
+  (define (queue-unused-line!)
+    (define-values (b _dm) (make-regression-booster))
+    (booster-set-param! b "validate_parameters" "1")
+    (check-equal? (xgb-booster-set-param/raw b "xgbcompat_unused" "1") 0))
+
   (test-case "a raising callback does not mask the native call's own error"
     (define-values (b _dm) (make-multiclass-booster))
-    (set-unused-parameter! b)
     (set! raised-lines 0)
     (call-with-log-callback
      raising-callback
      (lambda ()
+       (queue-unused-line!)
        (check-exn #rx"booster-predict-from-dense: FFI call failed"
                   (lambda ()
                     (booster-predict-from-dense b (make-f32vector nrow 1.0) nrow 1)))))
     (check-true (positive? raised-lines)))
 
   (test-case "a raising callback gets every line, then its first raise propagates"
-    (define-values (b dm) (make-multiclass-booster))
-    (set-unused-parameter! b)
-    (booster-set-param! b "verbosity" "3")
+    (define-values (b _dm) (make-multiclass-booster))
+    (make-talkative! b)
     (set! raised-lines 0)
     (check-exn (lambda (e) (and (sink-failure? e) (zero? (sink-failure-index e))))
                (lambda ()
                  (call-with-log-callback
                   raising-callback
-                  (lambda () (booster-update-one-iter! b 5 dm)))))
+                  (lambda () (booster-set-params! b '(("max_depth" . "2") ("xgbcompat_unused" . "1")))))))
     (xgboost-set-global-config! (jsexpr->string #hasheq((verbosity . 1))))
     (check-true (> raised-lines 1))
-    (check-equal? (booster-boosted-rounds b) 6))
+    (check-regexp-match #rx"\"max_depth\":\"2\"" (booster-save-json-config b)))
 
-  (test-case "a line logged during an rc=0 prediction is delivered before it returns"
-    (define-values (b dm) (make-regression-booster))
-    (set-unused-parameter! b)
+  (test-case "a line logged during an rc=0 call is delivered before it returns"
+    (define-values (b _dm) (make-regression-booster))
     (define seen '())
     (call-with-log-callback
      (lambda (line) (set! seen (cons line seen)))
      (lambda ()
-       (check-equal? (f32vector-length (predicted (booster-predict b dm))) nrow)
+       (set-unused-parameter! b)
        (check-true (mentions-unused? seen)))))
-
-  (define (log-unused-line! b dm)
-    (set-unused-parameter! b)
-    (predicted (booster-predict b dm)))
 
   (define (mentions-nested? line)
     (regexp-match? #rx"xgbcompat_nested" line))
 
   (test-case "a nested call's lines reach the callback after the outer call's"
-    (define-values (b dm) (make-multiclass-booster))
-    (define-values (nested-b nested-dm) (make-regression-booster))
-    (set-unused-parameter! b)
-    (booster-set-param! b "verbosity" "3")
+    (define-values (b _dm) (make-multiclass-booster))
+    (define-values (nested-b _nested-dm) (make-regression-booster))
     (booster-set-param! nested-b "validate_parameters" "1")
-    (booster-set-param! nested-b "xgbcompat_nested" "1")
+    (make-talkative! b)
     (define seen '())
     (call-with-log-callback
      (lambda (line)
@@ -347,9 +349,9 @@
        (set! seen (cons line seen))
        (xgboost-get-global-config)
        (when first?
-         (predicted (booster-predict nested-b nested-dm))
+         (booster-set-param! nested-b "xgbcompat_nested" "1")
          (set! seen (cons 'nested-call-returned seen))))
-     (lambda () (booster-update-one-iter! b 5 dm)))
+     (lambda () (booster-set-param! b "xgbcompat_unused" "1")))
     (xgboost-set-global-config! (jsexpr->string #hasheq((verbosity . 1))))
     (check-match (reverse seen)
                  (list (? string?) 'nested-call-returned after ...)
@@ -358,9 +360,8 @@
                    (and (pair? outer) (pair? nested) (andmap mentions-nested? nested)))))
 
   (test-case "a callback whose every nested call logs terminates"
-    (define-values (b dm) (make-regression-booster))
-    (define-values (nested-b nested-dm) (make-regression-booster))
-    (set-unused-parameter! b)
+    (define-values (b _dm) (make-regression-booster))
+    (define-values (nested-b _nested-dm) (make-regression-booster))
     (define calls 0)
     (define worker
       (thread
@@ -368,18 +369,13 @@
          (call-with-log-callback
           (lambda (_line)
             (set! calls (add1 calls))
-            (log-unused-line! nested-b nested-dm))
-          (lambda () (predicted (booster-predict b dm)))))))
+            (set-unused-parameter! nested-b))
+          (lambda () (set-unused-parameter! b))))))
     (define finished (sync/timeout 30 worker))
     (kill-thread worker)
     (xgboost-register-log-callback! #f)
     (check-not-false finished)
     (check-true (> calls 1)))
-
-  (define (queue-unused-line!)
-    (define-values (b dm) (make-regression-booster))
-    (set-unused-parameter! b)
-    (check-equal? (xgb-booster-update-one-iter/raw b 5 dm) 0))
 
   ;; What `read` returns when a log callback runs `mutate!` before it returns.
   (define (read-under-callback read mutate!)

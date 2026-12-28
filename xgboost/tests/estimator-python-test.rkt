@@ -12,6 +12,9 @@
            "python-fixture.rkt"
            "refusal.rkt")
 
+  ;; XGBoost warns that the boosters gblinear and dart are deprecated.
+  (xgboost-set-global-config! "{\"verbosity\": 0}")
+
   (check-estimator-fixtures "XGBRegressor" "XGBClassifier")
   (check-defaults 'regressor "XGBRegressor")
   (check-defaults 'classifier-binary "XGBClassifier")

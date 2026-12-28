@@ -42,6 +42,25 @@
     (booster-set-param! b "max_depth" "3")
     (booster-free! b))
 
+  (test-case "parameters that need each other are set together"
+    (for ([params (in-list '((("objective" . "multi:softprob") ("num_class" . "3"))
+                             (("objective" . "reg:quantileerror") ("quantile_alpha" . "0.3"))))])
+      (define b (booster-create))
+      (define objective (caar params))
+      (define name (cdar params))
+      (check-exn #rx"^booster-set-param!: FFI call failed"
+                 (lambda () (booster-set-param! b objective name)))
+      (define together (booster-create))
+      (booster-set-params! together params)
+      (check-regexp-match name (booster-save-json-config together))))
+
+  (test-case "a booster that is not trained has no predictions, scores or model"
+    (define-values (b dtrain) (make-trained-regressor #:rounds 0))
+    (for ([use (in-list (list (lambda () (booster-predict b dtrain))
+                              (lambda () (booster-eval-one-iter b 0 (list (cons "train" dtrain))))
+                              (lambda () (booster-save-model-to-bytes b))))])
+      (check-exn #rx"FFI call failed.*Model is not yet initialized" use)))
+
   (test-case "booster fits training data (MSE under threshold)"
     (define-values (b dtrain) (make-trained-regressor))
     (define preds (predicted (booster-predict b dtrain)))
@@ -227,19 +246,16 @@
   (test-case "gradients for 3 outputs train"
     (define dtrain (dmatrix-create-from-mat (regression-features) 8 3))
     (define b (booster-create (list dtrain)))
-    (for ([param (in-list '(("num_class" "3") ("max_depth" "1") ("eta" "1") ("lambda" "0")
-                            ("verbosity" "0")))])
-      (apply booster-set-param! b param))
+    (booster-set-params! b '(("num_class" . "3") ("max_depth" . "1") ("eta" . "1") ("lambda" . "0")
+                             ("base_score" . "0.5") ("verbosity" . "0")))
     (define (margins) (booster-predict b dtrain #:output 'margin))
-    (define-values (before _shape) (margins))
     (define gradients (list->f32vector (for*/list ([_r (in-range 8)] [k (in-range 3)]) (+ k 1.0))))
     (booster-train-one-iter! b 0 dtrain gradients (make-f32vector 24 1.0))
     (define-values (after shape) (margins))
     (check-equal? shape '(8 3))
-    (for ([old (in-list (f32vector->list before))]
-          [new (in-list (f32vector->list after))]
+    (for ([margin (in-list (f32vector->list after))]
           [gradient (in-list (f32vector->list gradients))])
-      (check-= new (- old gradient) 1e-6))
+      (check-= margin (- 0.5 gradient) 1e-6))
     (for ([len (in-list '(0 8 12 16 32))])
       (check-exn exn:fail?
                  (lambda ()

@@ -1,5 +1,5 @@
 ((case "binary")
- (xgboost "3.0.5")
+ (xgboost "3.5.0")
  (params
   ("objective" "binary:logistic")
   ("eval_metric" "logloss")

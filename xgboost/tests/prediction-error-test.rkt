@@ -49,7 +49,9 @@
     (define untrained (fit #:rounds 0))
     (check-range-refused untrained '(0 . 1) "the model has 0 rounds")
     (check-range-refused (booster-slice model 0 1) '(1 . 0) "the model has 1 round")
-    (check-equal? (length (predict untrained rows)) 4))
+    (for* ([(who predict-with) (in-hash all-predictors)])
+      (check-refused 'read who '("the model is not trained")
+                     (lambda () (predict-with untrained)))))
 
   (test-case "a range without rounds is refused"
     (for ([range (in-list '((1 . 1) (2 . 1)))])
@@ -60,7 +62,7 @@
       (check-range-refused model range "expected a pair of the first round and the one after the last")))
 
   (test-case "contributions, interactions and leaves refuse a later beginning"
-    (for ([output (in-list '(contribs approx-contribs interactions approx-interactions leaf))])
+    (for ([output (in-list '(contribs approx-contribs interactions leaf))])
       (for ([range (in-list '((1 . 2) (1 . 0)))])
         (check-range-refused model range #:output output
                              (format "'~a needs a range that begins at 0" output)
@@ -136,26 +138,27 @@
       (check-equal? (predict-with named-model X #:base-margin "m")
                     (predict-with named-model rows #:base-margin '(1 0 2 5)))))
 
-  (test-case "a dart model takes a base margin on a DMatrix, not in place"
-    (for ([(who predict-with) (in-hash in-place)])
-      (check-refused 'contract who
-                     '("the #:base-margin argument of"
-                       "a dart model takes no base margin in place; give it to dmatrix")
-                     (lambda () (predict-with dart #:base-margin '(1 2 3 4))))
-      (check-equal? (length (predict-with dart)) 4))
+  (test-case "a dart model takes a base margin on a DMatrix, and in place"
     (define margin '(1.0 2.0 3.0 4.0))
+    (for ([predict-with (in-hash-values in-place)])
+      (check-equal? (predict-with dart #:base-margin margin)
+                    (predict dart rows #:base-margin margin)))
     (check-equal? (predict dart rows #:base-margin margin)
                   (predict dart (dmatrix rows #:base-margin margin))))
 
+  (test-case "XGBoost has no approximate interactions"
+    (check-refused 'contract 'predict '("the #:output argument of")
+                   (lambda () (predict model dm #:output 'approx-interactions))))
+
   (test-case "SHAP outputs need a DMatrix with all of the model's features"
     (define narrow (dmatrix (map (lambda (row) (list (car row))) rows)))
-    (for ([output (in-list '(contribs approx-contribs interactions approx-interactions))])
+    (for ([output (in-list '(contribs approx-contribs interactions))])
       (refused read predict ("does not have the model's number of features" "columns: 1")
                (predict model narrow #:output output)))
     (for ([output (in-list '(value margin leaf))])
       (check-equal? (length (predict model narrow #:output output)) 4)))
 
-  (test-case "trees of several outputs have no contributions or interactions"
+  (test-case "trees of several outputs have no approximate contributions"
     (define params '((multi_strategy . multi_output_tree)
                      (objective . "multi:softprob")
                      (num_class . 3)
@@ -188,16 +191,16 @@
             'trained-further (train-on (reload trained) 'one_output_per_tree)
             'last-round-only (reload (train-on (reload three-classes) 'multi_output_tree))))
     (for* ([(how b) (in-hash boosters)]
-           [output (in-list '(contribs approx-contribs interactions approx-interactions))]
            [X (in-list (list rows dm))])
-      (with-check-info (['booster how] ['output output])
+      (with-check-info (['booster how])
         (check-refused 'contract 'predict
-                       (list "the #:output argument of" "multi_output_tree" (format "'~a" output))
-                       (lambda () (predict b X #:output output)))))
-    (for* ([b (in-hash-values boosters)] [output (in-list '(value margin leaf))])
+                       (list "the #:output argument of" "multi_output_tree" "'approx-contribs")
+                       (lambda () (predict b X #:output 'approx-contribs)))))
+    (for* ([b (in-hash-values boosters)]
+           [output (in-list '(value margin contribs interactions leaf))])
       (check-equal? (length (predict b dm #:output output)) 4)))
 
-  (test-case "trees of one output have contributions, however they were trained and loaded"
+  (test-case "trees have contributions that add up, however they were trained and loaded"
     (define (sums contributions)
       (for/list ([row (in-list contributions)])
         (if (list? (car row)) (sums row) (apply + row))))
@@ -205,7 +208,12 @@
       (fit #:labels '(0 1 2 0)
            #:params '((objective . "multi:softprob") (num_class . 3) (num_parallel_tree . 2))))
     (define one-output (fit #:params '((multi_strategy . multi_output_tree))))
-    (for ([b (in-list (list model three-classes forest linear dart one-output))])
+    (define several-outputs
+      (fit #:labels '(0 1 2 0)
+           #:params '((multi_strategy . multi_output_tree)
+                      (objective . "multi:softprob")
+                      (num_class . 3))))
+    (for ([b (in-list (list model three-classes forest linear dart one-output several-outputs))])
       (define loaded (model-bytes->booster (booster->model-bytes b)))
       (for ([sum (in-list (flatten (sums (predict loaded dm #:output 'contribs))))]
             [margin (in-list (flatten (predict loaded dm #:output 'margin)))])
@@ -214,15 +222,15 @@
   (test-case "a booster without a model is reported by the function that was called"
     (define untrained (booster))
     (define (check-reported who thunk)
-      (check-exn (regexp (format "^~a: .*0 feature is supplied" who)) thunk))
+      (check-exn (regexp (format "^~a: the model is not trained" who)) thunk))
     (for ([(who predict-with) (in-hash all-predictors)])
       (check-reported who (lambda () (predict-with untrained)))
       (check-reported who (lambda () (predict-with untrained #:base-margin '(1 2 3 4))))
-      (check-reported who (lambda () (predict-with untrained #:iteration-range '(0 . 1)))))
+      (check-exn (regexp (format "^~a: .*the model has 0 rounds" who))
+                 (lambda () (predict-with untrained #:iteration-range '(0 . 1)))))
     (for ([output (in-list '(contribs interactions leaf))])
       (check-reported 'predict (lambda () (predict untrained dm #:output output))))
-    (check-reported 'predict (lambda () (predict untrained (rows->table rows names))))
-    (check-reported 'booster-config (lambda () (booster-config untrained))))
+    (check-reported 'predict (lambda () (predict untrained (rows->table rows names)))))
 
   (test-case "a damaged best round is reported by the function that was called"
     (define damaged (booster-slice model 0 2))

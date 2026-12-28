@@ -8,7 +8,6 @@
          (only-in "booster.rkt"
                   booster-best-iteration
                   booster-boosted-rounds
-                  booster-kind
                   booster-outputs
                   gblinear?
                   multi-output-trees?)
@@ -26,18 +25,18 @@
          prediction-margin/c
          prediction-output/c)
 
-(define shap-outputs '(contribs approx-contribs interactions approx-interactions))
+(define shap-outputs '(contribs approx-contribs interactions))
 (define inplace-output/c (or/c 'value 'margin))
 (define output/c
-  (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
+  (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'leaf))
 
 (define (prediction-output/c who b)
   (define (output-problem output)
-    (and (memq output shap-outputs)
+    (and (eq? output 'approx-contribs)
          (multi-output-trees? b #:who who)
          (string-append "the model has trees that give several outputs each "
                         "(multi_strategy is multi_output_tree), "
-                        "and XGBoost has no contributions or interactions of such trees")))
+                        "and XGBoost has no approximate contributions of such trees")))
   (and/c output/c (explained 'output/c output-problem)))
 
 (define (outputs-problem v rows outputs)
@@ -50,13 +49,10 @@
     [else (~a n " values for " rows " rows of " model-outputs ", which need " needed)]))
 
 ;; The number of outputs is asked for last: it takes the model's whole configuration.
-(define (prediction-margin/c who b src #:in-place? in-place?)
+(define (prediction-margin/c who b src)
   (define (margin-problem v)
     (cond
       [(not v) #f]
-      [(and in-place? (equal? (booster-kind b #:who who) "dart"))
-       (string-append "a dart model takes no base margin in place; "
-                      "give it to dmatrix, and that DMatrix to predict")]
       [(and (column-name? v) (column-problem (source-names src) v))]
       [(not (or (column-name? v) (numbers? v))) (row-values-problem src v)]
       [(source-rows src) => (lambda (rows) (outputs-problem v rows (booster-outputs b #:who who)))]

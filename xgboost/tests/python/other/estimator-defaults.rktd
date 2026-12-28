@@ -1,4 +1,4 @@
-((xgboost "3.0.5")
+((xgboost "3.5.0")
  (regressor (labels 0 1 2 3 4 5) (sent ("objective" "reg:squarederror")) (rounds 100))
  (classifier-binary (labels 0 1 0 1 0 1) (sent ("objective" "binary:logistic")) (rounds 100))
  (classifier-multiclass

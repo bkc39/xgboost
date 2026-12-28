@@ -63,7 +63,7 @@
                 `(require (file ,(path->string native-library))
                           (file ,(path->string native-location)))
                 `(define package
-                   (packaged (string->path ,(path->string libs)) #f "1" "3.0.5")) ;; noqa
+                   (packaged (string->path ,(path->string libs)) #f "1" "3.5.0")) ;; noqa
                 `(define location (fetched (string->path ,(path->string cuda-dir)) package)) ;; noqa
                 `(write (with-handlers ([exn:fail? exn-message])
                           (load-native-library location (string->path ,(path->string dir)))))))

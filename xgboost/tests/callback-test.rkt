@@ -345,7 +345,7 @@
     (check-equal? (booster-best-iteration (fit-with '() (list saving-second))) 1)
     (check-equal? (booster-best-iteration (fit-with (list saving-second) '())) 1))
 
-  (test-case "a learning rate takes effect in the next round"
+  (test-case "a learning rate takes effect in its round"
     (define (fit-with rates rounds)
       (fit #:rounds rounds #:callbacks (list (learning-rate-scheduler rates))))
     (define rates '(0.5 0.25 0.125 1/16))
@@ -353,17 +353,11 @@
     (check-same-model by-list (fit-with (lambda (round) (list-ref rates round)) 4))
     (check-same-model by-list (fit-with (append rates '(0.1 0.1)) 4))
     (define by-hand
-      (for/fold ([model (fit #:rounds 1)]) ([rate (in-list '(0.5 0.25 0.125))])
+      (for/fold ([model #f]) ([rate (in-list rates)])
         (fit #:rounds 1 #:from model #:eta rate)))
     (check-same-model by-list by-hand)
-    ;; A hook before the round sets the rate of the round itself.
-    (define (set-rate model round _scores)
-      (booster-set-param! model 'eta (list-ref rates round)))
-    (define at-once
-      (fit #:rounds 4 #:callbacks (list (training-callback #:before-iteration set-rate))))
-    (check-same-model at-once (fit #:rounds 4 #:params (dict-set params 'eta 0.5)
-                                   #:callbacks (list (learning-rate-scheduler
-                                                      '(0.25 0.125 1/16 1))))))
+    (check-same-model by-list (fit #:rounds 4 #:params (dict-set params 'eta 1)
+                                   #:callbacks (list (learning-rate-scheduler rates)))))
 
   (define (files dir)
     (map path->string (directory-list dir)))
@@ -442,12 +436,8 @@
   (test-case "the examples of the reference and the guide"
     (define (rate round)
       (* 0.3 (expt 0.99 round)))
-    (define (set-rate model round _scores)
-      (booster-set-param! model 'eta (rate round)))
-    (define late (fit #:rounds 5 #:callbacks (list (learning-rate-scheduler rate))))
-    (define at-once
-      (fit #:rounds 5 #:callbacks (list (training-callback #:before-iteration set-rate))))
-    (check-not-equal? (predict late deval) (predict at-once deval))
+    (define slowing (fit #:rounds 5 #:callbacks (list (learning-rate-scheduler rate))))
+    (check-not-equal? (predict slowing deval) (predict (fit #:rounds 5 #:eta 0.3) deval))
 
     (define own
       (training-callback

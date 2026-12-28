@@ -37,7 +37,7 @@
       (define twin (copy-of b))
       (define unused (matrix params))
       (define used (matrix params))
-      (prediction twin used)
+      (first-use! twin used)
       (step-with-gradients! b rounds unused params)
       (step-with-gradients! twin rounds used params)
       (with-check-info (['kind kind] ['rounds rounds])
@@ -95,12 +95,11 @@
     (hash "gbtree" '()
           "dart" '(("booster" . "dart") ("rate_drop" . "0.5") ("one_drop" . "1") ("seed" . "5"))))
 
-  ;; The gradients of reg:absoluteerror.  Its leaves come from the predictions
-  ;; without the trees that a dart booster has dropped.
-  (define (signs predictions)
-    (list->f32vector (for/list ([p (in-list (f32vector->list predictions))]
-                                [label (in-list (f32vector->list (regression-labels)))])
-                       (if (> p label) 1.0 -1.0))))
+  (define squared-error '(("objective" . "reg:squarederror") ("base_score" . "0.5")))
+
+  ;; The gradients of reg:squarederror.
+  (define (residuals predictions)
+    (list->f32vector (map - (f32vector->list predictions) (f32vector->list (regression-labels)))))
 
   (define (predict-for-training b dm)
     (define-values (predictions _shape)
@@ -146,18 +145,18 @@
   (test-case "given gradients of the objective after a prediction for training"
     (for* ([kind (in-list '("gbtree" "dart"))]
            [(what use!) (in-hash between)])
-      (define params (append absolute-error (hash-ref dropping kind)))
+      (define params (append squared-error (hash-ref dropping kind)))
       (define-values (built-in _dtrain) (train-kind params #:rounds 8))
       (define-values (b dtrain) (train-kind params #:rounds 0))
       (for ([iter (in-range 8)])
-        (define gradients (signs (predict-for-training b dtrain)))
+        (define gradients (residuals (predict-for-training b dtrain)))
         (use! b dtrain)
         (booster-train-one-iter! b iter dtrain gradients (make-f32vector 8 1.0)))
       (with-check-info (['kind kind] ['between what])
         (check-equal? (prediction b (matrix params)) (prediction built-in (matrix params))))))
 
   (test-case "given gradients of the objective after the predictions for many other DMatrices"
-    (define-values (built-in _dtrain) (train-kind absolute-error #:rounds 10))
+    (define-values (built-in _dtrain) (train-kind squared-error #:rounds 10))
     (define (evaluate-new b release!)
       (for ([_ (in-range 12)])
         (define dm (matrix '()))
@@ -169,12 +168,14 @@
                           "collected" (lambda (b)
                                         (evaluate-new b void)
                                         (collect-garbage))))])
-      (define-values (b dtrain) (train-kind absolute-error #:rounds 0))
-      (for ([other (in-list (cdr others))])
-        (prediction b other))
+      (define-values (b dtrain) (train-kind squared-error #:rounds 0))
       (for ([iter (in-range 10)])
-        (define gradients (signs (predict-for-training b dtrain)))
-        (use! b)
+        (define gradients (residuals (predict-for-training b dtrain)))
+        (when (= iter 1)
+          (for ([other (in-list (cdr others))])
+            (prediction b other)))
+        (when (positive? iter)
+          (use! b))
         (booster-train-one-iter! b iter dtrain gradients (make-f32vector 8 1.0)))
       (check-equal? (prediction b (matrix '())) (prediction built-in (matrix '())) what)))
 
@@ -252,31 +253,18 @@
       (step-with-gradients! b 4 dm '())
       (check-equal? (prediction b (matrix '())) expected)))
 
-  (test-case "given gradients of more outputs than the kept predictions have"
-    (define two-quantiles "[0.2, 0.8]")
+  (test-case "given gradients of more outputs than the model has are refused"
     (define params (cons '("booster" . "dart") quantile-error))
-    (define gradients (margin 2))
-    (define (train-two! b iter dtrain)
-      (booster-train-one-iter! b iter dtrain gradients (make-f32vector 16 1.0)))
-    (define-values (b dtrain) (train-kind params #:rounds 0))
-    (predict-for-training b dtrain)
-    (booster-set-param! b "quantile_alpha" two-quantiles)
-    (train-two! b 0 dtrain)
-    (define-values (twin twin-train)
-      (train-kind (append params `(("quantile_alpha" . ,two-quantiles))) #:rounds 0))
-    (train-two! twin 0 twin-train)
-    (check-equal? (prediction b (matrix params)) (prediction twin (matrix params)))
-    (define-values (trained trained-on) (train-kind params))
-    (define copy (copy-of trained))
-    (define copied-on (matrix params))
-    (prediction copy copied-on)
-    (predict-for-training trained trained-on)
-    (for ([booster (in-list (list trained copy))])
-      (booster-set-param! booster "quantile_alpha" two-quantiles))
-    (prediction copy copied-on)
-    (train-two! trained 4 trained-on)
-    (train-two! copy 4 copied-on)
-    (check-equal? (prediction trained (matrix params)) (prediction copy (matrix params))))
+    (for ([rounds (in-list '(0 4))]
+          [problem (in-list '(#rx"Inconsistent number of targets"
+                              #rx"expected gradients for 1 outputs, got them for 2"))])
+      (define-values (b dtrain) (train-kind params #:rounds rounds))
+      (predict-for-training b dtrain)
+      (booster-set-param! b "quantile_alpha" "[0.2, 0.8]")
+      (check-exn problem
+                 (lambda ()
+                   (booster-train-one-iter! b rounds dtrain (margin 2) (make-f32vector 16 1.0))))
+      (check-equal? (booster-boosted-rounds b) rounds)))
 
   ;; Without rounds XGBoost counts the outputs again in a prediction for training,
   ;; from the DMatrices that it knows by then.
@@ -286,8 +274,7 @@
     (define gradients (margin 3))
     (define (train cache . uses)
       (define b (booster-create cache))
-      (for ([param (in-list params)])
-        (booster-set-param! b (car param) (cdr param)))
+      (booster-set-params! b params)
       (for ([dm (in-list uses)])
         (predict-for-training b dm))
       (booster-train-one-iter! b 0 (car uses) gradients (make-f32vector 24 1.0))

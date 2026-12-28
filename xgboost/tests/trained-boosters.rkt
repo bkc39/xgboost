@@ -4,7 +4,6 @@
 ;; layout that is predicted in place.
 
 (require (only-in ffi/vector f32vector f32vector-ref list->f32vector list->u32vector u64vector)
-         (only-in racket/dict in-dict)
          "../foreign.rkt")
 
 (provide in-place
@@ -29,9 +28,7 @@
   (define dtrain (dmatrix-create-from-mat (regression-features) 8 3))
   (dmatrix-set-float-info! dtrain "label" labels)
   (define b (booster-create (list dtrain)))
-  (booster-set-param! b "verbosity" "0")
-  (for ([(key value) (in-dict params)])
-    (booster-set-param! b key value))
+  (booster-set-params! b (cons '("verbosity" . "0") params))
   (for ([iter (in-range rounds)])
     (booster-update-one-iter! b iter dtrain))
   (values b dtrain))
