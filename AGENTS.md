@@ -149,7 +149,7 @@ by 7.4e-8. A larger difference is not rounding: find it, do not widen the tolera
 
 ```bash
 nix develop .#cuda
-raco test xgboost/examples/test/24-cuda-regression.rkt
+raco test xgboost/examples/test/24-cuda-regression.rkt xgboost/tests/gpu-estimators-test.rkt
 ```
 
 ## Architecture
@@ -272,10 +272,10 @@ XGBoost, to try a change in `cpp/` on a GPU before a release:
 ```bash
 nix develop .#cuda
 
-raco test xgboost/examples/test/24-cuda-regression.rkt
+raco test xgboost/examples/test/24-cuda-regression.rkt xgboost/tests/gpu-estimators-test.rkt
 ```
 
-The test skips where `cuda-available?` is `#f`, that is, on a CPU build. It is not in
+The tests skip where `cuda-available?` is `#f`, that is, on a CPU build. They are not in
 the default test suite.
 
 ## Native packages
