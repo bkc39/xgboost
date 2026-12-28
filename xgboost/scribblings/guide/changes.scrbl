@@ -7,7 +7,8 @@
 
 @title[#:tag "changes-since-0.3"]{Changes since 0.3}
 
-A program for version 0.3 needs the new names, and maybe one of the other edits.
+A program for version 0.3 needs the new names, and maybe one of the other edits. See also
+@secref["changes-since-0.4"].
 
 @section[#:tag "new-names"]{New names}
 
@@ -104,6 +105,6 @@ the numbers and their dimensions. They take @racket[#:iteration-range] instead o
 
 @section[#:tag "changed-packages"]{Packages}
 
-@tt{datasets-core} is a new dependency. The native packages are version 0.4. A library of
+@tt{datasets-core} is a new dependency. A library of
 your own, for @envvar{XGBOOST_NATIVE_LIB_PATH}, must be built again from the sources of this
 version.

@@ -36,9 +36,9 @@ there returns two values, the predictions row by row and the list of their
 dimensions, and takes the rounds to use as a pair, @racket[#:iteration-range]:
 the first round and the one after the last, @racket[0] for the end of the model.
 A range without rounds is an error, except @racket['(0 . 0)], all of them; only
-values and margins may begin at a later round. A dart booster takes a base
-margin on a DMatrix only. As in Python, the contributions and interactions of a loaded
-model with @tt{multi_output_tree} trees are wrong there; @racket[predict] refuses them.
+values and margins may begin at a later round. A parameter that needs another, as the
+objective @racket["multi:softprob"] needs @tt{num_class}, is set together with it, by
+@racketidfont{booster-set-params!}.
 Custom objective training is available by supplying gradient and Hessian
 vectors, with one number for each row and output, for one boosting iteration at
 a time.
@@ -180,6 +180,9 @@ then; the model takes codes from there on:
 
 @racketblock[
 (booster-delete-attr! model "xgboost-rkt:categories")]
+
+A model that Python trained on the categories of pandas has them, but not in that
+attribute. It takes codes here too, and training cannot go on from it.
 
 The training methods @racket["exact"] and
 @racket["gblinear"] do not take categorical features.
@@ -333,7 +336,8 @@ XGBoost library was built for that. A relative path is completed with
 several files, and @litchar{?} or @litchar{#} ends them. XGBoost reads no file with a
 @litchar{#} in its path, and no text file with a @litchar{?} or @litchar{;}. When
 @racket[#:format] is a string, it is appended as a query parameter (for example, libsvm-format
-files load as @racket[#:format "libsvm"]).
+files load as @racket[#:format "libsvm"]). XGBoost deprecates text files, and warns when it
+reads one; @racket[csr->dmatrix] and @racket[dmatrix] take the same data.
 }
 
 @subsection[#:tag "reference-polars"]{Polars Conversions}
@@ -541,7 +545,8 @@ and @racket["error@0.5"], is recorded once; Python appends both to one list.
 With @racket[early-stopping-rounds], training stops when the last metric of the
 last set has not improved for that many rounds. The model keeps all its trees;
 @racket[#:iteration-range 'best] predicts with the best rounds. @racket['auto]
-maximizes AUC, precision, MAP and NDCG, by name, and minimizes any other metric;
+maximizes AUC, precision, MAP, NDCG, @tt{ams@"@"} and @tt{interval-regression-accuracy}, by
+name, and minimizes any other metric;
 @racket[maximize?] says so itself.
 
 @racketblock[
@@ -561,7 +566,8 @@ custom objective: @racket[train] computes margin predictions, calls
 gradients into one boosting iteration. Use @racket[#:rounds 0]
 to construct an untrained Booster bound to the DMatrix (and any
 @racket[#:evals] entries) for manual stepping with
-@racket[booster-update-one-iter!] or @racket[booster-train-one-iter!].
+@racket[booster-update-one-iter!] or @racket[booster-train-one-iter!]. Before its first
+round it cannot predict, be evaluated or be saved as a model.
 
 A @racket[metric-fn] is called after each round for each evaluation set, with the
 predictions and the DMatrix, and returns a name and a number, or a list of them:
@@ -586,11 +592,11 @@ The @racket[callbacks] are called around training and each round; see
 
 With @racket[from], training continues: the rounds are added to those of a booster, a
 file of @racket[save-model] or the bytes of @racket[booster->model-bytes], which is not
-changed. The result is that of one training with all the rounds, unless a round depends
-on chance or on more than the trees before it: with sampled rows or columns, dropped
-trees, the @tt{random} or @tt{shuffle} @tt{feature_selector} of @tt{gblinear}, or
-@tt{lambdarank_unbiased} or the @tt{mean} @tt{lambdarank_pair_method} for ranking. With
-@tt{survival:aft} the model is the same, but the scores of a continued booster are not.
+changed. The result is that of one training with all the rounds, except with
+@tt{lambdarank_unbiased} or the @tt{shuffle} @tt{feature_selector} of @tt{gblinear}. A
+booster also brings its random numbers; a file or bytes do not, so from those it is
+another result too with sampled rows or columns, dropped trees, the @tt{random}
+@tt{feature_selector}, or the @tt{mean} @tt{lambdarank_pair_method} for ranking.
 
 @racketblock[
 (define first-model
@@ -680,7 +686,9 @@ XGBoost-internal state; it has neither a best round nor an evaluation history.
 @defproc[(booster-set-param! [booster booster?] [key any/c] [value any/c])
          void?]{
 Sets a single XGBoost parameter. Keys and values are coerced through the
-same rules as @racket[train]'s @racket[#:params].
+same rules as @racket[train]'s @racket[#:params]. XGBoost checks each parameter when it is
+set: set @tt{num_class} before an objective for classes, and @tt{quantile_alpha} before
+@racket["reg:quantileerror"]. The number of outputs cannot change after the first round.
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]
@@ -699,12 +707,6 @@ Runs one XGBoost-built-in objective boosting round on @racket[dtrain].
 Runs one custom-objective boosting round using user-supplied gradient and
 Hessian vectors. Both vectors must have one entry per row of
 @racket[dtrain] (or per row times num-class for multiclass objectives).
-
-With the gradients of an objective that fits its leaves, such as
-@racket["reg:absoluteerror"], a @racket["dart"] booster can train otherwise than
-@racket[booster-update-one-iter!] while it uses 64 or more DMatrices.
-Each counts once for every OS thread that uses it, training and evaluation sets
-included.
 }
 
 @subsection[#:tag "reference-cv"]{Cross-Validation}
@@ -757,8 +759,7 @@ With a number of @racket[folds], from 2 to the number of rows, the rows are shuf
 divided into parts whose sizes differ by at most one, the larger first. The same
 @racket[random-state] draws the same folds. With @racket[stratified?], each class has
 its share in each fold, by scikit-learn's rule; the labels must be the numbers of
-classes. Without @racket[shuffle?], the rows are taken in order, for stratified folds
-too, which Python shuffles anyway. Python's random numbers are others, so the same seed
+classes. Without @racket[shuffle?], the rows are taken in order. Python's random numbers are others, so the same seed
 gives other folds there.
 
 Or give the folds. Each @racketidfont{fold/c} is a list or vector of the rows to test,
@@ -773,7 +774,7 @@ A DMatrix has its rows' weights, margins and bounds, and the features' names, ty
 categories and weights, in every fold. Ranking data is divided by query: a number of @racket[folds]
 counts queries, a fold that is given must have whole queries, with their rows in order,
 and @racket[stratified?] is an error. The weights of the queries are kept, and must be
-one for each query. Python loses them, and refuses folds that are given for ranking data.
+one for each query. Python refuses folds that are given for ranking data.
 
 With @racket[early-stopping-rounds], training stops when the mean over the folds of the
 last metric for the held-out rows has not improved for that many rounds. The scores
@@ -793,9 +794,8 @@ at the end.
 
 Python's @tt{fpreproc} and @tt{show_stdv} have no counterpart.
 
-The folds are trained in turn, round by round. XGBoost has one source of random numbers,
-so with sampled rows or columns, a fold's model is not the one that @racket[train] gives
-for its rows alone. See @secref["reference-callbacks"] for what the
+The folds are trained in turn, round by round. A fold's model is the one that
+@racket[train] gives for its rows alone. See @secref["reference-callbacks"] for what the
 @racket[callbacks] get.
 }
 
@@ -915,23 +915,14 @@ and @racket[save-best?] is an error.
 @defproc[(learning-rate-scheduler
           [rates (or/c (-> exact-nonnegative-integer? (>=/c 0)) (listof (>=/c 0)))])
          training-callback?]{
-Sets the learning rate after each round, to a round's entry in a list or what a
-procedure returns for the round. As in Python, rate @math{i} takes effect in round
-@math{i + 1}, and round 0 uses @racket[#:eta]; a list needs an entry for the last
-round too. A rate must be finite. In @racket[cv] it is set for every fold. To set the
-rate of the round itself, use a procedure before it:
+Sets the learning rate before each round, to the round's entry in a list or what a
+procedure returns for the round. A list needs an entry for every round. A rate must be
+finite. In @racket[cv] it is set for every fold.
 
 @racketblock[
 (define (rate round)
   (* 0.3 (expt 0.99 round)))
-(train dtrain #:rounds 100 #:callbacks (list (learning-rate-scheduler rate)))
-(train dtrain
-       #:rounds 100
-       #:callbacks
-       (list (training-callback
-              #:before-iteration
-              (lambda (model round scores)
-                (booster-set-param! model 'eta (rate round))))))]
+(train dtrain #:rounds 100 #:callbacks (list (learning-rate-scheduler rate)))]
 }
 
 @defproc[(training-checkpoint [directory path-string?]
@@ -1035,8 +1026,7 @@ similar XGBoost importance modes.
                   [#:validate-features? validate-features? any/c #t]
                   [#:base-margin base-margin base-margin/c #f]
                   [#:output output (or/c 'value 'margin 'contribs
-                                          'approx-contribs 'interactions
-                                          'approx-interactions 'leaf)
+                                          'approx-contribs 'interactions 'leaf)
                             'value]
                   [#:iteration-range iteration-range
                                      (or/c (cons/c exact-nonnegative-integer?
@@ -1077,16 +1067,16 @@ quantiles of the model:
  (list @elem{@racket['value]} @math{(n)} @elem{@math{(n K)}; @racket["multi:softmax"]: @math{(n)}, the class})
  (list @elem{@racket['margin]} @math{(n)} @math{(n K)})
  (list @elem{@racket['contribs], @racket['approx-contribs]} @math{(n F+1)} @math{(n K F+1)})
- (list @elem{@racket['interactions], @racket['approx-interactions]} @math{(n F+1 F+1)} @math{(n K F+1 F+1)})
+ (list @racket['interactions] @math{(n F+1 F+1)} @math{(n K F+1 F+1)})
  (list @elem{@racket['leaf]} @elem{@math{(n T)}, or @math{(n)} for one tree} @math{(n T)}))]
 
-Contributions and interactions are an error for a model with trees of several outputs,
-those of @racket["multi_output_tree"]. A @racket["gblinear"] model has contributions,
+@racket['approx-contribs] is an error for a model with trees of several outputs, those of
+@racket["multi_output_tree"]. A @racket["gblinear"] model has contributions,
 but no interactions or leaves.
 
-Data without rows gives @racket['()], of shape @racket['(0)]. A model without rounds
-gives leaves of shape @math{(n 0)}, where Python's have @math{(0)}. Contributions and
-interactions need a DMatrix with all of the model's features.
+Data without rows gives @racket['()], of shape @racket['(0)]. Contributions and
+interactions need a DMatrix with all of the model's features. A model that has had no round
+does not predict.
 
 @racket[iteration-range] is a pair of the first round and the one after the last;
 an end of @racket[0] is the last round, and @racket['best] stands for the rounds up
@@ -1128,8 +1118,7 @@ row-major order, and their shape, which is that of the array Python returns.}
                           [#:as as (or/c 'list 'f32vector 'predictions) 'list])
          (or/c list? f32vector? predictions?)]{
 As @racket[predict], without building a DMatrix; only values and margins. A
-@racket["dart"] model takes no @racket[base-margin] here, and is an error without
-rounds; a @racket["gblinear"] model does not predict in place.
+@racket["gblinear"] model does not predict in place.
 }
 
 @deftogether[(@defproc[(inplace-predict-csr [booster booster?]

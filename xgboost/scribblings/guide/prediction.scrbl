@@ -93,8 +93,8 @@ end what the model gives before it sees any of them. They sum to the raw score:
 (< (abs (- (apply + shares) score)) 1e-3)
 ]
 
-@racket['interactions] divides it among pairs of features. Both have an approximation,
-@racket['approx-contribs] and @racket['approx-interactions]. @racket['leaf] is the leaf of
+@racket['interactions] divides it among pairs of features. @racket['approx-contribs] is a
+faster approximation of the first. @racket['leaf] is the leaf of
 each tree in which the row ends. @racket[predict] in the reference has the shape of each.
 
 @section[#:tag "rounds"]{Rounds and starting scores}

@@ -1,0 +1,58 @@
+#lang scribble/manual
+
+@(require (for-label racket/base
+                     "../../main.rkt"))
+
+@title[#:tag "changes-since-0.4"]{Changes since 0.4}
+
+XGBoost is 3.5.0 now; it was 3.0.5. Programs keep their form, but a new model has other
+numbers. The notes of the releases between them have the details:
+@hyperlink["https://github.com/dmlc/xgboost/releases"]{XGBoost releases}.
+
+@section[#:tag "changed-models-0.4"]{Models}
+
+A saved model of 0.4 loads, predicts the same and can be continued, and its categories are
+kept. In bytes from @racket[booster->bytes] only the model is read: give the parameters
+again.
+
+@section[#:tag "changed-training-0.4"]{Training}
+
+@itemlist[
+ @item{The first score comes from the labels for more objectives, and is the exact optimum.
+       A model with several outputs has one for each. @racket[(base_score . 0.5)] sets it.}
+ @item{Objectives for several classes, Poisson, gamma, Tweedie, quantiles and
+       @racket["reg:absoluteerror"] have new derivatives, so their trees differ.}
+ @item{Sampled rows and columns are others for the same @tt{seed}. Every booster has its own
+       random numbers: in @racket[cv], a fold's model is that of its rows alone.}
+ @item{A split takes one category from the others. For groups of categories, as before, set
+       @racket[(max_cat_to_onehot . 4)].}
+ @item{@racket[learning-rate-scheduler] sets the rate of the round itself, not of the next.}
+ @item{The metrics @tt{ndcg}, @tt{map} and @tt{pre} are computed in another way. Early
+       stopping also maximizes @tt{ams@"@"} and @tt{interval-regression-accuracy}.}
+ @item{@tt{interaction_constraints} hold for the whole path from the root to a split.}
+ @item{@tt{scale_pos_weight} is for the logistic objectives only.}
+ @item{The boosters @tt{gblinear} and @tt{dart} and the text files of @racket[uri->dmatrix]
+       are deprecated, and XGBoost warns of them on the standard error port. For @tt{dart},
+       set @tt{rate_drop} without @tt{booster}.}]
+
+@section[#:tag "changed-errors-0.4"]{Errors}
+
+These calls raise an exception now:
+
+@itemlist[
+ @item{a prediction, an evaluation or @racket[save-model] with a booster before its first
+       round;}
+ @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: set
+       @tt{num_class} or @tt{quantile_alpha} first;}
+ @item{another number of outputs after the first round;}
+ @item{@racket['approx-interactions], which XGBoost no longer has.}]
+
+These work now: @racket['contribs], @racket['interactions] and the gain of
+@racket[booster-feature-score] for @racket["multi_output_tree"], and
+@racket[#:base-margin] with the booster @racket["dart"] in @racket[inplace-predict].
+
+@section[#:tag "changed-packages-0.4"]{Packages}
+
+Linux needs glibc 2.28 or later. The CUDA build needs a GPU of compute capability 7.0 or
+later. The native packages are version 0.5, and a library of your own, for
+@envvar{XGBOOST_NATIVE_LIB_PATH}, must be built again.

@@ -24,7 +24,8 @@ The [manual](https://docs.racket-lang.org/xgboost/) has
 - the [Modeling Cookbook](https://docs.racket-lang.org/xgboost/examples.html), a
   complete program for each kind of task,
 - the [reference](https://docs.racket-lang.org/xgboost/reference.html),
-- [Changes since 0.3](https://docs.racket-lang.org/xgboost/changes-since-0_3.html).
+- [Changes since 0.4](https://docs.racket-lang.org/xgboost/changes-since-0_4.html) and
+  [since 0.3](https://docs.racket-lang.org/xgboost/changes-since-0_3.html).
 
 ## Installation
 
@@ -33,7 +34,7 @@ raco pkg install xgboost
 ```
 
 This also installs the XGBoost library, for Linux on x86_64 and aarch64 with
-glibc 2.17 or later, and for macOS 12 or later on Apple silicon. On x86_64 Linux
+glibc 2.28 or later, and for macOS 12 or later on Apple silicon. On x86_64 Linux
 with an NVIDIA GPU it downloads the CUDA build too: see
 [Training on a GPU](https://docs.racket-lang.org/xgboost/config.html).
 
