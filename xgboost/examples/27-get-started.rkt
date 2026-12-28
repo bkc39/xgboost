@@ -22,10 +22,10 @@ bst.fit(X_train, y_train)
 preds = bst.predict(X_test)
 }
 
-The binding has no scikit-style @tt{XGBClassifier} estimator, so instead of
-@tt{.fit}/@tt{.predict} we build a @tech{DMatrix} and call @racket[train] /
-@racket[predict] --- the same flow the upstream R, Julia, and Scala quickstarts
-use. @racket[load-iris] and @racket[train-test-split] come from
+The counterpart of @tt{XGBClassifier} is @racket[xgb-classifier-fit], which
+@secref["ex-classifier"] shows. Here we build a @tech{DMatrix} and call
+@racket[train] / @racket[predict] --- the same flow the upstream R, Julia, and
+Scala quickstarts use. @racket[load-iris] and @racket[train-test-split] come from
 @racketmodname[xgboost/private/demo-utils] (@racket[load-iris] reads a bundled copy
 of the UCI dataset). Iris has three classes, so we
 use @racket["multi:softmax"] with @racket[#:num-class] @racket[3] --- then

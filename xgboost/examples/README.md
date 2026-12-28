@@ -36,7 +36,7 @@ build; they skip gracefully on CPU-only builds.
 ## Start here
 
 If you are new to the bindings, read the
-[user guide](../xgboost/scribblings/xgboost-guide.scrbl) (published at
+[user guide](../scribblings/guide.scrbl) (published at
 <https://docs.racket-lang.org/xgboost/>) and run **`27-get-started.rkt`**, the
 Racket counterpart of XGBoost's
 [Get Started](https://xgboost.readthedocs.io/en/stable/get_started.html) page.

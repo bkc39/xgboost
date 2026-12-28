@@ -274,7 +274,7 @@
             buildPhase = ''
               runHook preBuild
               ${installRacketPackages}
-              raco setup -j 2 --pkgs polars datasets-core
+              raco setup -j 2 --pkgs polars datasets-core threading-doc
               bash scripts/docs-gate.sh
               runHook postBuild
             '';
@@ -406,7 +406,7 @@
               export XGBOOST_NATIVE_LIB_PATH="${cpp}"
               export PLTUSERHOME="$PWD/.racket-user"
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-datasets-docs-native"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-datasets-threading-docs-native"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
@@ -419,7 +419,7 @@
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 raco setup -j 2 --no-docs --pkgs xgboost
-                raco setup -j 2 --pkgs polars datasets-core
+                raco setup -j 2 --pkgs polars datasets-core threading-doc
                 echo "Installing the pinned Resyntax..."
                 # No --no-setup here: let `raco pkg install` run its own setup,
                 # which is scoped to the new user-scope packages.  A bare

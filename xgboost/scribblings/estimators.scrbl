@@ -410,10 +410,10 @@ The number of features.}
          (listof (or/c flonum? (listof flonum?)))]
 @defproc[(xgb-ranker-result-feature-importances [result xgb-ranker-result?])
          (listof (or/c flonum? (listof flonum?)))])]{
-The share of each feature in the gain of all splits, in the order of the features, as
-Python's @tt{feature_importances_}. For a @tt{gblinear} model it is the share in the
-weights, with a list for each feature if there are more than two classes. The weights of
-several classes may have a sum near 0, by which they are divided: the shares then mean
+The mean gain of the splits on each feature, divided by the sum of these means, in the order
+of the features, as Python's @tt{feature_importances_}. For a @tt{gblinear} model it is the
+share in the weights, with a list for each feature if there are more than two classes. The
+weights of several classes may have a sum near 0, by which they are divided: the shares then mean
 little, and differ from Python's.
 @racket[booster-feature-score] has other kinds of importance. It has no gain for
 @tt{multi_output_tree} trees, so neither do these.}

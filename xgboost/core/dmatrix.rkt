@@ -8,8 +8,11 @@
 
 (require (for-syntax racket/base)
          ffi/vector
-         (only-in racket/match match-define)
+         (only-in json jsexpr->string)
+         (only-in racket/match match match-define)
+         (only-in racket/string string-join string-split)
          syntax/parse/define
+         (only-in threading ~>)
          (prefix-in foreign:
                     (except-in "../foreign.rkt" dmatrix-create-from-csc dmatrix-create-from-csr))
          (prefix-in foreign:
@@ -172,16 +175,43 @@
   (check-column-codes s columns (types->codes types) missing)
   (foreign:dmatrix-create-from-columnar columns (missing->flonum missing)))
 
+(define (uri? v)
+  (and (string? v) (regexp-match? #rx"://" v)))
+
+;; XGBoost reads a name as UTF-8, but Racket loses what is not ASCII in the locale "C".
+(define (call-with-utf-8-paths thunk)
+  (parameterize ([current-locale #f])
+    (thunk)))
+
+;; XGBoost ends the name of a file at a "#", and that of a text file also at a "?" or a ";".
+(define (file->uri file #:text? text?)
+  (define complete (path->string (path->complete-path file)))
+  (match (regexp-match (if text? #rx"[#?;]" #rx"#") complete)
+    [(list character)
+     (raise-arguments-error 'uri->dmatrix
+                            "XGBoost cannot read a file with this character in its path"
+                            "character" character
+                            "path" complete)]
+    [_ complete]))
+
 (define (uri->dmatrix uri-or-path
                       #:format [fmt #f]
                       #:silent? [silent? #t])
   (define base
-    (cond [(path? uri-or-path) (path->string uri-or-path)]
-          [else uri-or-path]))
-  (define uri (if fmt (format "~a?format=~a" base fmt) base))
-  (define cfg
-    (format "{\"uri\":~s,\"silent\":~a}" uri (if silent? 1 0)))
-  (foreign:dmatrix-create-from-uri cfg))
+    (call-with-utf-8-paths
+     (lambda ()
+       (match uri-or-path
+         [(? uri?) uri-or-path]
+         [(or (? path?) (? file-exists?)) (file->uri uri-or-path #:text? fmt)]
+         [(regexp #rx"^([^?#]*)(.*)$" (list _ files query))
+          (define uris
+            (for/list ([file (in-list (string-split files ";"))])
+              (file->uri file #:text? #t)))
+          (string-join uris ";" #:after-last query)]))))
+  (define uri (if fmt (string-append base "?format=" fmt) base))
+  (~> (hasheq 'uri uri 'silent (if silent? 1 0))
+      jsexpr->string
+      foreign:dmatrix-create-from-uri))
 
 (define (dmatrix->list dm)
   (foreign:dmatrix->list dm))
@@ -193,7 +223,11 @@
   (foreign:dmatrix-slice dm indices #:allow-groups? allow-groups?))
 
 (define (dmatrix-save-binary! dm path #:silent? [silent? #t])
-  (foreign:dmatrix-save-binary! dm path #:silent? silent?))
+  (define uri-or-path
+    (if (uri? path)
+        path
+        (call-with-utf-8-paths (lambda () (path->complete-path path)))))
+  (foreign:dmatrix-save-binary! dm uri-or-path #:silent? silent?))
 
 (define-syntax-parse-rule (define-float-setter name:id field:str accept:expr) ;; noqa
   (define (name dm xs) ;; noqa

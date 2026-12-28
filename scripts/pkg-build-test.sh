@@ -35,9 +35,9 @@ scripts/install-checkout.sh
 echo "--- doc-build guard: render the manual from a package-only copy (mirrors the catalog) ---"
 # The catalog builds source=...?path=xgboost, i.e. only the xgboost/ subtree.
 # Render from an isolated copy of just xgboost/ so any out-of-package @lp-include
-# (e.g. ../../examples/...) fails here exactly as it does on pkg-build. Rendering
-# needs only label-phase bindings, so PLTCOLLECTS resolves `xgboost` to the copy
-# without the native library.
+# (e.g. ../../examples/...) fails here exactly as it does on pkg-build. PLTCOLLECTS
+# resolves `xgboost` to the copy, whose user guide runs its examples with the native
+# package installed above.
 guard_root=$(mktemp -d)
 trap 'rm -rf "$guard_root"' EXIT
 cp -R xgboost "$guard_root/xgboost"

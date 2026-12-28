@@ -9,6 +9,7 @@
            racket/file
            (only-in racket/flonum flvector)
            (only-in racket/list first last make-list remove-duplicates second)
+           racket/match
            rackunit
            (prefix-in ffi: "../foreign.rkt")
            "../foreign/raw.rkt"
@@ -196,6 +197,61 @@
         (check-equal? (dmatrix-rows dm) 2)
         (check-equal? (dmatrix-cols dm) 3))
       (lambda () (when (file-exists? tmp) (delete-file tmp)))))
+
+  (test-case "the files of a DMatrix are found from the current directory"
+    (define dir (make-temporary-directory))
+    (dynamic-wind
+      void
+      (lambda ()
+        (parameterize ([current-directory dir])
+          (dmatrix-save-binary! (dmatrix '((1.0) (2.0) (3.0))) "rows.dmatrix")
+          (check-true (file-exists? (build-path dir "rows.dmatrix")))
+          (with-output-to-file "rows.txt" (lambda () (displayln "1 0:7")))
+          (check-equal? (map dmatrix-rows (list (uri->dmatrix "rows.dmatrix")
+                                                (uri->dmatrix (string->path "rows.dmatrix"))
+                                                (uri->dmatrix "rows.txt" #:format "libsvm")
+                                                (uri->dmatrix "rows.txt?format=libsvm")))
+                        '(3 3 1 1))
+          (check-equal? (dmatrix-rows (uri->dmatrix "rows.txt;rows.txt?format=libsvm")) 2)
+          (define uri (string-append "file://" (path->string (build-path dir "by-uri.dmatrix"))))
+          (dmatrix-save-binary! (dmatrix '((1.0) (2.0))) uri)
+          (check-equal? (map dmatrix-rows (list (uri->dmatrix uri) (uri->dmatrix "by-uri.dmatrix")))
+                        '(2 2))
+          (check-exn #rx"unknown filesystem protocol nothing://"
+                     (lambda () (uri->dmatrix "nothing://a/rows.txt" #:format "libsvm")))))
+      (lambda () (delete-directory/files dir))))
+
+  (test-case "uri->dmatrix refuses a path that a URI of XGBoost cannot carry"
+    (define dir (make-temporary-directory))
+    (define (check-load rows character file #:format [fmt #f])
+      (define (load) (uri->dmatrix file #:format fmt))
+      (if character
+          (check-exn (pregexp (format "cannot read a file .*character: \"[~a]\"" character)) load)
+          (check-equal? (dmatrix-rows (load)) rows)))
+    (dynamic-wind
+      void
+      (lambda ()
+        (for* ([locale (in-list '("" "C"))]
+               [names (in-list '(("C#" "#" "#") ("why?" #f "?") ("a;b" #f ";") ("caf\u00E9 \"x\"" #f #f)))])
+          (match-define (list directory ends-binary ends-text) names)
+          (define directory-path (bytes->path (string->bytes/utf-8 directory)))
+          (make-directory (build-path dir directory-path))
+          (parameterize ([current-directory dir]
+                         [current-locale locale])
+            (dmatrix-save-binary! (dmatrix '((1.0) (2.0) (3.0)))
+                                  (string-append directory "/rows.dmatrix")))
+          (parameterize ([current-directory (build-path dir directory-path)]
+                         [current-locale locale])
+            (with-output-to-file "rows.txt" (lambda () (displayln "1 0:7")))
+            (check-load 3 ends-binary "rows.dmatrix")
+            (check-load 1 ends-text "rows.txt?format=libsvm"))
+          (parameterize ([current-directory dir]
+                         [current-locale locale])
+            (check-load 3 ends-binary (string-append directory "/rows.dmatrix"))
+            (check-load 3 ends-binary (build-path directory-path "rows.dmatrix"))
+            (check-load 1 ends-text (string-append directory "/rows.txt") #:format "libsvm")
+            (delete-directory/files (build-path dir directory-path)))))
+      (lambda () (delete-directory/files dir))))
 
   (test-case "dmatrix metadata: named info and feature info round-trip"
     (define dm (dmatrix '((1.0 2.0) (3.0 4.0))))

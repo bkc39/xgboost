@@ -1,258 +1,290 @@
 #lang scribble/manual
 
-@(require (for-label ffi/vector
+@(require scribble/example
+          "../utils.rkt"
+          (for-label datasets/core
+                     ffi/vector
                      racket/base
-                     racket/contract
                      racket/dict
+                     racket/function
                      racket/list
+                     threading
                      "../../main.rkt"))
+
+@(define ev (make-xgboost-eval))
 
 @title[#:tag "training"]{Training}
 
-@racket[train] fits a booster to a DMatrix, or to any data that @racket[dmatrix]
-accepts, with its @racket[#:labels]. The @racket[#:rounds] keyword sets the number of boosting iterations; the result is
-an opaque booster value:
+@racket[train] trains a booster on a @tech{DMatrix}, or on any data that @racket[dmatrix]
+takes, with its @racket[#:labels]. This chapter predicts the
+@tt{response} of the @racket['diabetes] table, which @secref["choosing"] describes. Every
+fifth patient is kept to test the model, and every fifth to follow the training:
 
-@racketblock[
-(require xgboost)
+@examples[#:eval ev #:label #f
+(require datasets/core
+         ffi/vector
+         racket/dict
+         racket/function
+         racket/list
+         threading
+         xgboost)
 
-(define dtrain
-  (dmatrix rows #:labels labels))
+(define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
+(define (part . places)
+  (dmatrix-slice patients
+                 (filter (lambda (row) (memv (modulo row 5) places))
+                         (range (dmatrix-rows patients)))))
+(define dtest (part 0))
+(define dvalid (part 1))
+(define dtrain (part 2 3 4))
 
 (define model
-  (train dtrain
-         #:objective "reg:squarederror"
-         #:max-depth 3
-         #:eta 0.1
-         #:verbosity 0
-         #:rounds 50))
-
-(train rows #:labels labels #:rounds 50)
+  (train dtrain #:rounds 50 #:max-depth 3 #:eta 0.1))
 ]
 
-With a table or DataFrame, name the label column. The evaluation sets can then be
-tables or DataFrames too:
+@section[#:tag '("early-stopping" "Evaluation_sets")]{Scores and early stopping}
 
-@racketblock[
-(define priced
-  (train houses
-         #:labels "price"
-         #:evals (list (cons "valid" valid-houses))
-         #:rounds 50))
+@racket[#:evals] names the data to score after each round, and @racket[#:eval-metric] the
+metrics. A set is a DMatrix with labels. If the training data is a table or DataFrame, and
+@racket[#:labels] names its column, a set can be one too.
 
-(booster-feature-names priced)  (code:comment "the columns of houses, but \"price\"")
-]
+Training on for too long makes a model worse on new data.
+@racket[#:early-stopping-rounds] ends it when the last metric of the last set has not
+improved for that many rounds:
 
-The booster keeps these names, in saved models too, and refuses later data whose
-names differ: see @secref["prediction"].
-
-The returned booster keeps the training DMatrix (and any @racket[#:evals]
-DMatrices) reachable, so their native buffers stay alive for as long as the
-booster does.
-
-@section{Saving and loading models}
-
-@racket[save-model] writes the trained tree ensemble to a file; XGBoost picks
-the format from the extension (use @filepath{.json} or @filepath{.ubj}).
-@racket[load-model] reads it back into a fresh booster:
-
-@racketblock[
-(save-model model "model.json")
-(define reloaded (load-model "model.json"))
-]
-
-To keep the model in memory instead of on disk, serialize to bytes.
-@racket[booster->model-bytes] defaults to compact UBJSON; pass
-@racket[#:format "json"] for the textual form. @racket[model-bytes->booster]
-reverses either:
-
-@racketblock[
-(define blob (booster->model-bytes model))           (code:comment "UBJSON")
-(define json (booster->model-bytes model #:format "json"))
-(define restored (model-bytes->booster blob))
-]
-
-A model loaded by any of these routes produces the same predictions as the
-original booster.
-
-@margin-note{@racket[save-model] persists only the trained trees. The full-state
-snapshots described in @secref["config"] have the parameters too.}
-
-@section[#:tag "early-stopping"]{Scores and early stopping}
-
-With evaluation sets, @racket[train] computes their metrics after each round and
-prints them. Give it more rounds than it needs, and
-@racket[#:early-stopping-rounds] ends the training when the last metric of the last
-set has not improved for that many rounds:
-
-@racketblock[
-(define model
+@examples[#:eval ev #:label #f
+(define stopped
   (train dtrain
          #:rounds 1000
+         #:max-depth 3
+         #:eta 0.1
          #:evals (list (cons "train" dtrain) (cons "valid" dvalid))
          #:eval-metric '("mae" "rmse")
          #:early-stopping-rounds 20
-         #:verbose-eval 50))
+         #:verbose-eval 20))
 ]
 
-Here it prints every 50th round and the last; @racket[#:verbose-eval #f] prints
-nothing. The metric's name tells whether more is better: AUC, precision, MAP and
-NDCG are maximized. Give @racket[#:maximize?] if the name does not tell.
+@racket[#:verbose-eval 20] prints every 20th round and the last. Without it every round is
+printed, and with @racket[#f] none. The name of a metric tells whether more is better, as
+it is for AUC, precision, MAP and NDCG; if not, give @racket[#:maximize?].
 
-The model keeps the rounds after the best one, and @racket[predict] uses them all
-unless told otherwise:
+The model keeps the rounds after the best one, and @racket[predict] uses them all unless
+told otherwise:
 
-@racketblock[
-(booster-best-iteration model)
-(booster-best-score model)
-(predict model dtest #:iteration-range 'best)
+@examples[#:eval ev #:label #f
+(booster-boosted-rounds stopped)
+(booster-best-iteration stopped)
+(booster-best-score stopped)
+(take (predict stopped dtest #:iteration-range 'best) 3)
 ]
 
-@racket[save-model] keeps the best round and its score, for
-@racket[load-model] and for Python.
+@racket[booster-eval-history] has the scores of all rounds, by set and metric:
 
-The scores stay on the booster, as association lists by set and metric, or as a
-DataFrame with a column for each:
-
-@racketblock[
-(~> model booster-eval-history (dict-ref "valid") (dict-ref "rmse"))
-(~> model booster-eval-history eval-history->dataframe)
+@examples[#:eval ev #:label #f
+(~> stopped booster-eval-history (dict-ref "valid") (dict-ref "rmse") (take 3))
 ]
+
+@racket[eval-history->dataframe] makes a Polars @tech{DataFrame} of them, with a column such
+as @racket["valid-rmse"] for each metric of each set.
 
 @section[#:tag "cross-validation"]{Cross-validation}
 
-@racket[cv] holds out each row once, instead of the same rows always. It trains a
-booster for each fold and gives the mean and the standard deviation of their scores:
+On little data, one set held out says little. @racket[cv] divides the rows into folds,
+trains a booster for each fold on the other rows, and gives the mean and the standard
+deviation of the scores:
 
-@racketblock[
-(define r
-  (cv houses #:labels "price" #:folds 5 #:rounds 200 #:early-stopping-rounds 20))
-(cv-result->dataframe r)
+@examples[#:eval ev #:label #f
+(define scores
+  (cv patients
+      #:folds 5
+      #:rounds 200
+      #:max-depth 3
+      #:eta 0.1
+      #:early-stopping-rounds 20))
+(cv-result-best-iteration scores)
+(cv-result-best-score scores)
+(map car (cv-result-scores scores))
 ]
 
-The boosters of the folds are dropped. Train the model on all rows, for the number of
-rounds that was best; rounds count from 0:
+@racket[cv-result->dataframe] makes a DataFrame of the scores. The boosters are dropped,
+unless you give @racket[#:keep-models? #t].
 
-@racketblock[
-(train houses #:labels "price" #:rounds (add1 (cv-result-best-iteration r)))
+Rounds are counted from 0, so train the model on all rows with one round more than the
+number of the best:
+
+@examples[#:eval ev #:label #f
+(define final
+  (train patients
+         #:rounds (add1 (cv-result-best-iteration scores))
+         #:max-depth 3
+         #:eta 0.1))
 ]
 
-The same @racket[#:random-state] gives the same folds, so parameters can be compared:
+The same @racket[#:random-state] draws the same folds, and it has a default, so the scores
+of several parameters can be compared:
 
-@racketblock[
-(define by-depth
-  (for/list ([depth (in-list '(1 2 6))])
-    (cons depth
-          (cv-result-best-score
-           (cv houses #:labels "price" #:max-depth depth #:rounds 200
-               #:early-stopping-rounds 20)))))
-(argmin cdr by-depth)
+@examples[#:eval ev #:label #f
+(define (score depth)
+  (cv-result-best-score
+   (cv patients #:folds 5 #:rounds 200 #:max-depth depth #:eta 0.1
+       #:early-stopping-rounds 20)))
+(argmin score '(1 3 6))
 ]
 
-Use @racket[#:stratified? #t] for classes of which some are rare. Rows that belong
-together, or follow each other in time, need folds of your own. Give the rows to test in
-each fold, or a pair of the rows to train on and those to test. For rows in the order of
-time, train on the earlier ones:
+Use @racket[#:stratified? #t] if some classes are rare. Rows that belong together, or
+follow each other in time, need folds of your own: the rows to test in each, or a pair of
+the rows to train on and those to test. For rows in the order of time, train on the earlier
+ones:
 
-@racketblock[
-(cv dtrain #:folds (list (range 0 20) (range 20 40)))
-(cv dtrain
-    #:folds (list (cons (range 0 20) (range 20 30))
-                  (cons (range 0 30) (range 30 40))))
+@examples[#:eval ev #:label #f
+(define in-time
+  (cv patients
+      #:folds (list (cons (range 0 200) (range 200 300))
+                    (cons (range 0 300) (range 300 442)))))
+(length (cv-result-folds in-time))
 ]
 
-See @secref["ex-cross-validation"] for a complete program.
+@secref["ex-cross-validation"] is a complete program.
 
 @section[#:tag "metric-functions"]{Your own metric}
 
-A @racket[#:metric-fn] scores the predictions for each evaluation set after each
-round. It returns a name and a number, which is printed, recorded and used by early
-stopping as XGBoost's scores are:
+A @racket[#:metric-fn] gets the predictions for an evaluation set and its DMatrix after
+each round, and returns a name and a number. That is printed, kept, and used to stop, as
+the scores of XGBoost are. This one is the share of predictions within 50 of the truth:
 
-@racketblock[
-(define (accuracy predictions dm)
-  (define right
-    (for/sum ([p (in-list (f32vector->list predictions))]
-              [label (in-list (dmatrix-label dm))])
-      (if (= label (if (> p 0.5) 1 0)) 1 0)))
-  (cons "accuracy" (/ right (dmatrix-rows dm))))
+@examples[#:eval ev #:label #f
+(define (within-50 predictions dm)
+  (define labels (dmatrix-label dm))
+  (define near
+    (count (lambda (p y) (< (abs (- p y)) 50)) (f32vector->list predictions) labels))
+  (cons "within-50" (/ near (length labels))))
 
-(train dtrain
-       #:objective "binary:logistic"
-       #:rounds 1000
-       #:evals (list (cons "valid" dvalid))
-       #:metric-fn accuracy
-       #:early-stopping-rounds 20
-       #:maximize? #t)
+(define by-share
+  (train dtrain
+         #:rounds 1000
+         #:max-depth 3
+         #:eta 0.1
+         #:evals (list (cons "valid" dvalid))
+         #:metric-fn within-50
+         #:early-stopping-rounds 20
+         #:maximize? #t
+         #:verbose-eval #f))
+(booster-best-score by-share)
 ]
 
-Without @racket[#:maximize?], this would stop at the lowest accuracy.
+Without @racket[#:maximize?], the training would stop at the lowest share.
 
 @section[#:tag "callbacks"]{Callbacks}
 
-A callback is called around the training and each round. This one stops when the score
-is good enough:
+A callback runs before or after the training, or each of its rounds. One that returns
+@racket[#t] for a round ends the training:
 
-@racketblock[
+@examples[#:eval ev #:label #f
 (define good-enough
   (training-callback
    #:after-iteration
    (lambda (model round scores)
-     (~> scores (dict-ref "valid") (dict-ref "rmse") (< 0.1)))))
+     (~> scores (dict-ref "valid") (dict-ref "rmse") (< 60)))))
 
-(train dtrain
-       #:rounds 1000
-       #:evals (list (cons "valid" dvalid))
-       #:callbacks (list good-enough))
+(define early
+  (train dtrain
+         #:rounds 1000
+         #:max-depth 3
+         #:eta 0.1
+         #:evals (list (cons "valid" dvalid))
+         #:callbacks (list good-enough)
+         #:verbose-eval #f))
+(booster-boosted-rounds early)
 ]
 
-It gets the scores of one round. @racket[(booster-eval-history model)] has those of
-the rounds so far.
+Three come with the package. @racket[early-stopping] stops by any metric of any set, and
+can return only the rounds up to the best. @racket[learning-rate-scheduler] changes the
+learning rate. @racket[training-checkpoint] saves the model every so many rounds:
 
-Three come with the package. @racket[early-stopping] does what
-@racket[#:early-stopping-rounds] does, by a metric that you choose, and can return the
-model of the best round. @racket[learning-rate-scheduler] changes the learning rate.
-@racket[training-checkpoint] saves the model every so many rounds:
+@examples[#:eval ev #:label #f
+(make-directory "checkpoints")
 
-@racketblock[
-(train dtrain
-       #:rounds 1000
-       #:evals (list (cons "train" dtrain) (cons "valid" dvalid))
-       #:eval-metric '("mae" "rmse")
-       #:callbacks
-       (list (early-stopping #:rounds 20 #:metric-name "mae" #:save-best? #t)
-             (learning-rate-scheduler (lambda (round) (* 0.3 (expt 0.99 round))))
-             (training-checkpoint "checkpoints" #:interval 50)))
+(define scheduled
+  (train dtrain
+         #:rounds 200
+         #:max-depth 3
+         #:evals (list (cons "train" dtrain) (cons "valid" dvalid))
+         #:eval-metric '("mae" "rmse")
+         #:callbacks
+         (list (early-stopping #:rounds 20 #:metric-name "mae" #:save-best? #t)
+               (learning-rate-scheduler (lambda (round) (* 0.1 (expt 0.99 round))))
+               (training-checkpoint "checkpoints" #:interval 10))
+         #:verbose-eval #f))
+(directory-list "checkpoints")
 ]
 
-@section[#:tag "continuing"]{Continuing}
+@section[#:tag "continuing"]{Continuing a model}
 
-@racket[#:from] adds rounds to a model, or to the file or bytes of one, which stays as
-it is:
+@racket[#:from] adds rounds to a copy of a booster, or of a model in a file or in bytes:
 
-@racketblock[
-(define longer
-  (train dtrain #:rounds 50 #:from model))
-(train dtrain #:rounds 50 #:from "model.ubj" #:max-depth 3 #:eta 0.1)
+@examples[#:eval ev #:label #f
+(define longer (train dtrain #:rounds 25 #:from model))
+(map booster-boosted-rounds (list model longer))
+
+(save-model model "model.ubj")
+(define from-file
+  (train dtrain #:rounds 25 #:from "model.ubj" #:max-depth 3 #:eta 0.1))
+(equal? (predict longer dtest) (predict from-file dtest))
 ]
 
 A booster brings its parameters along. A file does not have them, so give them again.
-Only the @tt{booster} cannot change: the trees of a @tt{gbtree} model are not those of a
-@tt{dart} model.
+Only the @tt{booster} cannot change: the trees of a @racket["gbtree"] model are not those of
+a @racket["dart"] model.
+
+@section[#:tag '("objectives"
+                 "The___objective-fn_keyword"
+                 "Stepping_a_custom_objective_by_hand")]{Your own objective}
+
+An @racket[#:objective-fn] is the loss to train with. It gets the raw scores of the model
+for the training data, and returns the first and the second derivative of the loss of each
+row by its score. For half the squared error these are the error and 1:
+
+@examples[#:eval ev #:label #f
+(define (squared-error scores dm)
+  (define errors (map - (f32vector->list scores) (dmatrix-label dm)))
+  (values errors (map (const 1) errors)))
+
+(define own
+  (train dtrain #:rounds 50 #:max-depth 3 #:eta 0.1 #:objective-fn squared-error))
+]
+
+XGBoost has many objectives by name, such as @racket["reg:absoluteerror"],
+@racket["count:poisson"] and @racket["survival:aft"]; the @secref["examples"] use several.
 
 @section[#:tag "own-loop"]{Your own loop}
 
-For full control, build an untrained booster with
-@racket[#:rounds 0] and step it with @racket[booster-update-one-iter!].
-@racket[booster-eval-one-iter] returns XGBoost's line of metrics, which
-@racket[parse-eval-line] turns into a hash:
+Zero rounds give a booster to train round by round. @racket[booster-eval-one-iter] returns
+XGBoost's line of scores, and @racket[parse-eval-line] reads it:
 
-@racketblock[
+@examples[#:eval ev #:label #f
 (define evals (list (cons "valid" dvalid)))
-(define stepped (train dtrain #:evals evals #:rounds 0))
+(define stepped
+  (train dtrain #:rounds 0 #:max-depth 3 #:eta 0.1 #:evals evals #:verbose-eval #f))
 
-(for ([round (in-range 30)])
-  (booster-update-one-iter! stepped round dtrain)
-  (define scores (parse-eval-line (booster-eval-one-iter stepped round evals)))
-  (printf "round ~a: ~a\n" round (hash-ref scores "valid-rmse")))
+(for ([round (in-range 50)])
+  (booster-update-one-iter! stepped round dtrain))
+(~> stepped
+    (booster-eval-one-iter 49 evals)
+    parse-eval-line
+    (hash-ref "valid-rmse"))
+(equal? (predict stepped dtest) (predict model dtest))
 ]
+
+@racket[booster-train-one-iter!] does a round with derivatives that you give:
+
+@examples[#:eval ev #:label #f
+(define by-hand (train dtrain #:rounds 0 #:max-depth 3 #:eta 0.1))
+
+(for ([round (in-range 50)])
+  (define scores (predict by-hand dtrain #:output 'margin #:as 'f32vector))
+  (define-values (gradient hessian) (squared-error scores dtrain))
+  (booster-train-one-iter! by-hand round dtrain gradient hessian))
+(equal? (predict by-hand dtest) (predict own dtest))
+]
+
+@(close-xgboost-eval ev)

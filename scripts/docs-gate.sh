@@ -7,7 +7,7 @@ doc=$(racket -e '(display (build-path (collection-path "xgboost") "doc" "xgboost
 rm -rf "$doc"
 
 rc=0
-log=$(raco setup -j 2 --pkgs xgboost 2>&1) || rc=$?
+log=$(raco setup -j 2 --check-pkg-deps --pkgs xgboost 2>&1) || rc=$?
 echo "$log"
 [ "$rc" -eq 0 ] || { echo "raco setup exited $rc." >&2; exit 1; }
 
@@ -22,3 +22,7 @@ if [ -n "$warnings$badlinks" ]; then
   exit 1
 fi
 echo "Manual built without warnings: $doc"
+
+here=$(dirname "$0")
+racket "$here/run-readme.rkt" "$here/../README.md"
+echo "The programs of README.md run."
