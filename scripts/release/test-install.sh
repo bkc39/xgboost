@@ -58,6 +58,16 @@ if [ "$native" = xgboost-x86_64-linux ]; then
   XGBOOST_DEVICE=cpu racket "$here/train.rkt" cpu
 fi
 
+if [ "$native" = xgboost-aarch64-macosx ]; then
+  echo "--- the libomp it loads"
+  DYLD_PRINT_LIBRARIES=1 racket "$here/train.rkt" cpu >"$work/dyld.log" 2>&1
+  grep "/libomp[.]dylib$" "$work/dyld.log"
+  # Upstream's rpath puts Homebrew's first.
+  if [ ! -e /opt/homebrew/opt/libomp ]; then
+    grep "/$native/native-libs/libomp[.]dylib$" "$work/dyld.log"
+  fi
+fi
+
 echo "--- a distributed program"
 raco exe -o "$work/train" "$here/train.rkt"
 raco distribute "$work/bundle" "$work/train"
