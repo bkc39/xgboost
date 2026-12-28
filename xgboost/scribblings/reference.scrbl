@@ -1,6 +1,7 @@
 #lang scribble/manual
 
-@(require (for-label (only-in datasets/core dataset-missing dataset-table dataset-table? load-dataset-table)
+@(require (for-label (only-in datasets/core dataset-missing dataset-table dataset-table-column dataset-table?
+                              load-dataset-table)
                      ffi/vector
                      racket/base
                      racket/contract
@@ -45,14 +46,12 @@ a time.
 @section{Example}
 
 @racketblock[
-(require xgboost)
+(require datasets/core xgboost)
 
 (define dtrain
-  (dmatrix '((1.0 2.0 0.5)
-             (2.0 1.0 1.5)
-             (3.0 0.5 0.0)
-             (0.5 3.0 2.0))
-           #:labels '(3.5 3.5 6.5 2.0)))
+  (dmatrix (load-dataset-table 'mtcars)
+           #:labels "mpg"
+           #:columns '("wt" "hp" "qsec")))
 
 (define model
   (train dtrain
@@ -132,11 +131,11 @@ columns, or a list of columns. A column of integers can be in the list too. An e
 of the list is a name, or a name with its categories, in the order of their codes:
 
 @racketblock[
-(define cars (dataset-table '("price" "color" "doors")
-                            '((9.5 7.0 8.0) ("red" "blue" "red") (3 5 5))))
-(dmatrix cars #:labels "price" #:categorical #t)
-(dmatrix cars #:labels "price" #:categorical '("color" "doors"))
-(dmatrix cars #:labels "price" #:categorical '(("color" "red" "green" "blue")))]
+(define titanic (load-dataset-table 'titanic))
+(dmatrix titanic #:columns '("class" "sex") #:categorical #t)
+(dmatrix titanic #:columns '("class") #:categorical '(("class" "Crew" "3rd" "2nd" "1st")))
+(dmatrix (load-dataset-table 'mtcars)
+         #:labels "mpg" #:columns '("wt" "cyl") #:categorical '("cyl"))]
 
 Without the categories, text is in the order of @racket[string<?] and integers are in
 that of @racket[<], as in pandas. The empty string is a category.
@@ -156,7 +155,12 @@ Any other data has codes for its categories: integers from @racket[0] to
 @racket[16777215], in the features of type @racket["c"].
 
 @racketblock[
-(dmatrix '((9.5 0) (7.0 2)) #:feature-types '("float" "c"))]
+(define cars (load-dataset-table 'mtcars))
+(define rows
+  (for/list ([weight (dataset-table-column cars "wt")]
+             [manual (dataset-table-column cars "am")])
+    (list weight manual)))
+(dmatrix rows #:feature-types '("float" "c"))]
 
 A model trained on codes takes codes, also from an integer column of a table; it does
 not know which text they are. A model that has categories takes text, integers or a
@@ -233,10 +237,12 @@ prediction of another model.
 @racket[upper] is @racket[+inf.0] for a right-censored row.
 
 @racketblock[
-(dmatrix '((1.0 2.0) (3.0 +nan.0)) #:labels '(0 1))
-(dmatrix (f32vector 1.0 2.0 3.0 4.0) #:ncol 2)
-(dmatrix (load-dataset-table 'mtcars) #:labels "mpg" #:columns '("wt" "hp"))
-(dmatrix '((1.0) (2.0) (3.0)) #:labels '(1 0 2) #:group '(1 2))]
+(define air (load-dataset-table 'airquality))
+(dmatrix air #:labels "temp" #:columns '("wind" "solar-r"))
+(dmatrix air #:labels "temp" #:qid "month")
+(define wind (vector->list (dataset-table-column air "wind")))
+(dmatrix (map list wind) #:feature-names '("wind"))
+(dmatrix (list->f32vector (map real->double-flonum wind)) #:ncol 1)]
 
 Racket's garbage collector frees a DMatrix that is unreachable; to free one
 earlier, require @racket[(submod xgboost/foreign unsafe)].
@@ -267,9 +273,12 @@ from @racket[indptr][@racket[_i]] to @racket[indptr][@racket[_i]+1]. Absent
 entries are missing. The other keywords are those of @racket[dmatrix], from
 @racket[#:labels] on, without column names.
 
+Here are the ozone and the wind of two days of @racket['airquality], labelled with the
+temperature. The ozone of the second day is missing:
+
 @racketblock[
-(csr->dmatrix (u64vector 0 2 3) (u32vector 0 2 1) (f32vector 1.0 3.0 5.0) 3
-              #:labels '(0 1))]
+(csr->dmatrix (u64vector 0 2 3) (u32vector 0 1 1) (f32vector 18.0 11.5 14.3) 2
+              #:labels '(62 56))]
 
 @racket[indptr] must start at @racket[0], never decrease and end at the length
 of @racket[values], which is also that of @racket[indices], and each index must be
@@ -501,7 +510,7 @@ then read as @racket[X] is. It needs labels, or for a survival metric the bounds
 even with @racket[#:verbose-eval #f].
 
 @racketblock[
-(train '((1.0) (2.0) (3.0)) #:labels '(1 2 3))
+(train (load-dataset-table 'mtcars) #:labels "mpg" #:columns '("wt" "hp"))
 (train df #:labels "price" #:weights "w" #:evals (list (cons "valid" valid-df)))]
 
 @racket[params] is a hash, or an association list, where a parameter may be

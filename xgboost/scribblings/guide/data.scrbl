@@ -9,7 +9,7 @@
                      racket/function
                      racket/list
                      racket/math
-                     (only-in polars dataframe polars-null series)
+                     (only-in polars dataframe series)
                      "../../main.rkt"))
 
 @(define ev (make-xgboost-eval))
@@ -24,37 +24,13 @@ more than once, or for what only a DMatrix can carry. Racket's garbage collector
 
 @section[#:tag '("guide-input" "input-kinds")]{Accepted data}
 
-Rows are lists or vectors, all of one length:
-
-@examples[#:eval ev #:label #f
-(require xgboost)
-
-(define three-rows
-  (dmatrix '((1.0 2.0 0.5)
-             (2.0 1.0 1.5)
-             (3.0 0.5 0.0))))
-(dmatrix-rows three-rows)
-(dmatrix-cols three-rows)
-]
-
-An @racket[f32vector] or @racket[flvector] has the numbers row by row, and needs
-@racket[#:ncol]:
-
-@examples[#:eval ev #:label #f
-(require ffi/vector)
-
-(dmatrix->list (dmatrix (f32vector 1.0 2.0 3.0
-                                   4.0 5.0 6.0)
-                        #:ncol 3))
-]
-
 A table of @racketmodname[datasets/core] has names. Each column is a feature, except those
 that another argument names. The table @racket['airquality] has the weather and the ozone
 of New York on 153 days of 1973 (R Core Team, from the R package @tt{datasets}, under GPL-2
 or GPL-3):
 
 @examples[#:eval ev #:label #f
-(require datasets/core)
+(require datasets/core xgboost)
 
 (define air (load-dataset-table 'airquality))
 (dmatrix-feature-names (dmatrix air #:labels "temp"))
@@ -66,18 +42,41 @@ or GPL-3):
 (dmatrix-feature-names (dmatrix air #:labels "temp" #:columns '("wind" "solar-r")))
 ]
 
-A Polars @deftech{DataFrame} is read in the same way:
+Rows are lists or vectors, all of one length:
 
 @examples[#:eval ev #:label #f
-(require (only-in polars dataframe polars-null series))
+(require racket/list)
 
-(define houses
-  (dataframe (list (series '(50.0 80.0 120.0) #:name "area")
-                   (series (list 1970 polars-null 2004) #:name "built")
-                   (series '(210.0 300.0 520.0) #:name "price"))))
-(define priced (dmatrix houses #:labels "price"))
-(dmatrix->list priced)
-(dmatrix-label priced)
+(define (column name)
+  (vector->list (dataset-table-column air name)))
+(define rows (map list (column "wind") (column "temp")))
+(take rows 3)
+(define by-list (dmatrix rows))
+(list (dmatrix-rows by-list) (dmatrix-cols by-list))
+]
+
+An @racket[f32vector] or @racket[flvector] has the numbers row by row, and needs
+@racket[#:ncol]:
+
+@examples[#:eval ev #:label #f
+(require ffi/vector)
+
+(define numbers (list->f32vector (map real->double-flonum (flatten rows))))
+(define by-number (dmatrix numbers #:ncol 2))
+(equal? (dmatrix->list by-number) (dmatrix->list by-list))
+]
+
+A Polars @deftech{DataFrame} is read in the same way as a table:
+
+@examples[#:eval ev #:label #f
+(require (only-in polars dataframe series))
+
+(define days
+  (dataframe (for/list ([name '("wind" "month" "temp")])
+               (series (column name) #:name name))))
+(define by-frame (dmatrix days #:labels "temp"))
+(dmatrix-feature-names by-frame)
+(take (dmatrix-label by-frame) 3)
 ]
 
 @section[#:tag "guide-missing"]{Missing values}
@@ -87,7 +86,7 @@ is missing to the side that it learned to be better. The sun was not measured on
 the days:
 
 @examples[#:eval ev #:label #f
-(require racket/function racket/list racket/math)
+(require racket/function racket/math)
 
 (define sun (dmatrix->list (dmatrix air #:columns '("solar-r"))))
 (count (lambda (row) (nan? (first row))) sun)
@@ -96,7 +95,11 @@ the days:
 If the data marks a missing value with a number, say so:
 
 @examples[#:eval ev #:label #f
-(dmatrix->list (dmatrix '((1.0 2.0) (-1.0 4.0)) #:missing -1.0))
+(define coded
+  (map (lambda (value) (list (if (dataset-missing? value) -1 value)))
+       (column "solar-r")))
+(take coded 5)
+(take (dmatrix->list (dmatrix coded #:missing -1)) 5)
 ]
 
 A label cannot be missing, so leave such rows out:
@@ -104,7 +107,7 @@ A label cannot be missing, so leave such rows out:
 @examples[#:eval ev #:label #f
 (eval:error (dmatrix air #:labels "ozone"))
 
-(define ozone (vector->list (dataset-table-column air "ozone")))
+(define ozone (column "ozone"))
 (define measured (indexes-where ozone (negate dataset-missing?)))
 (define weather (dmatrix air #:columns '("solar-r" "wind" "temp" "month")))
 (define dtrain (dmatrix-slice weather measured))
@@ -169,14 +172,13 @@ All but @racket[#:qid] and @racket[#:feature-weights] have a setter for a DMatri
 exists, and most have a getter:
 
 @examples[#:eval ev #:label #f
-(define people
-  (dmatrix '((1.71 64.0) (1.80 81.0)) #:feature-names '("height" "weight")))
-(dmatrix-set-label! people '(0 1))
-(dmatrix-set-weight! people '(1 2))
+(define first-days (dmatrix-slice weather '(0 1 2 3)))
+(dmatrix-set-label! first-days (take ozone 4))
+(dmatrix-set-weight! first-days '(1 1 2 2))
 
-(dmatrix-feature-names people)
-(dmatrix-label people)
-(dmatrix-weight people)
+(dmatrix-feature-names first-days)
+(dmatrix-label first-days)
+(dmatrix-weight first-days)
 ]
 
 @section[#:tag '("guide-sparse" "Sparse_and_columnar_inputs" "ex-dmatrix-constructors")]{Sparse and columnar data}
@@ -184,19 +186,20 @@ exists, and most have a getter:
 @racket[csr->dmatrix], @racket[csc->dmatrix] and @racket[columns->dmatrix] take data that is
 already in such a layout. @racket[csr->dmatrix] takes row offsets, column indices, values
 and the number of columns. @racket[csc->dmatrix] takes column offsets, row indices, values
-and the number of rows. Here both make the same matrix, with two missing cells:
+and the number of rows. Here both have the ozone, the sun and the wind of May 4, 5 and 6,
+with three missing cells:
 
 @examples[#:eval ev #:label #f
 (define by-row
-  (csr->dmatrix (u64vector 0 2 4)
-                (u32vector 0 2 1 2)
-                (f32vector 1.0 3.0 5.0 6.0)
+  (csr->dmatrix (u64vector 0 3 4 6)
+                (u32vector 0 1 2 2 0 2)
+                (f32vector 18.0 313.0 11.5 14.3 28.0 14.9)
                 3))
 (define by-column
-  (csc->dmatrix (u64vector 0 1 2 4)
-                (u32vector 0 1 0 1)
-                (f32vector 1.0 5.0 3.0 6.0)
-                2))
+  (csc->dmatrix (u64vector 0 2 3 6)
+                (u32vector 0 2 0 0 1 2)
+                (f32vector 18.0 28.0 313.0 11.5 14.3 14.9)
+                3))
 (dmatrix->list by-row)
 (equal? (dmatrix->list by-column) (dmatrix->list by-row))
 ]
@@ -204,24 +207,26 @@ and the number of rows. Here both make the same matrix, with two missing cells:
 @racket[columns->dmatrix] takes one vector for each column:
 
 @examples[#:eval ev #:label #f
-(dmatrix->list (columns->dmatrix (list (f32vector 1.0 4.0)
-                                       (f32vector 2.0 5.0)
-                                       (f32vector 3.0 6.0))))
+(define (column-vector name)
+  (list->f32vector (map real->double-flonum (column name))))
+(define by-vector
+  (columns->dmatrix (list (column-vector "wind") (column-vector "temp"))))
+(equal? (dmatrix->list by-vector) (dmatrix->list by-list))
 ]
 
 @section[#:tag '("guide-files" "Loading_from_a_file")]{Files}
 
 @racket[uri->dmatrix] reads a file in XGBoost's text formats, @racket["libsvm"] and
-@racket["csv"]:
+@racket["csv"]. This one has the ozone, the wind and the temperature of two days:
 
 @examples[#:eval ev #:label #f
 (call-with-output-file "days.libsvm"
   (lambda (out)
-    (displayln "1 0:7.4 1:67" out)
-    (displayln "0 0:8.0 1:72" out)))
-(define days (uri->dmatrix "days.libsvm" #:format "libsvm"))
-(dmatrix->list days)
-(dmatrix-label days)
+    (displayln "41 0:7.4 1:67" out)
+    (displayln "36 0:8.0 1:72" out)))
+(define from-file (uri->dmatrix "days.libsvm" #:format "libsvm"))
+(dmatrix->list from-file)
+(dmatrix-label from-file)
 ]
 
 @racket[dmatrix-save-binary!] writes a DMatrix with its labels in XGBoost's binary format,
