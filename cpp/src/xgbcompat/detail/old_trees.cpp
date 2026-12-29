@@ -364,8 +364,10 @@ bool is_json(Input model) {
 // Empty if the file cannot be read.
 std::string contents(const char* path) {
   try {
-    std::string text(std::filesystem::file_size(path), '\0');
-    std::ifstream file(path, std::ios::binary);
+    // XGBoost opens this path, in which "missing/.." is nothing.
+    const auto opened = std::filesystem::weakly_canonical(path);
+    std::string text(std::filesystem::file_size(opened), '\0');
+    std::ifstream file(opened, std::ios::binary);
     file.read(text.data(), static_cast<std::streamsize>(text.size()));
     text.resize(static_cast<std::size_t>(file.gcount()));
     return text;

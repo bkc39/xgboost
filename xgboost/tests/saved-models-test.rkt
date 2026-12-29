@@ -121,7 +121,10 @@
                    (lambda () (foreign:booster-load-model-from-bytes! (booster) (file->bytes file)))
                    (lambda () (go-on file))
                    (lambda () (go-on (file->bytes file)))))])
-      (check-exn refusal read-model)))
+      (check-exn refusal read-model))
+    (define through-missing (build-path models "missing" 'up "multi-output-0.4.json"))
+    (for ([read-model (in-list (list load-model go-on))])
+      (check-exn refusal (lambda () (read-model through-missing)))))
 
   (test-case "a booster that refused a model is as it was"
     (define data (dmatrix '((1.0) (2.0) (3.0)) #:labels '(1 2 4)))
