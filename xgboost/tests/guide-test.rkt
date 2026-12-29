@@ -3,7 +3,7 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in racket/list second)
+           (only-in racket/list first second)
            rackunit
            "chapter.rkt")
 
@@ -74,6 +74,8 @@
        (check-equal? (ev '(dmatrix-rows dtrain)) (- 153 37))
        (check-equal? (ev '(dmatrix-label (uri->dmatrix "ozone.dmatrix")))
                      (ev '(dmatrix-label dtrain)))
+       (check-equal? (ev '(dmatrix-feature-names two-labels)) '("month" "day"))
+       (check-equal? (ev '(map first (dmatrix-label two-labels))) (map first by-list))
        (check-equal? (ev '(map dmatrix-rows (list dtest dfit))) '(29 87)))))
 
   (test-case "Training"
@@ -98,7 +100,10 @@
                              '#:labels '(dmatrix-label patients))))
        (check-equal? (ev '(booster-boosted-rounds final))
                      (ev '(length (cdr (first (cv-result-scores scores))))))
-       (check-equal? (ev '(map booster-boosted-rounds (list model longer))) '(50 75)))))
+       (check-equal? (ev '(map booster-boosted-rounds (list model longer))) '(50 75))
+       (check-equal? (ev '(dmatrix-cols two-targets)) 9)
+       (check-equal? (ev '(map (compose1 length booster-dump) (list by-target at-once)))
+                     '(100 50)))))
 
   (test-case "Prediction"
     (call-with-chapter

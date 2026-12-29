@@ -69,14 +69,19 @@ These calls raise an exception now:
        both to @racket[train], or set @tt{num_class} or @tt{quantile_alpha} first on a new
        @racket[(booster)];}
  @item{another number of outputs after the first round;}
+ @item{an evaluation set with another number of labels for each row than the training data;}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
 A model that is cut off, or whose sizes are wrong, could end the process, and is an error
 now. An error about a model that cannot be loaded names the function that was called.
 
-These work now: @racket['contribs], @racket['interactions] and the gain of
-@racket[booster-feature-score] for @racket["multi_output_tree"], and
-@racket[#:base-margin] with the booster @racket["dart"] in @racket[inplace-predict].
+@racket[dmatrix-base-margin] and @racket[dmatrix-label] return a list for each row if a row
+has several numbers. It was one flat list.
+
+These work now: several labels for each row in @racket[#:labels], @racket['contribs],
+@racket['interactions] and the gain of @racket[booster-feature-score] for
+@racket["multi_output_tree"], and @racket[#:base-margin] with the booster @racket["dart"] in
+@racket[inplace-predict].
 
 @section[#:tag "changed-packages-0.4"]{Packages}
 

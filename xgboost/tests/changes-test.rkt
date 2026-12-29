@@ -4,7 +4,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in racket/dict dict-keys dict-ref in-dict)
-           (only-in racket/list append-map filter-map flatten)
+           (only-in racket/list append-map filter-map first flatten second)
            (only-in racket/match match match-define match-lambda)
            (only-in racket/string string-prefix?)
            rackunit
@@ -109,13 +109,10 @@
        (check-equal? (ev `(let ([n 2]) (predict model data ,@range))) ;; noqa
                      (ev '(predict (booster-slice model 0 2) data)))
        (define two-targets
-         (for/or ([part (in-list (item-with '(racketmodname xgboost/foreign #:indirect)))])
-           (match part
-             [`(racket ,(and form `(dmatrix-set-float-info! . ,_))) form]
-             [_ #f])))
-       (ev '(require (only-in xgboost/foreign dmatrix-set-float-info!)))
+         (item-with '(racket (dmatrix-set-label! dm '((1.0 2.0) (3.0 4.0))))))
        (ev '(define dm (dmatrix '((1.0) (2.0)))))
-       (ev two-targets)
+       (check-pred pair? two-targets)
+       (ev (second (first (filter pair? (cdr two-targets)))))
        (check-equal? (ev '(map length (predict (train dm) dm))) '(2 2)))))
 
   (define errors
@@ -177,6 +174,8 @@
                                  1
                                  data)
        #rx"does not match"]
+      [(train data #:evals (list (cons "two" (dmatrix rows #:labels rows))))
+       #rx"has 2 labels for each row, the training data 1"]
       [(predict model data #:output 'approx-interactions) #rx"predict: contract violation"]))
 
   (test-case "calls that are errors since 0.4, and what works instead"

@@ -13,8 +13,9 @@
                   row-values-problem
                   source-X
                   source-rows)
-         (only-in "input.rkt" cells->list column-name? integer-cells numbers-length numbers?)
-         (only-in "query-limits.rkt" linear? needs-rows? no-empty-query no-query-weights))
+         (only-in "input.rkt" cells->list column-name? numbers-length numbers?)
+         (only-in "query-limits.rkt" linear? needs-rows? no-empty-query no-query-weights)
+         (only-in "row-values.rkt" integer-cells))
 
 (provide eval-queries-agree
          group-problem

@@ -41,8 +41,6 @@
                   flat?
                   named-data?
                   refuse
-                  row-values->f32vector
-                  row-values->u32vector
                   subject
                   used-columns)
          (only-in "parameter-table.rkt"
@@ -50,6 +48,7 @@
                   define-with-parameters
                   hyperparameters->params)
          (only-in "predict.rkt" inplace-predict predict)
+         (only-in "row-values.rkt" label-columns row-values->f32vector row-values->u32vector)
          (only-in "train.rkt" evals-subject train))
 
 (provide (rename-out [estimator-result-booster xgb-classifier-result-booster]
@@ -166,8 +165,11 @@
   (define dtrain
     (dmatrix X
              #:ncol ncol
-             #:columns (and (named-data? X)
-                            (feature-names X columns (used-columns y sample-weight qid)))
+             #:columns
+             (and (named-data? X)
+                  (feature-names X
+                                 columns
+                                 (used-columns (label-columns y X #:text? #t) sample-weight qid)))
              #:missing missing
              #:categorical categorical
              #:unseen-category unseen-category

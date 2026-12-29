@@ -47,11 +47,11 @@
          (only-in "core/folds.rkt" folds-agree folds/c)
          "core/global.rkt"
          "core/input-contracts.rkt"
-         (only-in "core/input.rkt" dataframe-column->f32vector series->f32vector)
          "core/persist.rkt"
          "core/predict.rkt"
          "core/prediction-contracts.rkt"
          "core/query-contracts.rkt"
+         (only-in "core/row-values.rkt" dataframe-column->f32vector series->f32vector)
          "core/train.rkt"
          "core/training-contracts.rkt"
          (only-in "foreign/booster/slice-contract.rkt" booster-slice/c)
@@ -77,7 +77,7 @@
    (->i ([arg arg/c ...] ...)
         ((~@ keyword [option option/c ...]) ...
          #:missing [|#:missing| missing/c]
-         #:labels [|#:labels| (arg ... option ...) (row-values/c source)]
+         #:labels [|#:labels| (arg ... option ...) (labels/c source)]
          #:weights [|#:weights| (arg ... option ... |#:group| |#:qid|)
                                 (weights/c source #:group |#:group| #:qid |#:qid|)]
          #:base-margin [|#:base-margin| (arg ... option ...) (base-margin/c source)]
@@ -107,6 +107,8 @@
 
 (define-syntax-parse-rule (setter/c name:id (dm:id xs:id) contract:expr)
   (rename-contract (->i ([dm dmatrix?] [xs (dm) contract]) [result void?]) 'name))
+
+(define per-row/c (or/c (listof real?) (listof (listof real?))))
 
 (define (weights-of/c dm)
   (define group-ptr (u32vector-length (dmatrix-get-uint-info dm "group_ptr")))
@@ -174,7 +176,7 @@
                      |#:metric-fn| |#:early-stopping-rounds|))
   (rename-contract
    (->i ([X data-or-dmatrix/c])
-        (#:labels [labels (X ncol) (raw-only/c X (row-values/c (data-source X ncol)))]
+        (#:labels [labels (X ncol) (raw-only/c X (labels/c (data-source X ncol)))]
          #:weights [weights (X ncol) (raw-only/c X (row-values/c (data-source X ncol)))]
          #:columns [columns (X) (raw-only/c X (columns/c X))]
          #:ncol [ncol (X) (raw-only/c X (ncol/c X))]
@@ -251,7 +253,7 @@
         dmatrix?)]
   [dmatrix-save-binary!
    (->* (dmatrix? path-string?) (#:silent? any/c) void?)]
-  [dmatrix-set-label! (setter/c dmatrix-set-label! (dm xs) (row-values/c (data-source dm)))]
+  [dmatrix-set-label! (setter/c dmatrix-set-label! (dm xs) (labels/c (data-source dm)))]
   [dmatrix-set-weight! (setter/c dmatrix-set-weight! (dm xs) (weights-of/c dm))]
   [dmatrix-set-base-margin!
    (setter/c dmatrix-set-base-margin! (dm xs) (base-margin/c (data-source dm)))]
@@ -264,9 +266,9 @@
    (setter/c dmatrix-set-feature-names! (dm names) (feature-names/c (dmatrix-cols dm)))]
   [dmatrix-set-feature-types!
    (setter/c dmatrix-set-feature-types! (dm types) (feature-types/c (dmatrix-cols dm)))]
-  [dmatrix-label (-> dmatrix? (listof real?))]
+  [dmatrix-label (-> dmatrix? per-row/c)]
   [dmatrix-weight (-> dmatrix? (listof real?))]
-  [dmatrix-base-margin (-> dmatrix? (listof real?))]
+  [dmatrix-base-margin (-> dmatrix? per-row/c)]
   [dmatrix-group-ptr (-> dmatrix? (listof exact-nonnegative-integer?))]
   [dmatrix-feature-names (-> dmatrix? (listof string?))]
   [dmatrix-feature-types (-> dmatrix? (listof string?))]

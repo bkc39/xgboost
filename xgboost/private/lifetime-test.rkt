@@ -133,6 +133,26 @@
     (check-equal? (pinned-buffer-count) baseline)
     (check-equal? (count weak-box-value matrices) 0))
 
+  (test-case "matrices with one or two labels for each row give back their memory"
+    (define nrow 20000)
+    (define X (make-f32vector nrow 1.5))
+    (for ([labels (in-list (list (make-vector nrow 1.0) (make-vector nrow '(1.0 2.0))))])
+      (define (make-and-drop n)
+        (begin0 (for/list ([_ (in-range n)])
+                  (define dm (dmatrix X #:ncol 1 #:labels labels))
+                  (dmatrix-set-label! dm labels)
+                  (make-weak-box dm))
+                (force-gc!)))
+      (make-and-drop 100)
+      (define buffers (pinned-buffer-count))
+      (define memory (process-memory "VmRSS:"))
+      (define matrices (append* (for/list ([_ (in-range 4)]) (make-and-drop 100))))
+      (check-equal? (count weak-box-value matrices) 0)
+      (check-equal? (pinned-buffer-count) buffers)
+      (define size-of-labels (quotient (* 4 nrow (length (flatten (vector-ref labels 0)))) 1024))
+      (when memory
+        (check < (- (process-memory "VmRSS:") memory) (* 100 size-of-labels)))))
+
   (test-case "training with callbacks gives back its models and DMatrices, also when it fails"
     (define rows '((1.0 2.0) (2.0 1.0) (3.0 0.5) (0.5 3.0)))
     (define ys '(3.0 5.0 6.0 2.0))

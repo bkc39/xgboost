@@ -11,6 +11,7 @@
          check-queries
          labeled?
          linear?
+         matrix-labels-per-row
          needs-rows?
          no-empty-query
          no-query-weights)
@@ -44,6 +45,12 @@
   (define rows (dmatrix-rows dtrain))
   (unless (or (zero? weights) (= weights rows) (not (gblinear? b #:who who)))
     (raise-arguments-error who no-query-weights "weights" weights "rows" rows)))
+
+;; #f without labels, or without rows.
+(define (matrix-labels-per-row dm)
+  (define labels (f32vector-length (dmatrix-get-float-info dm "label")))
+  (define rows (dmatrix-rows dm))
+  (and (positive? labels) (positive? rows) (quotient labels rows)))
 
 (define (labeled? dm)
   (for/or ([field (in-list '("label" "label_lower_bound" "label_upper_bound"))])

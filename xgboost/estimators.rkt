@@ -19,6 +19,7 @@
          "core/training-contracts.rkt"
          (only-in "core/input.rkt" used-columns)
          (only-in "core/prediction-contracts.rkt" fitted/c)
+         (only-in "core/row-values.rkt" label-columns)
          (only-in "foreign.rkt" booster?))
 
 ;; An argument is named after its keyword, as in main.rkt.
@@ -41,8 +42,9 @@
                                                   #:objective objective-argument:id))
                                  #:result result/c:expr)
   #:with (query ...) #'(~? (qid) ())
-  #:with used #'(used-columns y |#:sample-weight| query ...)
-  #:with named #'`(("y" . ,y) ("#:sample-weight" . ,|#:sample-weight|) ("#:qid" . ,query) ...)
+  #:with used #'(used-columns (label-columns y X #:text? #t) |#:sample-weight| query ...)
+  #:with named #'`(("y" . ,(label-columns y X #:text? #t))
+                   ("#:sample-weight" . ,|#:sample-weight|) ("#:qid" . ,query) ...)
   (rename-contract
    (->i ([X data/c]
          [y (X |#:ncol|) (target/c (data-source X |#:ncol|))])
@@ -92,7 +94,7 @@
                 (has-queries group qid)
                 #:pre/desc (|#:eval-set| eval-group eval-qid)
                 (eval-queries-agree |#:eval-set| eval-group eval-qid)))
-        #:pre/desc (y |#:categorical| |#:sample-weight| query ...)
+        #:pre/desc (X y |#:categorical| |#:sample-weight| query ...)
         (categorical-agrees |#:categorical| named)
         #:pre/desc (|#:early-stopping-rounds| |#:eval-set|)
         (needs-evals "#:early-stopping-rounds" |#:early-stopping-rounds| |#:eval-set|

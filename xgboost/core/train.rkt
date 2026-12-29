@@ -32,6 +32,7 @@
                   booster-boosted-rounds
                   booster-kind
                   booster-num-feature
+                  booster-outputs
                   booster-set-params!
                   params->pairs)
          "callback.rkt"
@@ -42,7 +43,8 @@
          "features.rkt"
          "input.rkt"
          (only-in "persist.rkt" read-booster)
-         (only-in "query-limits.rkt" check-labels check-queries labeled?))
+         (only-in "query-limits.rkt" check-labels check-queries labeled? matrix-labels-per-row)
+         (only-in "row-values.rkt" row-values->f32vector))
 
 (provide as-dmatrix
          boost!
@@ -154,6 +156,18 @@
                            "booster of #:from" kind
                            "booster of the parameters" new-kind
                            "rounds of #:from" rounds)))
+
+;; One label may go with several outputs, as for quantiles; XGBoost checks that. Some
+;; metrics would read as many predictions as there are labels, past their end.
+(define (check-label-width s b dm)
+  (define labels (matrix-labels-per-row dm))
+  (when (and labels (> labels 1))
+    (define outputs (booster-outputs b #:who (subject-who s)))
+    (unless (= labels outputs)
+      (refuse s
+              (format "has ~a labels for each row, the model ~a"
+                      labels
+                      (counted outputs "output" "outputs"))))))
 
 ;; Does not call the hooks after the training. -> #t if a hook stopped it after a round,
 ;; not before one.
@@ -305,7 +319,8 @@
     (define features-of-from (booster-num-feature b #:who who))
     ;; A model that is not trained has none.
     (unless (zero? features-of-from)
-      (check-width s features-of-from (foreign:dmatrix-cols dtrain))))
+      (check-width s features-of-from (foreign:dmatrix-cols dtrain))
+      (check-label-width (subject who "#:labels" '()) b dtrain)))
   (for ([set-subject (in-list eval-subjects)]
         [dm (in-list eval-sets)])
     (check-evaluation-width set-subject (foreign:dmatrix-cols dtrain) dm))
@@ -365,5 +380,6 @@
     (match-define (cons name dm) entry)
     (define s (evals-subject who name))
     (check-evaluation-set s (trained-coding who b) b dm)
-    (check-evaluation-width s (booster-num-feature b #:who who) dm))
+    (check-evaluation-width s (booster-num-feature b #:who who) dm)
+    (check-label-width s b dm))
   (foreign:booster-eval-one-iter b iter evals))

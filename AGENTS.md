@@ -173,13 +173,13 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/info.rkt` - package metadata and native-library pre-install hook.
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
-  `input-contracts`, `query-contracts`, `query-limits`, `training-contracts`,
+  `row-values`, `input-contracts`, `query-contracts`, `query-limits`, `training-contracts`,
   `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`,
   `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
   `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
   `estimator-contracts`, `estimator`, `ranker`. `cv` trains with the loop of `train.rkt`.
   Every input to `dmatrix`, `train`, `cv`, `predict` and the setters goes through
-  `core/input.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
+  `core/input.rkt`, the labels, weights and margins of its rows through `core/row-values.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
   DMatrix struct and in the model's attribute `xgboost-rkt:categories`. The input never
   makes array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
   for columns and for the `xgb_*` functions that take JSON.

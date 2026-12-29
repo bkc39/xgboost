@@ -16,8 +16,9 @@
                   predict-with
                   saved-estimator)
          (only-in "hyperparameters.rkt" ranker-parameters ranking-objective?)
-         (only-in "input.rkt" row-values->u32vector subject used-columns)
-         (only-in "parameter-table.rkt" define-params))
+         (only-in "input.rkt" subject used-columns)
+         (only-in "parameter-table.rkt" define-params)
+         (only-in "row-values.rkt" row-values->u32vector))
 
 (provide (rename-out [estimator-result-booster xgb-ranker-result-booster] ;; noqa
                      [estimator-result-feature-importances ;; noqa
