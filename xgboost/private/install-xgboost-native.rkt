@@ -28,13 +28,11 @@
 (define (warn problem)
   (eprintf "xgboost: ~a\n" problem))
 
-(define (pre-installer _collections-top-path this-collection-path user-specific?)
+(define (install-native! this-collection-path user-specific?)
   (define native-libs-dir (build-path this-collection-path "native-libs"))
   ;; `raco distribute` copies it, even empty, and fails without it.
   (make-directory* native-libs-dir)
-  (define location
-    (parameterize ([current-driver-version no-driver])
-      (locate-native-library native-libs-dir)))
+  (define location (locate-native-library native-libs-dir))
   (define problem (native-library-problem location this-collection-path))
   (match location
     [(? missing?) (warn problem)]
@@ -45,3 +43,7 @@
     [(? staged?) (for-each warn (staged-library-problems location this-collection-path))]
     [(or (? packaged?) (? fetched?)) (setup-cuda! user-specific?)]
     [_ (void)]))
+
+(define (pre-installer _collections-top-path this-collection-path user-specific?)
+  (parameterize ([current-driver-version no-driver])
+    (install-native! this-collection-path user-specific?)))

@@ -353,6 +353,18 @@
          (define-values (out err) (said (lambda () (pre-installer root xgboost #t))))
          (check-equal? (list out err) '("" ""))))))
 
+  (test-case "the pre-installer does not load the driver to check a staged library"
+    (call-with-machine
+     (lambda (root _requests)
+       (install! root "cuda13")
+       (define xgboost (build-path root "xgboost"))
+       (write-info! xgboost '(define native-version "7.7")) ;; noqa
+       (put! "not a library" (build-path xgboost "native-libs" "libxgbcompat.so"))
+       (parameterize ([current-driver-version no-probe])
+         (define-values (_out err) (said (lambda () (pre-installer root xgboost #t))))
+         (check-regexp-match #rx"found but would not load" err)
+         (check-false (regexp-match? #rx"probed" err) err)))))
+
   (test-case "the command says when a program will not take what it fetched"
     (call-with-machine
      (lambda (root _requests)
