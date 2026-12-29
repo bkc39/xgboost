@@ -53,12 +53,22 @@ In bytes from @racket[booster->bytes] only the model is read: give the parameter
 These calls raise an exception now:
 
 @itemlist[
- @item{a prediction, an evaluation or @racket[save-model] with a booster before its first
-       round;}
+ @item{an evaluation, @racket[save-model] or @racket[booster->model-bytes] with a new
+       @racket[(booster)] before its first round;}
+ @item{a training without labels, unless it has an @racket[#:objective-fn];}
+ @item{an evaluation set with fewer features than the model, unless it was read from a file;}
+ @item{gradients that are not one for each row and output, also in the first round;}
+ @item{@racket[cv] or @racket[dmatrix-slice] of a DMatrix whose bounds are not one for each
+       row;}
+ @item{@racket[booster-set-feature-types!] with a type that XGBoost does not have, and
+       @racket[booster-dump] with a name that has a NUL;}
  @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: set
        @tt{num_class} or @tt{quantile_alpha} first;}
  @item{another number of outputs after the first round;}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
+
+A model that is cut off, or whose sizes are wrong, could end the process, and is an error
+now. An error about a model that cannot be loaded names the function that was called.
 
 These work now: @racket['contribs], @racket['interactions] and the gain of
 @racket[booster-feature-score] for @racket["multi_output_tree"], and
