@@ -1219,7 +1219,8 @@ Returns the linked XGBoost version string.
 }
 
 @defproc[(xgboost-build-info) string?]{
-Returns XGBoost build information as a JSON string.
+Returns XGBoost build information as a JSON string. @racket["CUDA_VERSION"] tells the CUDA
+builds apart, as @tt{[13, 3]}; the CPU build does not have it.
 }
 
 @defproc[(cuda-available?) boolean?]{
@@ -1233,13 +1234,14 @@ warns and trains on the CPU.
 
 @commandline{racket -l- xgboost/fetch-cuda}
 
-Downloads the CUDA build of XGBoost from PyPI, checks its SHA-256, and installs it
-in @filepath{xgboost-cuda} under @racket[(find-system-path 'addon-dir)], for every
-later @racket[(require xgboost)] of the same user. It does nothing if an intact
-copy is there. It exits with status 1, and leaves the CPU build in use, if it
-fails or the platform is not x86_64 Linux. @secref["gpu-training"] says when
-@exec{raco pkg install xgboost} does the same by itself, and what
-@envvar{XGBOOST_DEVICE} changes. To free the space, delete the directory.
+Downloads the CUDA build of XGBoost that fits this machine from PyPI, checks its SHA-256,
+and installs it in @filepath{xgboost-cuda} under @racket[(find-system-path 'addon-dir)], for
+every later @racket[(require xgboost)] of the same user. It does nothing if an intact copy
+that works is there. Where no GPU answers, it takes the CUDA 12 build;
+@envvar{XGBOOST_DEVICE}, as @litchar{cuda12} or @litchar{cuda13}, names one. It exits with
+status 1, and leaves the build in use as it is, if it fails or the platform is not x86_64
+Linux. @secref["gpu-training"] says which build fits, and when @exec{raco pkg install xgboost}
+does the same by itself. To free the space, delete the directory.
 
 @section{Process Configuration}
 

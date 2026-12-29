@@ -217,7 +217,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   platform package older than `native-version`, and warns when a library staged
   in `native-libs/` shadows the package or has another ABI version; then
   `setup-cuda!`.
-- `xgboost/private/cuda-*.rkt`, `cuda-wheel.rktd`, `xgboost/fetch-cuda.rkt` - the
+- `xgboost/private/cuda-*.rkt`, `cuda-*-wheel.rktd`, `xgboost/fetch-cuda.rkt` - the
   CUDA library; see "The CUDA library" below.
 - `xgboost/examples/NN-name.rkt` - literate `scribble/lp2` programs, the pages of the
   Modeling Cookbook. Each is a plain program: it trains when it runs, prints the few
@@ -241,20 +241,28 @@ example-backed E2E test in the same change set unless that is impractical.
 
 ## The CUDA library (x86_64-linux only)
 
-Users get upstream's own CUDA build, the PyPI wheel that
-`xgboost/private/cuda-wheel.rktd` pins by url, sha256 and size, member by member:
+Users get one of upstream's own CUDA builds, the PyPI wheels that
+`xgboost/private/cuda-{12,13}-wheel.rktd` pin by url, sha256 and size, member by member.
+Each pin also has the first NVIDIA driver for its CUDA, and `oldest-gpu`, ten times the
+lowest compute capability the library has code for (`cuobjdump --list-elf`): look again
+with a new wheel. The CUDA 12 wheel runs wherever the CUDA 13 one does.
 
+- `cuda-choice.rkt` is the rule: which wheel fits a driver and its GPUs, and why none does.
 - `cuda-setup.rkt`, from the pre-installer, honours `XGBOOST_DEVICE`, never acts
-  for pkg-build or in a Nix build, and asks the driver for a GPU by running
-  `cuda-driver.rkt` in a subprocess with a time limit. Every failure is one line
-  on stderr, and never fails the install.
-- `cuda-fetch.rkt` downloads, verifies, unpacks into `<version>.part` and renames, under
-  a file lock, to `xgboost-cuda/<version>` in the addon directory, or in the share
-  directory for an installation-wide package.
-- `cuda-library.rkt` loads that `libxgboost.so` before the platform package's
+  for pkg-build or in a Nix build, and asks the driver for its version and GPUs by running
+  `cuda-driver.rkt` in a subprocess with a time limit, at every setup. It keeps a library
+  that is there and works, and otherwise fetches the newest CUDA that fits. Every failure is
+  one line on stderr, and never fails the install.
+- `cuda-fetch.rkt` downloads, verifies, unpacks into `<version>-cuda<N>.part` and renames,
+  under a file lock, to `xgboost-cuda/<version>-cuda<N>` in the addon directory, or in the
+  share directory for an installation-wide package. Up to 0.4 it was `<version>`. Setup never
+  deletes a directory of another version; it tells of it once, and leaves `<name>.told`.
+- At run time `cuda-library.rkt` chooses among the installed ones by the driver's version
+  alone: `cuDriverGetVersion` works without `cuInit`, in 5 ms, and opens no device. Of two it
+  takes CUDA 12, since setup adds that one for a GPU that CUDA 13 has no code for. It loads that `libxgboost.so` before the platform package's
   `libxgbcompat`, whose own copy then gives way: the loader matches by soname. An
   `XGBOOST_NATIVE_LIB_PATH` or staged library is used as it is, without CUDA, and so
-  is a package whose `xgboost-version` is not the wheel's. If `libxgbcompat` then
+  is a package whose `xgboost-version` is not the wheels'. If `libxgbcompat` then
   fails to load, that is an error: the CUDA `libxgboost` stays mapped, and would
   serve the CPU one's `libxgbcompat` too.
 - Where the loader does not find `libcuda.so.1`, as in a Racket from Nix,
@@ -266,8 +274,8 @@ The tests use a local server, injected probe results, and stub libraries that `c
 builds from `xgboost/tests/stub.c`; the real download is in
 `scripts/release/test-install.sh`.
 
-The flake's `cpp-cuda` and `.#cuda` shell build the shim against nixpkgs' CUDA
-XGBoost, to try a change in `cpp/` on a GPU before a release:
+The flake's `cpp-cuda` and `.#cuda` shell build the shim against the pinned CUDA 12
+library, to try a change in `cpp/` on a GPU before a release:
 
 ```bash
 nix develop .#cuda
@@ -307,7 +315,7 @@ makes the real ones:
 - `manifest.rktd` records the source commit, the pins and every file's sha256,
   for the record: nothing reads it, as `raco pkg` checks the zip's checksum.
 
-To move to another XGBoost, change every pin together, `cuda-wheel.rktd` too, and
+To move to another XGBoost, change every pin together, `cuda-{12,13}-wheel.rktd` too, and
 `nix/xgboost.nix`, which the dev shell has; then run `nix run .#python-fixtures`.
 
 ### The ABI version

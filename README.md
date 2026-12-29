@@ -35,7 +35,7 @@ raco pkg install xgboost
 
 This also installs the XGBoost library, for Linux on x86_64 and aarch64 with
 glibc 2.28 or later, and for macOS 12 or later on Apple silicon. On x86_64 Linux
-with an NVIDIA GPU it downloads the CUDA build too: see
+with an NVIDIA GPU it also downloads the CUDA build that fits: see
 [Training on a GPU](https://docs.racket-lang.org/xgboost/config.html).
 
 ## Development
