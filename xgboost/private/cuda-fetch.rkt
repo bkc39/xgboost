@@ -8,10 +8,10 @@
                   delete-directory/files
                   make-directory*
                   make-parent-directory*)
-         (only-in racket/match match)
+         (only-in racket/match match match-define)
          (only-in racket/path path-only)
          (only-in racket/port copy-port)
-         (only-in "cuda-library.rkt" cuda-copies cuda-dir right-size?)
+         (only-in "cuda-library.rkt" cuda-copies cuda-copy cuda-dir)
          (only-in "cuda-wheel.rkt"
                   cuda-wheel-cuda
                   cuda-wheel-members
@@ -144,15 +144,18 @@
                                #:lock-file lock
                                #:max-delay 10))
 
-(define (intact? file member)
-  (and (right-size? file member) (equal? (file-sha256 file) (wheel-member-sha256 member))))
+(define (intact? copy)
+  (match-define (cuda-copy wheel dir) copy)
+  (for/and ([member (in-list (cuda-wheel-members wheel))])
+    (equal? (file-sha256 (build-path dir (wheel-member-path member))) (wheel-member-sha256 member))))
 
+;; Of several copies a program loads the first, and never looks at the next if that
+;; one is damaged.
 (define (intact-cuda-copy roots wheels)
-  (match (cuda-copies roots wheels intact?)
-    [(cons copy _) copy]
-    ['() #f]))
+  (match (cuda-copies roots wheels)
+    [(cons (? intact? copy) _) copy]
+    [_ #f]))
 
-;; -> the directory that holds it
 (define (fetch-cuda-library root wheel)
   (define dir (cuda-dir root wheel))
   (define (present?)

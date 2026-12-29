@@ -13,7 +13,6 @@
                   gpus-too-old?
                   machine
                   machine-problem
-                  machine-version
                   machine?)
          (only-in "cuda-fetch.rkt" fetch-cuda-library intact-cuda-copy)
          (only-in "cuda-library.rkt"
@@ -26,15 +25,19 @@
                   cuda-platform?
                   cuda-root
                   current-cuda-roots
+                  current-driver-version
                   device-setting
                   fetch-command
                   locate-cuda-library
                   one-line
-                  right-size?
                   runnable-copy
                   unused-cuda-message
                   warn-of-bad-device)
-         (only-in "cuda-wheel.rkt" cuda-wheel-name cuda-wheel? current-cuda-wheels)
+         (only-in "cuda-wheel.rkt"
+                  cuda-wheel-name
+                  cuda-wheel?
+                  current-cuda-wheels
+                  most-compatible-wheel)
          (only-in "custodian.rkt" call-with-custodian)
          (only-in "native-location.rkt" cuda-mismatch current-native-platform package-location))
 
@@ -90,16 +93,24 @@
          (close-output-port out)
          #f)))
 
+(define (probed-version state)
+  (match state
+    [(or (list 'driver version _) (list 'error _ version)) version]
+    [_ #f]))
+
 ;; -> a machine, why there is none, or #f where there is no GPU
-(define (find-machine)
-  (match ((current-probe))
-    [(or 'none (list 'driver _ '()) (list 'error (== no-device)) (list 'error (== stub-library)))
+(define (find-machine state)
+  (match state
+    [(or 'none
+         (list 'driver _ '())
+         (list 'error (== no-device) _)
+         (list 'error (== stub-library) _))
      (closed-gpu)]
     [(list 'driver (? number? version) (list (? number? gpus) ...)) ;; noqa
      (machine version gpus)]
-    [(list 'error (== driver-mismatch))
+    [(list 'error (== driver-mismatch) _)
      "the NVIDIA driver was updated, and the old one still runs (error 803): reboot"]
-    [(list 'error code)
+    [(list 'error code _)
      (format "the NVIDIA driver answered with error ~a: see that `nvidia-smi` works" code)]
     ['timeout
      (format "the NVIDIA driver did not answer within ~a s: see that `nvidia-smi` works" (probe-timeout))]
@@ -128,13 +139,16 @@
 (define (report-failure! e)
   (report! (format "~a; to try again, run `~a`" (exn-message e) fetch-command)))
 
+(define (tell! note)
+  (when note
+    (eprintf "xgboost: ~a\n" note)))
+
 (define (fetch-now! wheel root note)
   (cond
     [(or (glibc-problem) (cuda-mismatch (package-location))) => report!]
     [else
      (define dir (fetch-cuda-library root wheel))
-     (when note
-       (eprintf "xgboost: ~a\n" note))
+     (tell! note)
      dir]))
 
 ;; note: what to say after a download, or #f
@@ -145,12 +159,11 @@
       (cuda-copy-dir copy)
       (fetch-now! wheel root note)))
 
-;; found: a machine, or something else if there is none
-;; -> the wheel to have, why there is none, or found. One that is installed and
-;; works is kept, though another may fit too.
-(define (choose-wheel found installed)
-  (define version (and (machine? found) (machine-version found)))
-  (define copy (runnable-copy installed version))
+;; found: a machine, or something else if there is none; copy: the one that a program
+;; loads, or #f
+;; -> the wheel to have, why there is none, or found. The copy is kept if it works,
+;; though another wheel may fit too.
+(define (choose-wheel found copy)
   (define wheel (and copy (cuda-copy-wheel copy)))
   (cond
     [(not (machine? found)) (or wheel found)]
@@ -158,23 +171,39 @@
     [(fitting-wheel found)]
     [else (machine-problem found)]))
 
+(define (unused-copy-message copy problem)
+  (format (string-append "the CUDA library in ~a is of no use here: ~a; programs still load it, "
+                         "until you delete it or set XGBOOST_DEVICE=cpu")
+          (cuda-copy-dir copy)
+          problem))
+
 ;; anyway?: also where the machine cannot use one, or does not answer. It is then
 ;; the wheel that runs on the most machines.
-(define (obtain-fitting! root roots #:anyway? anyway? #:installed-in [installed-in roots])
-  (define found (find-machine))
-  (match (choose-wheel found (cuda-copies installed-in (current-cuda-wheels) right-size?))
+;; driver-version: asked where the probe did not learn it
+(define (obtain-fitting! root roots #:anyway? anyway? #:driver-version driver-version)
+  (define state ((current-probe)))
+  (define found (find-machine state))
+  (define copy
+    (match (cuda-copies roots (current-cuda-wheels))
+      ['() #f]
+      [copies (runnable-copy copies (or (probed-version state) (driver-version)))]))
+  (match (choose-wheel found copy)
     [(? cuda-wheel? wheel)
+     (tell! (and (eq? state 'timeout) found))
      (obtain! wheel root roots (and (machine? found) (first-gpu-problem found)))]
     [problem
      #:when anyway?
-     (obtain! (car (current-cuda-wheels))
+     (obtain! (most-compatible-wheel)
               root
               roots
               (and problem (format "this machine cannot use the CUDA library yet: ~a" problem)))]
     [#f #f]
     [problem
+     #:when copy
+     (tell! (unused-copy-message copy problem))]
+    [problem
      #:when (and (machine? found) (gpus-too-old? found))
-     (report! problem)]
+     (report! (format "~a; XGBOOST_DEVICE=cpu ends this message" problem))]
     [problem (report! (format "~a, then run `~a`" problem fetch-command))]))
 
 (define (tell-of-use wheel dir)
@@ -188,14 +217,13 @@
   (report! (format "there is none for ~a, only for x86_64-linux" (current-native-platform))))
 
 (define (fetch-cuda! #:root [root (cuda-root #t)])
-  (define roots (list root))
+  (define roots (current-cuda-roots))
   (define (obtain-any!)
-    (match (device-setting)
-      [_
-       #:when (not (cuda-platform?))
-       (report-platform!)]
-      [(? cuda-wheel? wheel) (obtain! wheel root roots)]
-      [_ (obtain-fitting! root roots #:anyway? #t #:installed-in (current-cuda-roots))]))
+    (define setting (device-setting))
+    (cond
+      [(not (cuda-platform?)) (report-platform!)]
+      [(cuda-wheel? setting) (obtain! setting root roots)]
+      [else (obtain-fitting! root roots #:anyway? #t #:driver-version (current-driver-version))]))
   (warn-of-bad-device)
   (define dir (with-handlers ([exn:fail? report-failure!]) (obtain-any!)))
   (when dir
@@ -210,18 +238,26 @@
   (or (getenv "PLT_PKG_BUILD_SERVICE")
       (and (getenv "NIX_BUILD_TOP") (not (getenv "IN_NIX_SHELL")))))
 
+;; Only the probe, in a process of its own, may load the driver.
+(define (no-driver)
+  #f)
+
 (define (install-if-wanted! root roots)
   (match (device-setting)
     ['cpu (void)]
-    [setting
+    [(or 'auto 'invalid)
      #:when (not (cuda-platform?))
-     (unless (memq setting '(auto invalid))
-       (report-platform!))]
+     (void)]
+    [_
+     #:when (not (cuda-platform?))
+     (report-platform!)]
     ['invalid
-     (unless (intact-cuda-copy roots (current-cuda-wheels))
-       (report! (format "~a; to get it, run `~a`" (bad-device-message) fetch-command)))]
+     #:when (intact-cuda-copy roots (current-cuda-wheels))
+     (void)]
+    ['invalid (report! (format "~a; to get it, run `~a`" (bad-device-message) fetch-command))]
     [(? cuda-wheel? wheel) (obtain! wheel root roots)]
-    [setting (obtain-fitting! root roots #:anyway? (eq? setting 'cuda))]))
+    [setting
+     (obtain-fitting! root roots #:anyway? (eq? setting 'cuda) #:driver-version no-driver)]))
 
 ;; Directories of other versions, and of a download of theirs that was cut off.
 (define (leftovers root)

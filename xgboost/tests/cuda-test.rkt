@@ -115,14 +115,14 @@
        (check-equal? (list out-again err-again (requests)) '("" "" 1)))))
 
   (test-case "no usable GPU, no download"
-    (for ([state (in-list '(none (driver 13020 ()) (error 100) (error 34)))])
+    (for ([state (in-list '(none (driver 13020 ()) (error 100 13020) (error 34 #f)))])
       (check-setup silent silent #f #:probe (lambda () state)))
     (for ([(state reason)
            (in-hash (hash '(driver 11040 (86))
                           "supports CUDA 11.4, but the library needs CUDA 12.0 [(]driver 525[)] or later: update the driver"
-                          '(error 803)
+                          '(error 803 13020)
                           "the old one still runs [(]error 803[)]: reboot"
-                          '(error 999)
+                          '(error 999 13020)
                           "error 999: see that `nvidia-smi` works"
                           'timeout
                           "did not answer within 20 s: see that `nvidia-smi` works"
@@ -140,7 +140,7 @@
 
   (test-case "a GPU this user cannot open takes one line, unless none is to be visible"
     (call-with-machine
-     #:probe (lambda () '(error 100))
+     #:probe (lambda () '(error 100 13020))
      (lambda (root _requests)
        (define (setup-says)
          (define-values (_out err) (said (lambda () (setup-cuda! #t #:root root))))

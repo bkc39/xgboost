@@ -70,10 +70,12 @@
                 members)))
 
 (define (cuda12)
-  (car (current-cuda-wheels)))
+  (match-define (list wheel _) (current-cuda-wheels))
+  wheel)
 
 (define (cuda13)
-  (cadr (current-cuda-wheels)))
+  (match-define (list _ wheel) (current-cuda-wheels))
+  wheel)
 
 (define (cuda12-dir root)
   (cuda-dir root (cuda12)))

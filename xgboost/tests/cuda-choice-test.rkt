@@ -2,7 +2,7 @@
 
 (module+ test
   (require (only-in racket/file file->string make-directory*)
-           (only-in racket/match match-define)
+           (only-in racket/match match match-define)
            (only-in rackunit
                     check-equal?
                     check-exn
@@ -158,7 +158,7 @@
     (call-with-machine #:probe (gpus 12080 86)
                        (lambda (root requests)
                          (setup-says root)
-                         (for ([probe (in-list (list (gpus 13020 86) (gpus 13020 120) (answers 'timeout)))])
+                         (for ([probe (in-list (list (gpus 13020 86) (gpus 13020 120) (answers 'none)))])
                            (parameterize ([current-probe probe])
                              (check-equal? (setup-says root) "")
                              (fetch-says root)))
@@ -192,9 +192,10 @@
                            (check-equal? (installed root) '(12))))))
 
   (define (with-device device proc)
-    (putenv "XGBOOST_DEVICE" device)
-    (proc)
-    (void (putenv "XGBOOST_DEVICE" "")))
+    (parameterize ([current-environment-variables
+                    (environment-variables-copy (current-environment-variables))])
+      (putenv "XGBOOST_DEVICE" device)
+      (proc)))
 
   (define (install! root . devices)
     (for ([device (in-list devices)])
@@ -214,6 +215,61 @@
                     remedy)))
 
   (define another (format "run ~a for one that fits" fetch-command))
+
+  (test-case "what a program says to run brings the library that its driver can run, though no GPU answers"
+    (for ([state (in-list '((driver 12090 ()) (error 100 12090) (error 999 12090) (error 999 #f)
+                                              (driver #f #f)
+                                              none
+                                              timeout
+                                              crashed))])
+      (with-check-info (['state state])
+        (call-with-machine
+         #:probe (answers state)
+         (lambda (root _requests)
+           (install! root "cuda13")
+           (parameterize ([current-driver-version (answers 12090)])
+             (check-regexp-match (needs-newer 13 580 "12.9" another) (load-says root))
+             (check-regexp-match (regexp-quote (path->string (cuda12-dir root))) (fetch-says root))
+             (check-equal? (installed root) '(12 13))
+             (check-equal? (locate-cuda-library) (cuda12-dir root))
+             (check-regexp-match tried (load-says root))))))))
+
+  (test-case "XGBOOST_DEVICE=cuda adds CUDA 12 where no GPU answers and the driver is too old for CUDA 13"
+    (for ([state (in-list '((driver 12090 ()) (error 100 12090) (driver 13020 ())
+                                              (error 100 13020)
+                                              none))]
+          [cudas (in-list '((12 13) (12 13) (13) (13) (13)))])
+      (with-check-info (['state state])
+        (call-with-machine #:probe (answers state)
+                           (lambda (root _requests)
+                             (install! root "cuda13")
+                             (with-device "cuda" (lambda () (check-equal? (setup-says root) "")))
+                             (check-equal? (installed root) cudas))))))
+
+  (test-case "where the driver does not answer, the library is kept, and a line says why setup took so long"
+    (call-with-machine #:probe (answers 'timeout)
+                       (lambda (root requests)
+                         (install! root "cuda13")
+                         (check-regexp-match (line no-answer) (setup-says root))
+                         (check-regexp-match #rx"/3.5.0-cuda13\n$" (fetch-says root))
+                         (check-equal? (requests) 1))))
+
+  (test-case "setup says that programs still load a library which no GPU can use"
+    (call-with-machine
+     (lambda (root _requests)
+       (for ([device (in-list '("cuda13" "cuda12"))]
+             [dir (in-list (list (cuda13-dir root) (cuda12-dir root)))])
+         (install! root device)
+         (parameterize ([current-probe (gpus 13020 61)])
+           (check-equal? (locate-cuda-library) dir)
+           (check-equal? (setup-says root)
+                         (format (string-append
+                                  "xgboost: the CUDA library in ~a is of no use here: it needs a GPU of compute "
+                                  "capability 7.0 or later, but this machine has 6.1: train on the CPU; programs "
+                                  "still load it, until you delete it or set XGBOOST_DEVICE=cpu\n")
+                                 dir))))
+       (parameterize ([current-probe (gpus 11040 61)])
+         (check-regexp-match (too-old-gpus "6.1") (setup-says root))))))
 
   (test-case "a program loads the library that its driver can run, or says why not"
     (call-with-machine
@@ -261,6 +317,31 @@
          (with-device "cpu" (lambda () (check-false (locate-cuda-library))))))))
 
   (test-case "setup does not load the driver into its own process"
+    (define (check-unasked root pattern)
+      (define asked? #f)
+      (parameterize ([current-driver-version (lambda ()
+                                               (set! asked? #t)
+                                               13020)])
+        (check-regexp-match pattern (setup-says root))
+        (check-false asked?)))
+    (for* ([(state pattern)
+            (in-hash (hash '(driver 13020 (86)) silent 'none silent 'timeout (regexp no-answer)))]
+           [device (in-list '("" "cuda" "cuda13" "gpu"))]
+           [installed? (in-list '(#t #f))])
+      (with-check-info (['state state] ['device device] ['installed? installed?])
+        (call-with-machine #:probe (answers state)
+                           (lambda (root _requests)
+                             (when installed?
+                               (install! root "cuda13"))
+                             (with-device device
+                                          (lambda ()
+                                            (check-unasked root
+                                                           (match device
+                                                             ["cuda13" silent]
+                                                             ["gpu" #rx""]
+                                                             [_ pattern])))))))))
+
+  (test-case "the pre-installer does not load the driver to find the library"
     (call-with-machine
      (lambda (root _requests)
        (install! root "cuda13")
@@ -293,36 +374,66 @@
           #rx"^xgboost: programs use the CPU library: the CUDA 13 one needs [^\n]*: update the driver,"
           err)))))
 
+  (define (call-with-installation proc #:probe [probe (gpus 13020 86)])
+    (call-with-machine #:probe probe
+                       (lambda (root requests)
+                         (define shared (build-path root "share"))
+                         (make-directory* shared)
+                         (parameterize ([current-cuda-roots (list root shared)])
+                           (proc root shared requests)))))
+
+  (define (damage! dir)
+    (put! "A CUDA library" (build-path dir library-path)))
+
+  (test-case "a user's command takes the installation's library, if it is intact and fits"
+    (for* ([device (in-list '("" "cuda12" "cuda13"))]
+           [dir (in-list (list cuda12-dir cuda13-dir))]
+           #:unless (and (equal? device "cuda12") (eq? dir cuda13-dir))
+           #:unless (and (equal? device "cuda13") (eq? dir cuda12-dir)))
+      (call-with-installation
+       (lambda (root shared requests)
+         (install! shared (if (eq? dir cuda12-dir) "cuda12" "cuda13"))
+         (with-device device
+                      (lambda ()
+                        (check-equal? (fetch-says root)
+                                      (format "xgboost: the CUDA library is in ~a\n" (dir shared)))))
+         (check-equal? (installed root) '())
+         (check-equal? (requests) 1)))))
+
   (test-case "a user's command makes up for the installation's library"
-    (for ([damage (in-list (list (lambda (dir) (put! "A CUDA library" (build-path dir library-path)))
-                                 void))]
-          [device (in-list '("cuda12" "cuda13"))]
-          [version (in-list '(13020 12080))])
-      (call-with-machine
-       #:probe (gpus version 86)
-       (lambda (root _requests)
-         (define shared (build-path root "share"))
-         (make-directory* shared)
-         (parameterize ([current-cuda-roots (list root shared)]
-                        [current-driver-version (answers version)])
-           (install! shared device)
-           (damage (cuda12-dir shared))
-           (fetch-says root)
-           (check-equal? (installed root) '(12))
-           (check-equal? (locate-cuda-library) (cuda12-dir root)))))))
+    (call-with-installation (lambda (root shared _requests)
+                              (install! shared "cuda12")
+                              (damage! (cuda12-dir shared))
+                              (fetch-says root)
+                              (check-equal? (installed root) '(12))
+                              (check-equal? (locate-cuda-library) (cuda12-dir root))))
+    (call-with-installation #:probe (gpus 12080 86)
+                            (lambda (root shared _requests)
+                              (install! shared "cuda13")
+                              (parameterize ([current-driver-version (answers 12080)])
+                                (fetch-says root)
+                                (check-equal? (installed root) '(12))
+                                (check-equal? (locate-cuda-library) (cuda12-dir root))))))
+
+  (test-case "a user's damaged library is replaced, though the installation's is intact"
+    (for ([obtain! (in-list (list setup-says fetch-says))])
+      (call-with-installation (lambda (root shared _requests)
+                                (install! root "cuda13")
+                                (damage! (cuda13-dir root))
+                                (install! shared "cuda13")
+                                (define library (build-path (cuda13-dir root) library-path))
+                                (check-equal? (locate-cuda-library) (cuda13-dir root))
+                                (obtain! root)
+                                (check-equal? (file->string library) "a CUDA library")))))
 
   (test-case "the CUDA 12 library of the installation goes before a user's CUDA 13 one"
-    (call-with-machine
-     #:probe (gpus 13020 70)
-     (lambda (root requests)
-       (define shared (build-path root "share"))
-       (make-directory* shared)
-       (install! root "cuda13")
-       (install! shared "cuda12")
-       (parameterize ([current-cuda-roots (list root shared)])
-         (check-equal? (setup-says root) "")
-         (check-equal? (requests) 2)
-         (check-equal? (locate-cuda-library) (cuda12-dir shared))))))
+    (call-with-installation #:probe (gpus 13020 70)
+                            (lambda (root shared requests)
+                              (install! root "cuda13")
+                              (install! shared "cuda12")
+                              (check-equal? (setup-says root) "")
+                              (check-equal? (requests) 2)
+                              (check-equal? (locate-cuda-library) (cuda12-dir shared)))))
 
   (test-case "setup tells once of a library that another version left, and keeps it"
     (call-with-machine

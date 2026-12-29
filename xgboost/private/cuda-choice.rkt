@@ -1,8 +1,7 @@
 #lang racket/base
 
-;; Which CUDA library fits the machine.
-
-(require (only-in racket/list index-where last)
+(require (only-in racket/list index-where)
+         (only-in racket/match match)
          (only-in racket/string string-join)
          (only-in "cuda-wheel.rkt"
                   cuda-wheel-cuda
@@ -10,6 +9,7 @@
                   cuda-wheel-name
                   cuda-wheel-oldest-gpu
                   current-cuda-wheels
+                  most-compatible-wheel
                   runs-with?
                   version->string))
 
@@ -25,7 +25,7 @@
 (struct machine (version gpus) #:transparent)
 
 (define (oldest-gpu)
-  (cuda-wheel-oldest-gpu (car (current-cuda-wheels))))
+  (cuda-wheel-oldest-gpu (most-compatible-wheel)))
 
 (define (usable-gpu? gpu)
   (>= gpu (oldest-gpu)))
@@ -51,12 +51,11 @@
 (define (capability->string gpu)
   (format "~a.~a" (quotient gpu 10) (remainder gpu 10)))
 
-;; -> why no wheel fits
 (define (machine-problem found)
-  (define wheel (car (current-cuda-wheels)))
+  (define wheel (most-compatible-wheel))
   (if (gpus-too-old? found)
       (format (string-append "it needs a GPU of compute capability ~a or later, but this machine has ~a: "
-                             "train on the CPU; XGBOOST_DEVICE=cpu ends this message")
+                             "train on the CPU")
               (capability->string (oldest-gpu))
               (string-join (map capability->string (machine-gpus found)) ", "))
       (format (string-append "the NVIDIA driver supports CUDA ~a, but the library needs CUDA ~a.0 "
@@ -67,12 +66,14 @@
 
 ;; -> a warning if the device "cuda" is a GPU that is too old, or #f
 (define (first-gpu-problem found)
-  (define gpus (machine-gpus found))
-  (define usable (index-where gpus usable-gpu?))
-  (and usable
-       (positive? usable)
-       (format (string-append "the device \"cuda\" is GPU 0, of compute capability ~a, and the library "
-                              "needs ~a or later: train on \"cuda:~a\"")
-               (capability->string (car gpus))
-               (capability->string (oldest-gpu))
-               usable)))
+  (match (machine-gpus found)
+    [(cons (and gpu (not (? usable-gpu?))) others)
+     (define usable (index-where others usable-gpu?))
+     (and usable
+          (format (string-append
+                   "the device \"cuda\" is GPU 0, of compute capability ~a, and the library "
+                   "needs ~a or later: train on \"cuda:~a\"")
+                  (capability->string gpu)
+                  (capability->string (oldest-gpu))
+                  (add1 usable)))]
+    [_ #f]))

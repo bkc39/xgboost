@@ -1,7 +1,5 @@
 #lang racket/base
 
-;; The CUDA libraries that are installed, and the one that a program loads.
-
 (require (only-in ffi/unsafe ffi-lib)
          (only-in racket/match match)
          (only-in setup/dirs find-share-dir)
@@ -14,6 +12,7 @@
                   cuda-wheel-version
                   cuda-wheel?
                   current-cuda-wheels
+                  most-compatible-wheel
                   runs-with?
                   version->string
                   wheel-member-path
@@ -34,7 +33,6 @@
          load-cuda-library
          locate-cuda-library
          one-line
-         right-size?
          runnable-copy
          unused-cuda-message
          warn-of-bad-device)
@@ -61,13 +59,16 @@
   (simplify-path (build-path (cuda-directory root)
                              (format "~a-~a" (cuda-wheel-version wheel) (cuda-wheel-name wheel)))))
 
-(define (cuda-copies roots wheels member-ok?)
+(define (right-size? file member)
+  (= (file-size file) (wheel-member-size member)))
+
+(define (cuda-copies roots wheels)
   (for*/list ([wheel (in-list wheels)]
               [root (in-list roots)]
               #:do [(define dir (cuda-dir root wheel))]
               #:when (for/and ([member (in-list (cuda-wheel-members wheel))])
                        (define file (build-path dir (wheel-member-path member)))
-                       (and (file-exists? file) (member-ok? file member))))
+                       (and (file-exists? file) (right-size? file member))))
     (cuda-copy wheel dir)))
 
 ;; The older CUDA's, if there are two: setup adds it where a GPU needs it, and the
@@ -76,9 +77,6 @@
   (for/first ([copy (in-list copies)]
               #:when (runs-with? (cuda-copy-wheel copy) version))
     copy))
-
-(define (right-size? file member)
-  (= (file-size file) (wheel-member-size member)))
 
 (define (cuda-platform?)
   (equal? (current-native-platform) "x86_64-linux"))
@@ -110,7 +108,7 @@
 
 (define (installed-copies wheels)
   (if (cuda-platform?)
-      (cuda-copies (current-cuda-roots) wheels right-size?)
+      (cuda-copies (current-cuda-roots) wheels)
       '()))
 
 (define (locate-cuda-library [wheels (wheels-to-load)])
@@ -122,7 +120,7 @@
 
 (define (old-driver-message wheel version)
   (define remedy
-    (if (and (not (cuda-wheel? (device-setting))) (runs-with? (car (current-cuda-wheels)) version))
+    (if (and (not (cuda-wheel? (device-setting))) (runs-with? (most-compatible-wheel) version))
         (format "run `~a` for one that fits" fetch-command)
         "update the driver"))
   (format (string-append "the CUDA ~a one needs NVIDIA driver ~a or later, but this driver supports "
@@ -143,10 +141,10 @@
                   (cuda-wheel-name setting)
                   (cuda-wheel-name setting)
                   fetch-command))]
-    [copies
+    [(and copies (cons (cuda-copy wheel _) _))
      (define version ((current-driver-version)))
      (and (not (runnable-copy copies version))
-          (old-driver-message (cuda-copy-wheel (car copies)) version))]))
+          (old-driver-message wheel version))]))
 
 (define (warn-of-bad-device)
   (when (eq? (device-setting) 'invalid)

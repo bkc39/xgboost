@@ -9,6 +9,7 @@
          cuda-wheel-name
          cuda-xgboost-version
          current-cuda-wheels
+         most-compatible-wheel
          runs-with?
          version->string)
 
@@ -40,11 +41,15 @@
                  size
                  (map wheel-member paths sha256s sizes))]))
 
-;; Each runs with every driver and GPU that a later one runs with.
 (define current-cuda-wheels (make-parameter (map read-cuda-wheel (list cuda-12-pin cuda-13-pin))))
 
+;; The wheels are in the order of their CUDA, and the first runs with every driver
+;; and GPU that a later one runs with.
+(define (most-compatible-wheel)
+  (car (current-cuda-wheels)))
+
 (define (cuda-xgboost-version)
-  (cuda-wheel-version (car (current-cuda-wheels))))
+  (cuda-wheel-version (most-compatible-wheel)))
 
 ;; Also the value of XGBOOST_DEVICE that asks for it.
 (define (cuda-wheel-name wheel)

@@ -26,7 +26,7 @@
            (only-in "../private/cuda-library.rkt" cuda-dir)
            (only-in "../private/cuda-wheel.rkt"
                     cuda-wheel-members
-                    current-cuda-wheels
+                    most-compatible-wheel
                     wheel-member-path
                     wheel-member-size)
            (only-in "../private/install-xgboost-native.rkt" pre-installer)
@@ -302,7 +302,7 @@
     (copy-source! "foreign" "raw.rkt"))
 
   (define (put-false-cuda-library! addon-dir)
-    (define wheel (car (current-cuda-wheels)))
+    (define wheel (most-compatible-wheel))
     (for ([member (in-list (cuda-wheel-members wheel))])
       (define file (build-path (cuda-dir addon-dir wheel) (wheel-member-path member)))
       (put! "" file)

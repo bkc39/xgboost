@@ -1,7 +1,7 @@
 #lang racket/base
 
 ;; Run as a program, writes what the NVIDIA driver says of itself:
-;; none, (driver CUDA-VERSION (GPU ...)) or (error CODE). A GPU is ten times its
+;; none, (driver CUDA-VERSION (GPU ...)) or (error CODE CUDA-VERSION). A GPU is ten times its
 ;; compute capability. #f stands for what it did not say.
 
 (require (only-in ffi/unsafe _fun _int _ptr _uint ->)
@@ -56,15 +56,17 @@
 
 (define (driver-state driver)
   (define init (dlsym driver "cuInit" (_fun _uint -> _int)))
+  (define (version)
+    ((query driver "cuDriverGetVersion")))
   (match (init 0)
     [0
      (define count ((query driver "cuDeviceGetCount")))
      (list 'driver
-           ((query driver "cuDriverGetVersion"))
+           (version)
            (and count
                 (for/list ([number (in-range count)])
                   (gpu-capability driver number))))]
-    [code (list 'error code)]))
+    [code (list 'error code (version))]))
 
 (module+ main
   (write (match (load-driver)

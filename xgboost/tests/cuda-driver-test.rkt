@@ -100,10 +100,11 @@
                                                         #rx"compute capability 7.0 .*has 6.1: ")
                              (("-DATTRIBUTE=1") (driver 12080 (#f)) #rx"for its GPUs failed")
                              (("-DCOUNT=0") (driver 12080 ()) #rx"^$")
-                             (("-DINIT=100") (error 100) #rx"^$")
+                             (("-DINIT=100") (error 100 12080) #rx"^$")
+                             (("-DINIT=34" "-DQUERY=34") (error 34 #f) #rx"^$")
                              (("-DVERSION=11040") (driver 11040 (86))
                                                   #rx"supports CUDA 11.4, .*update the driver")
-                             (("-DINIT=803") (error 803) #rx"reboot")
+                             (("-DINIT=803") (error 803 12080) #rx"reboot")
                              (("-DQUERY=1") (driver #f (86)) #rx"for its GPUs failed")))])
         (match-define (list flags state pattern) case)
         (call-with-temporary-directory
