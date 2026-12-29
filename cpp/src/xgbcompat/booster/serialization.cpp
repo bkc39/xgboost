@@ -4,13 +4,17 @@
 #include <cstddef>
 #include <cstring>
 #include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "xgbcompat/detail/buffer.hpp"
 #include "xgbcompat/detail/error.hpp"
 #include "xgbcompat/detail/handles.hpp"
-#include "xgbcompat/detail/old_trees.hpp"
+#include "xgbcompat/detail/model_check.hpp"
 #include "xgbcompat/xgbcompat.hpp"
 
 extern "C" {
@@ -39,7 +43,16 @@ int xgb_booster_load_model(xgb_booster_t handle, const char* path) {
     return 1;
   }
   try {
-    xgbcompat::detail::refuse_old_trees_of_file(path);
+    // XGBoost asks a file for its size first, which a pipe does not have.
+    std::error_code ignored;
+    if (std::filesystem::is_fifo(path, ignored)) {
+      if (std::ifstream pipe(path, std::ios::binary); pipe) {
+        const std::string model{std::istreambuf_iterator<char>(pipe), {}};
+        return xgb_booster_load_model_from_buffer(handle, model.data(),
+                                                  model.size());
+      }
+    }
+    xgbcompat::detail::check_model_file(path);
     xgbcompat::check(
         XGBoosterLoadModel(static_cast<BoosterHandle>(handle), path),
         "XGBoosterLoadModel");
@@ -104,7 +117,7 @@ int xgb_booster_load_model_from_buffer(xgb_booster_t handle, const void* data,
     return 1;
   }
   try {
-    xgbcompat::detail::refuse_old_trees(
+    xgbcompat::detail::check_model(
         {static_cast<const char*>(data), static_cast<std::size_t>(len)});
     xgbcompat::check(
         XGBoosterLoadModelFromBuffer(static_cast<BoosterHandle>(handle), data,
@@ -161,8 +174,14 @@ int xgb_booster_unserialize_from_buffer(xgb_booster_t handle, const void* data,
         "xgb_booster_unserialize_from_buffer: invalid argument";
     return 1;
   }
+  // XGBoost 3.5.0 reads the first bytes, whether there are any or not.
+  if (len == 0) {
+    xgbcompat::g_last_error =
+        "xgb_booster_unserialize_from_buffer: the buffer is empty";
+    return 1;
+  }
   try {
-    xgbcompat::detail::refuse_old_trees(
+    xgbcompat::detail::check_model(
         {static_cast<const char*>(data), static_cast<std::size_t>(len)});
     xgbcompat::check(
         XGBoosterUnserializeFromBuffer(static_cast<BoosterHandle>(handle), data,

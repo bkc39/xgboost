@@ -159,6 +159,9 @@ raco test xgboost/examples/test/24-cuda-regression.rkt xgboost/tests/gpu-estimat
 - `cpp/include/xgbcompat/xgbcompat.hpp` - namespace plus `extern "C"` FFI surface.
 - `cpp/src/examples.cpp` - hardcoded regression and binary classification demos.
 - `cpp/src/xgbcompat.cpp` - C translation layer; catches C++ exceptions and returns integer status codes.
+- `cpp/src/xgbcompat/detail/model_check.cpp` - walks a model before XGBoost reads it, and
+  refuses what is cut off, nested too deep or of old multi-output trees. Its own readers must
+  take every model that XGBoost takes, and leave to it what they cannot judge.
 - `cpp/tests/xgbcompat_test.cpp` - GoogleTest coverage for native behavior.
 
 ### Racket
@@ -192,7 +195,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
   `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
-  `booster/{core,kept-predictions,output-widths,derived,predict,persist,inspect}`.
+  `booster/{core,kept-predictions,output-widths,derived,predict,persist,inspect,slice-contract}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster,os-thread}.rkt` (`define-ffi-definer`
   bindings). A buffer of one block goes to the shim as the vector itself, never
