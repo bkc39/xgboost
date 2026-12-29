@@ -105,7 +105,7 @@ if(BUILD_TESTING)
 
   xgbcompat_enable_warnings(xgbcompat_tests)
   xgbcompat_apply_nix_cflags(xgbcompat_tests)
-  gtest_discover_tests(xgbcompat_tests)
+  gtest_discover_tests(xgbcompat_tests PROPERTIES TIMEOUT 300)
 endif()
 
 install(TARGETS xgbcompat
