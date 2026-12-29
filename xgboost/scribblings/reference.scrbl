@@ -580,7 +580,9 @@ gradients into one boosting iteration. Use @racket[#:rounds 0]
 to construct a Booster bound to the DMatrix (and any
 @racket[#:evals] entries) for manual stepping with
 @racket[booster-update-one-iter!] or @racket[booster-train-one-iter!]. As in Python, it
-predicts its first score, which comes from the labels, for every row.
+predicts its first score, which comes from the labels and the objective, for every row. Give
+the objective and its parameters to @racket[train]: the score stays when
+@racket[booster-set-param!] sets another objective.
 
 A @racket[metric-fn] is called after each round for each evaluation set, with the
 predictions and the DMatrix, and returns a name and a number, or a list of them:
@@ -723,7 +725,8 @@ Runs one XGBoost-built-in objective boosting round on @racket[dtrain].
          void?]{
 Runs one custom-objective boosting round using user-supplied gradient and
 Hessian vectors. Both vectors must have one entry per row of
-@racket[dtrain] (or per row times num-class for multiclass objectives).
+@racket[dtrain] (or per row times num-class for multiclass objectives), which must have
+rows. A round that is refused for the gradient gives a new booster no first score.
 }
 
 @subsection[#:tag "reference-cv"]{Cross-Validation}

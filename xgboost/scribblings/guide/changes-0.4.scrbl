@@ -27,6 +27,9 @@ In bytes from @racket[booster->bytes] only the model is read: give the parameter
 @itemlist[
  @item{The first score comes from the labels for more objectives, and is the exact optimum.
        A model with several outputs has one for each. @racket[(base_score . 0.5)] sets it.}
+ @item{@racket[(train dtrain #:rounds 0)] takes the first score too, and predicts it. Give the
+       objective and its parameters to @racket[train]: a score that was taken for another
+       objective stays, so the rounds have other values, or the objective refuses it.}
  @item{Objectives for several classes, Poisson, gamma, Tweedie, quantiles,
        @racket["reg:absoluteerror"] and @racket["reg:pseudohubererror"] have new derivatives,
        so their trees differ.}
@@ -62,8 +65,9 @@ These calls raise an exception now:
        row;}
  @item{@racket[booster-set-feature-types!] with a type that XGBoost does not have, and
        @racket[booster-dump] with a name that has a NUL;}
- @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: set
-       @tt{num_class} or @tt{quantile_alpha} first;}
+ @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: give
+       both to @racket[train], or set @tt{num_class} or @tt{quantile_alpha} first on a new
+       @racket[(booster)];}
  @item{another number of outputs after the first round;}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
