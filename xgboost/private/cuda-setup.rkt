@@ -45,6 +45,7 @@
          current-gpu-control
          current-probe
          fetch-cuda!
+         no-driver
          probe-driver
          probe-timeout
          setup-cuda!)
@@ -238,7 +239,7 @@
   (or (getenv "PLT_PKG_BUILD_SERVICE")
       (and (getenv "NIX_BUILD_TOP") (not (getenv "IN_NIX_SHELL")))))
 
-;; Only the probe, in a process of its own, may load the driver.
+;; For setup, where only the probe, in a process of its own, may load the driver.
 (define (no-driver)
   #f)
 
