@@ -11,12 +11,9 @@
          (only-in racket/path path-only)
          (only-in racket/port with-output-to-string)
          (only-in racket/tcp tcp-accept tcp-addresses tcp-listen)
-         (only-in "../private/cuda-library.rkt"
-                  cuda-wheel
-                  current-cuda-roots
-                  current-cuda-wheel
-                  wheel-member)
+         (only-in "../private/cuda-library.rkt" cuda-dir current-cuda-roots current-driver-version)
          (only-in "../private/cuda-setup.rkt" current-glibc current-gpu-control current-probe)
+         (only-in "../private/cuda-wheel.rkt" cuda-wheel current-cuda-wheels wheel-member)
          (only-in "../private/custodian.rkt" call-with-custodian)
          (only-in "../private/native-location.rkt" current-native-platform library-file)
          (only-in "fixtures.rkt" call-with-temporary-directory put! write-program!))
@@ -24,7 +21,11 @@
 (provide answer
          call-with-machine
          contents
-         fixture-wheel
+         cuda12
+         cuda12-dir
+         cuda13
+         cuda13-dir
+         fixture-wheels
          library-path
          machine-package
          said
@@ -49,15 +50,36 @@
                                      (zip file "xx" "xgboost" "xgboost.libs"))
                                    (regexp-replace* #rx#"xx/evil" (file->bytes file) #"../evil"))))
 
-(define (fixture-wheel url)
-  (cuda-wheel "3.5.0"
-              url
-              (sha256 wheel-bytes)
-              (bytes-length wheel-bytes)
-              (for/list ([member (in-list contents)])
-                (match-define (list path text) member)
-                (define bytes (string->bytes/utf-8 text))
-                (wheel-member path (sha256 bytes) (bytes-length bytes)))))
+;; Both hold the same files.
+(define (fixture-wheels url)
+  (define members
+    (for/list ([member (in-list contents)])
+      (match-define (list path text) member)
+      (define bytes (string->bytes/utf-8 text))
+      (wheel-member path (sha256 bytes) (bytes-length bytes))))
+  (for/list ([cuda (in-list '(12 13))]
+             [driver (in-list '("525" "580"))]
+             [oldest-gpu (in-list '(70 75))])
+    (cuda-wheel "3.5.0"
+                cuda
+                driver
+                oldest-gpu
+                (format "~a?cuda=~a" url cuda)
+                (sha256 wheel-bytes)
+                (bytes-length wheel-bytes)
+                members)))
+
+(define (cuda12)
+  (car (current-cuda-wheels)))
+
+(define (cuda13)
+  (cadr (current-cuda-wheels)))
+
+(define (cuda12-dir root)
+  (cuda-dir root (cuda12)))
+
+(define (cuda13-dir root)
+  (cuda-dir root (cuda13)))
 
 (define ((answer bytes [status "200 OK"]) out)
   (fprintf out "HTTP/1.0 ~a\r\n\r\n" status)
@@ -118,7 +140,7 @@
 (define (call-with-machine proc
                            #:scheme [scheme "http"]
                            #:respond [respond (answer wheel-bytes)]
-                           #:probe [probe (lambda () '(driver 13020 1))]
+                           #:probe [probe (lambda () '(driver 13020 (86)))]
                            #:environment [environment '()]
                            #:xgboost-version [xgboost-version "3.5.0"])
   (define environment-variables (environment-variables-copy (current-environment-variables)))
@@ -139,13 +161,14 @@
                     [current-cuda-roots (list root)]
                     [current-glibc (lambda () "2.31")]
                     [current-gpu-control (build-path dir "nvidiactl")]
-                    [current-probe probe])
+                    [current-probe probe]
+                    [current-driver-version (lambda () 13020)])
        (for ([variable (in-list (cons '("XGBOOST_DEVICE" "") environment))])
          (apply putenv variable))
        (call-with-server scheme
                          respond
                          (lambda (url requests)
-                           (parameterize ([current-cuda-wheel (fixture-wheel url)])
+                           (parameterize ([current-cuda-wheels (fixture-wheels url)])
                              (proc root requests))))))))
 
 (define (said thunk)

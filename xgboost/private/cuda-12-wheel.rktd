@@ -1,4 +1,7 @@
 ((version "3.5.0")
+ (cuda 12)
+ (driver "525")
+ (oldest-gpu 70)
  (url "https://files.pythonhosted.org/packages/59/67/e36765e3bc116fff027692eb0d5037ad114732415b9edc8a5bbfdf94c72c/xgboost_cu12-3.5.0-py3-none-manylinux_2_28_x86_64.whl")
  (sha256 "3bd8dffba47e1169c0fb63e5c08345d91c11c5acaae24bdf8f07338926693bfe")
  (size 103794117)

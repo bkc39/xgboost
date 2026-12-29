@@ -20,10 +20,11 @@
                     check-true
                     test-case)
            (only-in setup/getinfo get-info/full)
-           (only-in "../../xgboost/private/cuda-library.rkt"
+           (only-in "../../xgboost/private/cuda-wheel.rkt"
                     cuda-wheel
-                    cuda-wheel-version
-                    current-cuda-wheel)
+                    cuda-wheel-cuda
+                    cuda-xgboost-version
+                    current-cuda-wheels)
            (only-in "build.rkt" write-info!)
            (only-in "gates.rkt" binary binary-problems leaked-paths needed-versions version<=?)
            (only-in "pins.rkt" abi-problem check-tag check-versions repository))
@@ -172,10 +173,13 @@
        (lambda (dir)
          (write-info! platform dir)
          (define info (get-info/full dir))
-         (check-equal? (info 'xgboost-version) (cuda-wheel-version (current-cuda-wheel)))
+         (check-equal? (info 'xgboost-version) (cuda-xgboost-version))
          (check-equal? (info 'collection) (string-append "xgboost-" platform))))))
 
-  (test-case "the CUDA library is of the XGBoost the shim is built for"
-    (parameterize ([current-cuda-wheel (cuda-wheel "9.9.9" "" "" 0 '())])
-      (check-exn #rx"cuda-wheel.rktd is for XGBoost 9.9.9, but the shim is built for"
-                 check-versions))))
+  (test-case "each CUDA library is of the XGBoost the shim is built for"
+    (define wheels (current-cuda-wheels))
+    (for ([wheel (in-list wheels)])
+      (define other (struct-copy cuda-wheel wheel [version "9.9.9"]))
+      (define name (format "cuda-~a-wheel.rktd is for XGBoost 9.9.9, but the shim" (cuda-wheel-cuda wheel)))
+      (parameterize ([current-cuda-wheels (cons other (remq wheel wheels))])
+        (check-exn (regexp name) check-versions)))))

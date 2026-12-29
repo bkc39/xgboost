@@ -1,0 +1,11 @@
+((version "3.5.0")
+ (cuda 13)
+ (driver "580")
+ (oldest-gpu 75)
+ (url "https://files.pythonhosted.org/packages/ad/1b/58852d3f2087a0e6a15a994991fef61a9d67748372e15b38638fde07e359/xgboost-3.5.0-py3-none-manylinux_2_28_x86_64.whl")
+ (sha256 "8c11aec48d8fa5cac306bfd9ff5667bfa5a65a83cdfdee10377b9cc1c761f039")
+ (size 65495265)
+ (members
+  ("xgboost/lib/libxgboost.so" (sha256 "94479d4b3d4aaa3a39f4a28cd75452738fe5c594c9f2bfb6c6d504dd6f979df4") (size 94128409))
+  ("xgboost.libs/libgomp-cb35b7ff.so.1.0.0" (sha256 "28448e0f2b73d26c6b42263e4b8dc678f18f24be478e689e22239752f70585c5") (size 2114857))
+  ("xgboost-3.5.0.dist-info/METADATA" (sha256 "04c4a9e977a529bcce475a16d7fb076d50f549c34a5b693b701a1dcec02de029") (size 2011))))

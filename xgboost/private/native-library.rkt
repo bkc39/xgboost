@@ -2,7 +2,11 @@
 
 (require (only-in ffi/unsafe _fun _int ffi-lib get-ffi-obj)
          (only-in racket/match match)
-         (only-in "cuda-library.rkt" load-cuda-library locate-cuda-library warn-of-bad-device)
+         (only-in "cuda-library.rkt"
+                  load-cuda-library
+                  locate-cuda-library
+                  unused-cuda-message
+                  warn-of-bad-device)
          (only-in "loader.rkt" dlopen)
          (only-in "native-location.rkt"
                   cuda-mismatch
@@ -11,6 +15,7 @@
                   library-file
                   missing-export-message
                   native-library-problem
+                  packaged?
                   shadowed-package-message
                   unloadable-message
                   wrong-abi-message))
@@ -49,10 +54,16 @@
   (when mismatch
     (eprintf "xgboost: not using the CUDA library: ~a, or set XGBOOST_DEVICE=cpu\n" mismatch)))
 
+(define (warn-of-unused location)
+  (define reason (and (packaged? location) (unused-cuda-message)))
+  (when reason
+    (eprintf "xgboost: using the CPU library: ~a\n" reason)))
+
 ;; -> the location that is in use
 (define (load-dependencies location)
   (load-libstdc++-fallback! (library-dir location))
   (warn-of-mismatch location)
+  (warn-of-unused location)
   (match location
     [(fetched cuda-dir package)
      #:when (not (load-cuda-library cuda-dir))

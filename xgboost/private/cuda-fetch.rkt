@@ -11,16 +11,14 @@
          (only-in racket/match match)
          (only-in racket/path path-only)
          (only-in racket/port copy-port)
-         (only-in "cuda-library.rkt"
-                  cuda-dir
+         (only-in "cuda-library.rkt" cuda-copies cuda-dir right-size?)
+         (only-in "cuda-wheel.rkt"
+                  cuda-wheel-cuda
                   cuda-wheel-members
                   cuda-wheel-sha256
                   cuda-wheel-size
                   cuda-wheel-url
                   cuda-wheel-version
-                  current-cuda-wheel
-                  find-cuda-dir
-                  right-size?
                   wheel-member-path
                   wheel-member-sha256)
          (only-in "custodian.rkt" call-with-custodian)
@@ -29,14 +27,14 @@
 (provide connect-timeout
          download-timeout
          fetch-cuda-library
-         intact-cuda-dir
+         intact-cuda-copy
          read-timeout)
 
 (define connect-timeout (make-parameter 30))
 
 (define read-timeout (make-parameter 60))
 
-;; 95 MB in it takes 27 kB/s.
+;; 104 MB in it takes 29 kB/s.
 (define download-timeout (make-parameter 3600))
 
 (define (open-wheel url host)
@@ -60,10 +58,10 @@
     [in in]))
 
 ;; Stops past the pinned size, for the sake of the disk.
-(define (copy-wheel in out host)
+(define (copy-wheel in out host size)
   (define buffer (make-bytes 65536))
   (define deadline (alarm-evt (+ (current-inexact-milliseconds) (* 1000 (download-timeout)))))
-  (let loop ([left (cuda-wheel-size (current-cuda-wheel))])
+  (let loop ([left size])
     (match (sync/timeout (read-timeout) in deadline)
       [#f (error 'download "~a sent nothing for ~a s" host (read-timeout))]
       [ready
@@ -77,14 +75,13 @@
           (when (>= left count)
             (loop (- left count)))])])))
 
-(define (download! url host file)
+(define (download! wheel host file)
   (call-with-custodian
    (lambda ()
-     (define in (open-wheel-in-time url host))
-     (call-with-output-file* file (lambda (out) (copy-wheel in out host))))))
+     (define in (open-wheel-in-time (cuda-wheel-url wheel) host))
+     (call-with-output-file* file (lambda (out) (copy-wheel in out host (cuda-wheel-size wheel)))))))
 
-(define (check-download file host)
-  (define wheel (current-cuda-wheel))
+(define (check-download wheel file host)
   (define size (file-size file))
   (unless (= size (cuda-wheel-size wheel))
     (error 'download "the file from ~a has ~a bytes, not ~a" host size (cuda-wheel-size wheel)))
@@ -96,9 +93,9 @@
            sha256
            (cuda-wheel-sha256 wheel))))
 
-(define (unpack! file dir)
+(define (unpack! wheel file dir)
   (define directory (read-zip-directory file))
-  (for ([member (in-list (cuda-wheel-members (current-cuda-wheel)))])
+  (for ([member (in-list (cuda-wheel-members wheel))])
     (define path (wheel-member-path member))
     (define target (build-path dir path))
     (make-parent-directory* target)
@@ -113,26 +110,26 @@
     (delete-directory/files part #:must-exist? #f))
   (dynamic-wind remove-part! proc remove-part!))
 
-(define (install! dir)
-  (define url (cuda-wheel-url (current-cuda-wheel)))
-  (define host (url-host (string->url url)))
+(define (install! wheel dir)
+  (define host (url-host (string->url (cuda-wheel-url wheel))))
   (define part (path-add-extension dir #".part" #"."))
-  (printf "xgboost: downloading the CUDA library of XGBoost ~a (~a MB) from ~a\n"
-          (cuda-wheel-version (current-cuda-wheel))
-          (round (/ (cuda-wheel-size (current-cuda-wheel)) 1000000))
+  (printf "xgboost: downloading the CUDA ~a library of XGBoost ~a (~a MB) from ~a\n"
+          (cuda-wheel-cuda wheel)
+          (cuda-wheel-version wheel)
+          (round (/ (cuda-wheel-size wheel) 1000000))
           host)
   (flush-output)
   (call-with-part part
                   (lambda ()
                     (define file (build-path part "wheel.zip"))
                     (make-directory* part)
-                    (download! url host file)
-                    (check-download file host)
-                    (unpack! file part)
+                    (download! wheel host file)
+                    (check-download wheel file host)
+                    (unpack! wheel file part)
                     (delete-file file)
                     (delete-directory/files dir #:must-exist? #f)
                     (rename-file-or-directory part dir)))
-  (printf "xgboost: installed the CUDA library in ~a\n" dir))
+  (printf "xgboost: installed the CUDA ~a library in ~a\n" (cuda-wheel-cuda wheel) dir))
 
 ;; The holder's own limits, or its end, free the lock.
 (define (call-with-lock lock proc)
@@ -147,22 +144,23 @@
                                #:lock-file lock
                                #:max-delay 10))
 
-(define (intact-cuda-dir roots)
-  (find-cuda-dir roots
-                 (lambda (file member)
-                   (and (right-size? file member)
-                        (equal? (file-sha256 file) (wheel-member-sha256 member))))))
+(define (intact? file member)
+  (and (right-size? file member) (equal? (file-sha256 file) (wheel-member-sha256 member))))
 
-(define (fetch-cuda-library root)
-  (define dir (cuda-dir root))
-  (define (present)
-    (intact-cuda-dir (list root)))
+(define (intact-cuda-copy roots wheels)
+  (match (cuda-copies roots wheels intact?)
+    [(cons copy _) copy]
+    ['() #f]))
+
+;; -> the directory that holds it
+(define (fetch-cuda-library root wheel)
+  (define dir (cuda-dir root wheel))
+  (define (present?)
+    (intact-cuda-copy (list root) (list wheel)))
   (define (install-unless-present!)
-    (unless (present)
-      (install! dir))
-    dir)
-  (cond
-    [(present)]
-    [else
-     (make-directory* (path-only dir))
-     (call-with-lock (path-add-extension dir #".lock" #".") install-unless-present!)]))
+    (unless (present?)
+      (install! wheel dir)))
+  (unless (present?)
+    (make-directory* (path-only dir))
+    (call-with-lock (path-add-extension dir #".lock" #".") install-unless-present!))
+  dir)

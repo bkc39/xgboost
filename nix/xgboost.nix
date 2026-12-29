@@ -1,9 +1,9 @@
-# Upstream's own library, from the wheels that the native packages and the CUDA
+# Upstream's own library, from the wheels that the native packages and the CUDA 12
 # library are made of, with the headers of the pinned sdist and a CMake config.
 { lib, stdenv, fetchurl, unzip, autoPatchelfHook, fixDarwinDylibNames, cuda ? false }:
 let
   pins = builtins.readFile ../scripts/release/pins.rktd;
-  cudaPins = builtins.readFile ../xgboost/private/cuda-wheel.rktd;
+  cudaPins = builtins.readFile ../xgboost/private/cuda-12-wheel.rktd;
   version = builtins.head (builtins.match "[(][(]version \"([^\"]+)\"[)].*" pins);
 
   pinned = pins: suffix:

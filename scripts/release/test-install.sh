@@ -55,7 +55,16 @@ if [ "$native" = xgboost-x86_64-linux ]; then
   racket -l- xgboost/fetch-cuda | tee "$work/fetch.log"
   if grep "downloading" "$work/fetch.log"; then exit 1; fi
   racket "$here/train.rkt" cuda
+
+  echo "--- each CUDA library by name"
+  for name in cuda12 cuda13; do
+    export XGBOOST_DEVICE=$name
+    racket -l- xgboost/fetch-cuda
+    racket "$here/train.rkt" cuda | tee "$work/$name.log"
+    grep -F -- "-$name/xgboost/lib/libxgboost.so" "$work/$name.log"
+  done
   XGBOOST_DEVICE=cpu racket "$here/train.rkt" cpu
+  unset XGBOOST_DEVICE
 fi
 
 echo "--- a distributed program"

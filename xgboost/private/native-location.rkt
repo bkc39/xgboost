@@ -5,7 +5,8 @@
          (only-in setup/getinfo get-info/full)
          (only-in threading ~>)
          (only-in version/utils valid-version? version<?)
-         (only-in "cuda-library.rkt" cuda-wheel-version current-cuda-wheel locate-cuda-library)
+         (only-in "cuda-library.rkt" locate-cuda-library)
+         (only-in "cuda-wheel.rkt" cuda-xgboost-version)
          (only-in "native-platform.rkt" current-native-platform))
 
 (provide (struct-out broken)
@@ -89,7 +90,7 @@
 
 ;; -> why the CUDA library cannot stand in for the package's libxgboost, or #f
 (define (cuda-mismatch location)
-  (define wanted (cuda-wheel-version (current-cuda-wheel)))
+  (define wanted (cuda-xgboost-version))
   (match location
     [(packaged _ _ _ (== wanted)) #f]
     [(packaged _ _ _ found)
