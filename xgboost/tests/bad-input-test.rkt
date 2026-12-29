@@ -20,6 +20,7 @@
   (define rows '((1.0 2.0) (3.0 4.0) (5.0 6.0) (7.0 8.0)))
   (define grades '(0 1 0 1))
   (define quiet '((verbosity . 0)))
+  (define softprob '((num_class . 6) (objective . "multi:softprob")))
   (define dm (dmatrix rows #:labels grades))
   (define model (train dm #:rounds 3 #:params quiet))
 
@@ -96,13 +97,49 @@
                     #:objective-fn (lambda (_margins _dm)
                                      (values (make-f32vector 4 0.5) (make-f32vector 5 1.0))))))
 
+  ;; The first score of such a booster is 0.5, whatever the mean of the labels is.
+  (define counts (dmatrix rows #:labels '(0 1 2 5)))
+
+  (define (step! b n)
+    (booster-train-one-iter! b 0 counts (make-f32vector n 0.5) (make-f32vector n 1.0)))
+
+  (define (new-booster params)
+    (define b (booster))
+    (for ([(key value) (in-dict params)])
+      (booster-set-param! b key value))
+    b)
+
   (test-case "a new booster trains with given gradients"
-    (define (step! b)
-      (booster-train-one-iter! b 0 dm (make-f32vector 4 0.5) (make-f32vector 4 1.0))
-      (predict b dm))
-    (define with-first-score (booster))
-    (booster-set-param! with-first-score 'base_score 0.5)
-    (check-equal? (step! (booster)) (step! with-first-score)))
+    (define b (booster))
+    (define with-first-score (new-booster '((base_score . 0.5))))
+    (step! b 4)
+    (step! with-first-score 4)
+    (check-equal? (predict b counts) (predict with-first-score counts)))
+
+  (test-case "a round that is refused leaves a new booster as it was"
+    (for ([(params refused-lengths) (in-hash (hash quiet '(0 3 8)
+                                                   (append softprob quiet) '(4 13)))])
+      (define b (new-booster params))
+      (define unused (new-booster params))
+      (for ([n (in-list refused-lengths)])
+        (check-exn #rx"one value for each row and output" (lambda () (step! b n)))
+        (check-equal? (booster-num-feature b) 0)
+        (check-equal? (booster-config b) (booster-config unused)))
+      (booster-update-one-iter! b 0 counts)
+      (booster-update-one-iter! unused 0 counts)
+      (check-equal? (predict b counts) (predict unused counts))))
+
+  (test-case "given gradients need rows"
+    (define none (csr->dmatrix (u64vector 0) (u32vector) (f32vector) 2))
+    (define (no-gradients _margins _dm)
+      (values '() '()))
+    (define problem "a round with given gradients needs rows")
+    (refused read train (problem "#<dmatrix:0x2>")
+             (train none #:rounds 1 #:params quiet #:objective-fn no-gradients))
+    (for ([b (in-list (list (booster) (train dm #:rounds 0 #:params quiet) model))])
+      (refused read booster-train-one-iter! (problem)
+               (booster-train-one-iter! b 0 none '() '())))
+    (check-equal? (booster-boosted-rounds (train none #:rounds 2 #:params quiet)) 2))
 
   (define narrow (dmatrix '((1.0) (3.0)) #:labels '(0 1)))
   (define not-the-width "does not have the model's number of features")
@@ -241,10 +278,17 @@
                    (foreign:booster-unserialize-from-bytes! (foreign:booster-create) damaged)))))
 
   (test-case "what is no model is refused by the function that loads it"
-    (for ([bs (in-list (list #"" (make-bytes 200 97)))])
-      (refused read model-bytes->booster ("cannot load a model from the bytes" #rx"reason: [^\n]+$")
+    (define open (make-bytes 1000000 91))
+    (define no-object "reason: the model is neither JSON nor UBJSON")
+    (for ([(bs pattern) (in-hash (hash #"" #rx"reason: [^\n]+$"
+                                       (make-bytes 200 97) no-object
+                                       (bytes-append #"[\"a\"," open) no-object
+                                       (bytes-append #"[L" (make-bytes 8 0) open) no-object))])
+      (refused read model-bytes->booster ("cannot load a model from the bytes" pattern)
                (model-bytes->booster bs))
-      (refused read bytes->booster ("cannot restore a booster from the bytes" #rx"reason: [^\n]+$")
+      (refused read train ("#:from is not a model that training can continue" pattern)
+               (train dm #:rounds 1 #:from bs #:params quiet))
+      (refused read bytes->booster ("cannot restore a booster from the bytes" pattern)
                (bytes->booster bs))))
 
   (test-case "a file that cannot be read is an error with the cause"

@@ -27,7 +27,10 @@
          "../raw/os-thread.rkt"
          "../structs.rkt"
          (only-in "derived.rkt" change-info!)
-         (only-in "output-widths.rkt" forget-output-widths! learn-output-width!))
+         (only-in "output-widths.rkt"
+                  booster-save-json-config
+                  forget-output-widths!
+                  learn-output-width!))
 
 (provide change-params!
          create-booster
@@ -159,21 +162,26 @@
 ;;
 ;; `len` is the number of gradients, and `raw` takes the number of outputs.
 (define (train-with-gradients! who b dm len raw)
+  (define rows (dmatrix-impl-rows dm))
+  (when (zero? rows)
+    (raise-arguments-error who "a round with given gradients needs rows" "DMatrix" dm))
+  (define (check-gradients width)
+    (unless (= len (* rows width))
+      (raise-arguments-error who
+                             "the gradient does not have one value for each row and output"
+                             "expected" (* rows width)
+                             "given" len
+                             "rows" rows
+                             "outputs" width)))
   (follow-margin! who b dm)
   (unless (initialized? b)
+    (check-gradients (first-output-width who b dm))
     (predict-first! who b dm))
   (unless (rounds? b)
     (forget-output-widths! b))
-  (define rows (dmatrix-impl-rows dm))
   (define params (booster-impl-params b))
   (define width (learn-output-width! who b 'margin))
-  (unless (= len (* rows width))
-    (raise-arguments-error who
-                           "the gradient does not have one value for each row and output"
-                           "expected" (* rows width)
-                           "given" len
-                           "rows" rows
-                           "outputs" width))
+  (check-gradients width)
   (define found (and (rounds? b) (find-complete b dm)))
   (define fits?
     (and found
@@ -204,6 +212,15 @@
   (define (predict)
     (predict-margins b dm #t))
   (xgb-probe who (use-predictions! b (list dm) predict)))
+
+;; What a new booster will have for a row of `dm`, of another one with its parameters:
+;; a round that is refused must not have given `b` a first score.
+(define (first-output-width who b dm)
+  (define config (booster-save-json-config b #:who who))
+  (define twin (wrap-booster (xgb-handle who (xgb-booster-create/raw '())) '()))
+  (xgb-check who (xgb-booster-load-json-config/raw twin config))
+  (predict-first! who twin dm)
+  (learn-output-width! who twin 'margin))
 
 ;; Without rounds a use of another DMatrix may change the number of outputs, and
 ;; there are no trees to drop.  An error here is one in the prediction, too.
