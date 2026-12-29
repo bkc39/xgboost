@@ -7,6 +7,7 @@
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
            racket/file
+           (only-in racket/match match-define)
            rackunit
            (only-in threading ~>)
            "../foreign.rkt"
@@ -46,8 +47,7 @@
     (for ([params (in-list '((("objective" . "multi:softprob") ("num_class" . "3"))
                              (("objective" . "reg:quantileerror") ("quantile_alpha" . "0.3"))))])
       (define b (booster-create))
-      (define objective (caar params))
-      (define name (cdar params))
+      (match-define (cons (cons objective name) _) params)
       (check-exn #rx"^booster-set-param!: FFI call failed"
                  (lambda () (booster-set-param! b objective name)))
       (define together (booster-create))

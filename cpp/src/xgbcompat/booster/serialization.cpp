@@ -1,6 +1,7 @@
 #include <xgboost/c_api.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <exception>
 #include <string>
@@ -9,6 +10,7 @@
 #include "xgbcompat/detail/buffer.hpp"
 #include "xgbcompat/detail/error.hpp"
 #include "xgbcompat/detail/handles.hpp"
+#include "xgbcompat/detail/old_trees.hpp"
 #include "xgbcompat/xgbcompat.hpp"
 
 extern "C" {
@@ -37,6 +39,7 @@ int xgb_booster_load_model(xgb_booster_t handle, const char* path) {
     return 1;
   }
   try {
+    xgbcompat::detail::refuse_old_trees_of_file(path);
     xgbcompat::check(
         XGBoosterLoadModel(static_cast<BoosterHandle>(handle), path),
         "XGBoosterLoadModel");
@@ -101,6 +104,8 @@ int xgb_booster_load_model_from_buffer(xgb_booster_t handle, const void* data,
     return 1;
   }
   try {
+    xgbcompat::detail::refuse_old_trees(
+        {static_cast<const char*>(data), static_cast<std::size_t>(len)});
     xgbcompat::check(
         XGBoosterLoadModelFromBuffer(static_cast<BoosterHandle>(handle), data,
                                      static_cast<bst_ulong>(len)),
@@ -157,6 +162,8 @@ int xgb_booster_unserialize_from_buffer(xgb_booster_t handle, const void* data,
     return 1;
   }
   try {
+    xgbcompat::detail::refuse_old_trees(
+        {static_cast<const char*>(data), static_cast<std::size_t>(len)});
     xgbcompat::check(
         XGBoosterUnserializeFromBuffer(static_cast<BoosterHandle>(handle), data,
                                        static_cast<bst_ulong>(len)),

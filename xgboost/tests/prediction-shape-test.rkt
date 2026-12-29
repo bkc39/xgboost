@@ -252,7 +252,6 @@
            (check-equal? (predictions-shape from-range) (predictions-shape from-slice))
            (check-near (numbers-of from-range) (numbers-of from-slice) 1e-6))))))
 
-  ;; One for each output of the model.
   (define (base-scores t)
     (define learner (~> t trained-model booster-config string->jsexpr (hash-ref 'learner)))
     (define scores

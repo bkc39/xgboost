@@ -12,16 +12,26 @@ numbers. The notes of the releases between them have the details:
 @section[#:tag "changed-models-0.4"]{Models}
 
 A saved model of 0.4 loads, predicts the same and can be continued, and its categories are
-kept. In bytes from @racket[booster->bytes] only the model is read: give the parameters
-again.
+kept, with two exceptions:
+
+@itemlist[
+ @item{A model with multi-output trees, those of @racket["multi_output_tree"], cannot be read,
+       from a file or from bytes. Train it again.}
+ @item{@racket["reg:quantileerror"] sorts the quantiles of a row in @racket['value], so a row
+       whose quantiles crossed has other values. @racket['margin] is the same as before.}]
+
+In bytes from @racket[booster->bytes] only the model is read: give the parameters again.
 
 @section[#:tag "changed-training-0.4"]{Training}
 
 @itemlist[
  @item{The first score comes from the labels for more objectives, and is the exact optimum.
        A model with several outputs has one for each. @racket[(base_score . 0.5)] sets it.}
- @item{Objectives for several classes, Poisson, gamma, Tweedie, quantiles and
-       @racket["reg:absoluteerror"] have new derivatives, so their trees differ.}
+ @item{Objectives for several classes, Poisson, gamma, Tweedie, quantiles,
+       @racket["reg:absoluteerror"] and @racket["reg:pseudohubererror"] have new derivatives,
+       so their trees differ.}
+ @item{@racket["count:poisson"] no longer limits a step by itself. For the old limit, set
+       @racket[(max_delta_step . 0.7)].}
  @item{Sampled rows and columns are others for the same @tt{seed}. Every booster has its own
        random numbers: in @racket[cv], a fold's model is that of its rows alone.}
  @item{A split takes one category from the others. For groups of categories, as before, set
@@ -33,7 +43,10 @@ again.
  @item{@tt{scale_pos_weight} is for the logistic objectives only.}
  @item{The boosters @tt{gblinear} and @tt{dart} and the text files of @racket[uri->dmatrix]
        are deprecated, and XGBoost warns of them on the standard error port. For @tt{dart},
-       set @tt{rate_drop} without @tt{booster}.}]
+       set @tt{rate_drop} without @tt{booster}.}
+ @item{Two objectives are deprecated too. Use @racket["reg:squaredlog1perror"] instead of
+       @racket["reg:squaredlogerror"], and @racket["binary:logistic"] with
+       @racket[#:output 'margin] instead of @racket["binary:logitraw"].}]
 
 @section[#:tag "changed-errors-0.4"]{Errors}
 

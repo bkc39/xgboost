@@ -37,7 +37,6 @@
     #rx"^ld-linux-(x86-64|aarch64)[.]so[.][0-9]$"
     #rx"^/usr/lib/lib(c[+][+][.]1|System[.]B)[.]dylib$"))
 
-;; Those of manylinux_2_28.
 (define version-limits
   (hash "GLIBC" "2.28" "GLIBCXX" "3.4.24" "CXXABI" "1.3.11" "GCC" "7.0.0" "macOS" "12.0"))
 

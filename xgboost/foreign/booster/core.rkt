@@ -5,6 +5,7 @@
 
 (require ffi/vector
          (only-in json jsexpr->string)
+         (only-in racket/dict in-dict)
          "../error.rkt"
          "../raw/booster.rkt"
          "../structs.rkt"
@@ -65,12 +66,14 @@
 (define (booster-set-params! h params #:who [who 'booster-set-params!])
   (define config
     (jsexpr->string (hasheq 'params
-                            (for/list ([param (in-list params)])
-                              (list (car param) (cdr param))))))
+                            (for/list ([(key value) (in-dict params)])
+                              (list key value)))))
   (define (raw)
     (xgb-booster-set-params/raw h config))
-  (xgb-check who
-             (change-params! h raw #:outputs? (not (andmap rate? (map car params))))))
+  (define only-rates?
+    (for/and ([(key _value) (in-dict params)])
+      (rate? key)))
+  (xgb-check who (change-params! h raw #:outputs? (not only-rates?))))
 
 (define (booster-update-one-iter! h iter dtrain #:who [who 'booster-update-one-iter!])
   (define (raw)

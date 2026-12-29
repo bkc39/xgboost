@@ -58,8 +58,8 @@
               (abs (- p (if (= class label) 1.0 0.0))))))
 
   (test-case "given gradients of the objective train the model that it trains"
-    (for* ([kind (in-list (list '() dart (append dart '(("sample_type" . "weighted")))))]
-           [params (in-value (cons '("base_score" . "0.5") kind))])
+    (for ([kind (in-list (list '() dart (append dart '(("sample_type" . "weighted")))))])
+      (define params (cons '("base_score" . "0.5") kind))
       (define-values (built-in dtrain) (train-classes #:params params #:rounds 8))
       (define-values (b own-train) (train-classes #:params params #:rounds 0))
       (for ([iter (in-range 8)])

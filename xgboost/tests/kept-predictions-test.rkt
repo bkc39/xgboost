@@ -13,6 +13,7 @@
            (submod "../foreign.rkt" unsafe)
            (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces)
            (only-in "../foreign/pointer.rkt" current-pointer-window-hook)
+           (only-in "../foreign/raw.rkt" xgb-booster-train-one-iter/raw)
            "used-matrices.rkt")
 
   (test-case "every use after a change of the margin starts from the new one"
@@ -186,6 +187,18 @@
     (dmatrix-set-float-info! dm "base_margin" (margin 1))
     (check-as-fresh b dm (matrix '() (margin 1)))
     (check-not-equal? (prediction b dm) plain))
+
+  ;; A round with given gradients adds its tree to what is kept, and only the raw one
+  ;; does not predict from all the rounds before it.
+  (test-case "XGBoost keeps the predictions for a DMatrix without a margin only"
+    (for ([base-margin (in-list (list #f (margin 1)))])
+      (define-values (b _dtrain) (train-kind '()))
+      (define dm (matrix '() base-margin))
+      (prediction b dm #:range '(0 . 2))
+      (check-equal? (xgb-booster-train-one-iter/raw b dm 4 (margin 1) (make-f32vector 8 1.0) 8 1)
+                    0)
+      (define kept? (not (equal? (prediction b dm) (prediction b (matrix '() base-margin)))))
+      (check-equal? kept? (not base-margin))))
 
   (test-case "a margin that is removed leaves nothing in the predictions"
     (for ([params (in-hash-values kinds)])

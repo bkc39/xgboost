@@ -150,8 +150,8 @@ have is an error, or a missing value if you say so:
 A split takes one category from the others. With the parameter @tt{max_cat_to_onehot}, a
 feature that has at least so many categories is split into two groups of them;
 @tt{max_cat_threshold} limits how many are considered. The tree method must be
-@racket["hist"], which is the default, or @racket["approx"]. See @secref["reference-categories"] for the order of the categories,
-and for data that has codes.
+@racket["hist"], which is the default, or @racket["approx"]. See
+@secref["reference-categories"] for the order of the categories, and for data that has codes.
 
 @section[#:tag '("guide-row-values" "ex-dmatrix-metadata")]{Labels, weights and other values}
 
@@ -221,17 +221,23 @@ with three missing cells:
 @racket["csv"]. They are deprecated, and XGBoost says so unless its messages are off. This
 file has the ozone, the wind and the temperature of two days:
 
-@examples[#:eval ev #:label #f
+@examples[#:hidden #:eval ev
 (define settings (xgboost-global-config))
 (xgboost-set-global-config! "{\"verbosity\": 0}")
+]
+
+@examples[#:eval ev #:label #f
 (call-with-output-file "days.libsvm"
   (lambda (out)
     (displayln "41 0:7.4 1:67" out)
     (displayln "36 0:8.0 1:72" out)))
 (define from-file (uri->dmatrix "days.libsvm" #:format "libsvm"))
-(xgboost-set-global-config! settings)
 (dmatrix->list from-file)
 (dmatrix-label from-file)
+]
+
+@examples[#:hidden #:eval ev
+(xgboost-set-global-config! settings)
 ]
 
 @racket[dmatrix-save-binary!] writes a DMatrix with its labels in XGBoost's binary format,

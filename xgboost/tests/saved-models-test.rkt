@@ -8,11 +8,15 @@
            "../private/test-runtime.rkt" ;; noqa
            (only-in datasets/core dataset-missing dataset-table)
            (only-in racket/file file->bytes)
-           (only-in racket/list append*)
-           (only-in racket/match match-lambda)
+           (only-in racket/list append* append-map argmax count)
            (only-in racket/runtime-path define-runtime-path)
            rackunit
            (only-in threading ~>)
+           (prefix-in foreign:
+                      (only-in "../foreign.rkt"
+                               booster-load-model!
+                               booster-load-model-from-bytes!
+                               booster-unserialize-from-bytes!))
            "../main.rkt"
            "python-fixture.rkt")
 
@@ -38,28 +42,9 @@
     '(("color" "blue" "green" "grey" "pink" "red" "teal") ("zone" 10 20 30)))
 
   (define predictions-of-0.4
-    '(8.04097843170166 1.8738675117492676 5.033140659332275 2.75243878364563
-      6.860702991485596 3.1402156352996826 5.616640567779541 6.8756842613220215
-      3.3952157497406006 2.75243878364563 5.033140659332275 5.616640567779541
-      1.6188673973083496 8.284953117370605 5.033140659332275 6.571934223175049))
+    (call-with-input-file* (model-file "predictions-0.4.rktd") read))
 
-  (define probabilities-of-0.4
-    '((0.6089798808097839 0.1959153264760971 0.19510482251644135)
-      (0.2007346749305725 0.6118748784065247 0.18739046156406403)
-      (0.23462803661823273 0.21886463463306427 0.5465072989463806)
-      (0.23458456993103027 0.5859612226486206 0.1794542372226715)
-      (0.5688804984092712 0.21535833179950714 0.21576116979122162)
-      (0.2007346749305725 0.6118748784065247 0.18739046156406403)
-      (0.38417842984199524 0.17609941959381104 0.43972212076187134)
-      (0.5436704158782959 0.22807824611663818 0.22825130820274353)
-      (0.2007346749305725 0.6118748784065247 0.18739046156406403)
-      (0.23458456993103027 0.5859612226486206 0.1794542372226715)
-      (0.4657406806945801 0.26712965965270996 0.26712965965270996)
-      (0.38417842984199524 0.17609941959381104 0.43972212076187134)
-      (0.2007346749305725 0.6118748784065247 0.18739046156406403)
-      (0.5688804984092712 0.21535833179950714 0.21576116979122162)
-      (0.3278762996196747 0.1921994835138321 0.47992417216300964)
-      (0.6083962917327881 0.19572758674621582 0.1958760917186737)))
+  (define regression-predictions (fixture-ref predictions-of-0.4 'regression))
 
   (define regressions
     (hash "a model" (load-model (model-file "regression-0.4.json"))
@@ -71,7 +56,8 @@
         (check-equal? (booster-categories model) categories)
         (check-equal? (booster-feature-names model) '("color" "zone" "size"))
         (for ([predict-with (in-list (list predict inplace-predict))])
-          (check-false (python-difference "0.4" predictions-of-0.4 (predict-with model table)))))))
+          (check-false (python-difference "0.4" regression-predictions
+                                          (predict-with model table)))))))
 
   (test-case "training goes on from it, and what it saves is read again"
     (for ([(what model) (in-hash regressions)])
@@ -83,7 +69,7 @@
         (check-equal? (booster-boosted-rounds longer) 6)
         (check-equal? (booster-categories again) categories)
         (check-equal? (predict again table) (predict longer table))
-        (check-false (python-difference "0.4" predictions-of-0.4
+        (check-false (python-difference "0.4" regression-predictions
                                         (predict longer table #:iteration-range '(0 . 4)))))))
 
   (test-case "a classifier has its classes and probabilities"
@@ -91,14 +77,59 @@
       (booster->xgb-classifier-result (load-model (model-file "classifier-0.4.json"))))
     (define names '("high" "low" "mid"))
     (check-equal? (xgb-classifier-result-classes classifier) names)
-    (check-false (python-difference "0.4" (append* probabilities-of-0.4)
+    (define probabilities (fixture-ref predictions-of-0.4 'classifier))
+    (check-false (python-difference "0.4" (append* probabilities)
                                     (append* (xgb-classifier-predict-proba classifier table))))
     (check-equal? (xgb-classifier-predict classifier table)
-                  (map (match-lambda
-                         [(list high low mid)
-                          (define highest (max high low mid))
-                          (cond [(= high highest) "high"] [(= low highest) "low"] [else "mid"])])
-                       probabilities-of-0.4)))
+                  (for/list ([row (in-list probabilities)])
+                    (cdr (argmax car (map cons row names))))))
+
+  (test-case "a quantile model has the same margins, and its values are in order"
+    (define model (load-model (model-file "quantile-0.4.json")))
+    (define rows
+      (for/list ([i (in-range 16)])
+        (list (modulo (* i 7) 16) (modulo (* i i) 5))))
+    (define quantiles (fixture-ref predictions-of-0.4 'quantile))
+    (define (crossing? row)
+      (not (apply <= row)))
+    (check-equal? (count crossing? quantiles) 5)
+    (for ([predict-with (in-list (list predict inplace-predict))])
+      (check-false (python-difference "0.4" (append* quantiles)
+                                      (append* (predict-with model rows #:output 'margin))))
+      (check-false (python-difference "sorted"
+                                      (append-map (lambda (row) (sort row <)) quantiles)
+                                      (append* (predict-with model rows))))))
+
+  (test-case "a model with multi-output trees is refused by each way to read it"
+    (define refusal #rx"multi-output trees of an older XGBoost.*train it again")
+    (define json (model-file "multi-output-0.4.json"))
+    (define ubj (model-file "multi-output-0.4.ubj"))
+    (define snapshot (file->bytes (model-file "multi-output-0.4.bytes")))
+    (define (go-on from)
+      (train '((1.0 2.0)) #:labels '(1) #:from from #:verbosity 0))
+    (for ([read-model
+           (in-list
+            (list (lambda () (bytes->booster snapshot))
+                  (lambda () (foreign:booster-unserialize-from-bytes! (booster) snapshot))))])
+      (check-exn refusal read-model))
+    (for* ([file (in-list (list json ubj))]
+           [read-model
+            (in-list
+             (list (lambda () (load-model file))
+                   (lambda () (model-bytes->booster (file->bytes file)))
+                   (lambda () (foreign:booster-load-model! (booster) file))
+                   (lambda () (foreign:booster-load-model-from-bytes! (booster) (file->bytes file)))
+                   (lambda () (go-on file))
+                   (lambda () (go-on (file->bytes file)))))])
+      (check-exn refusal read-model)))
+
+  (test-case "a booster that refused a model is as it was"
+    (define data (dmatrix '((1.0) (2.0) (3.0)) #:labels '(1 2 4)))
+    (define b (train data #:rounds 2 #:verbosity 0))
+    (define before (predict b data))
+    (check-exn exn:fail:contract?
+               (lambda () (foreign:booster-load-model! b (model-file "multi-output-0.4.ubj"))))
+    (check-equal? (predict b data) before))
 
   ;; From 3.1 on, Python saves the categories of pandas in the model, which are not read.
   (test-case "a categorical model of Python predicts from codes, and training cannot go on from it"

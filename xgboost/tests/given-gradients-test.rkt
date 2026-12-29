@@ -97,7 +97,6 @@
 
   (define squared-error '(("objective" . "reg:squarederror") ("base_score" . "0.5")))
 
-  ;; The gradients of reg:squarederror.
   (define (residuals predictions)
     (list->f32vector (map - (f32vector->list predictions) (f32vector->list (regression-labels)))))
 

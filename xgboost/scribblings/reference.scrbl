@@ -759,8 +759,8 @@ With a number of @racket[folds], from 2 to the number of rows, the rows are shuf
 divided into parts whose sizes differ by at most one, the larger first. The same
 @racket[random-state] draws the same folds. With @racket[stratified?], each class has
 its share in each fold, by scikit-learn's rule; the labels must be the numbers of
-classes. Without @racket[shuffle?], the rows are taken in order. Python's random numbers are others, so the same seed
-gives other folds there.
+classes. Without @racket[shuffle?], the rows are taken in order. Python's random numbers are
+others, so the same seed gives other folds there.
 
 Or give the folds. Each @racketidfont{fold/c} is a list or vector of the rows to test,
 where the others are trained on, or a pair of two: the rows to train on, and those to
@@ -1069,6 +1069,9 @@ quantiles of the model:
  (list @elem{@racket['contribs], @racket['approx-contribs]} @math{(n F+1)} @math{(n K F+1)})
  (list @racket['interactions] @math{(n F+1 F+1)} @math{(n K F+1 F+1)})
  (list @elem{@racket['leaf]} @elem{@math{(n T)}, or @math{(n)} for one tree} @math{(n T)}))]
+
+A @racket["reg:quantileerror"] model sorts the quantiles of a row in @racket['value]. In
+@racket['margin] they are in the order of @tt{quantile_alpha}, and may cross.
 
 @racket['approx-contribs] is an error for a model with trees of several outputs, those of
 @racket["multi_output_tree"]. A @racket["gblinear"] model has contributions,

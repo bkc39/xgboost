@@ -292,7 +292,7 @@ makes the real ones:
   size. Their files are packaged byte for byte, in the layout their rpaths expect;
   only `libstdc++` is stripped. `libxgboost` gets the name of its soname, which has
   XGBoost's major version: `libxgboost.so.3`, `libxgboost.3.dylib`. The macOS one
-  has OpenMP inside.
+  does without OpenMP: it uses a thread pool of upstream's own.
 - Linux needs glibc 2.28, the floor of upstream's wheels and just what the images of
   the package server have.
 - `native-libs/fallback/libstdc++.so.6` is loaded only where the loader finds no

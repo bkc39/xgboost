@@ -133,6 +133,7 @@
   ;; from what is no model.
   (define (reason message)
     (match message
+      [(regexp #rx"^booster-[^ ]+: (the model .*)$" (list _ problem)) problem]
       [(pregexp #px"(?s:\\[[0-9:]+\\] \\S+:[0-9]+:\\s*(.*?)\\s*(?:\nStack trace:.*)?$)" (list _ problem))
        problem]
       [_ #:when (bytes? from) "the bytes are not a model"]
@@ -308,9 +309,11 @@
   ;; An evaluation set may have named the model after unnamed data was let through.
   (when (positive? rounds)
     (adopt-all!))
-  (define features-of-from (if from (foreign:booster-num-feature b) 0))
-  (unless (zero? features-of-from)
-    (check-width s features-of-from (foreign:dmatrix-cols dtrain)))
+  (when from
+    (define features-of-from (foreign:booster-num-feature b))
+    ;; A model that is not trained has none.
+    (unless (zero? features-of-from)
+      (check-width s features-of-from (foreign:dmatrix-cols dtrain))))
   (for ([set-subject (in-list eval-subjects)]
         [dm (in-list eval-sets)])
     (check-width set-subject (foreign:dmatrix-cols dtrain) (foreign:dmatrix-cols dm)
