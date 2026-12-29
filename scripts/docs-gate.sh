@@ -2,6 +2,9 @@
 #   scripts/docs-gate.sh    (xgboost installed, as in the dev shell)
 set -euo pipefail
 
+# The manual's examples train. As for the tests: threads that spin crawl on a busy machine.
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}" OMP_WAIT_POLICY="${OMP_WAIT_POLICY:-passive}"
+
 doc=$(racket -e '(display (build-path (collection-path "xgboost") "doc" "xgboost"))')
 # A manual raco setup thinks current is not rebuilt, and its warnings not shown.
 rm -rf "$doc"

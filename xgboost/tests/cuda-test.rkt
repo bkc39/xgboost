@@ -18,10 +18,7 @@
                     fetch-cuda-library
                     read-timeout)
            (only-in "../private/cuda-library.rkt"
-                    cuda-dir
-                    cuda-wheel
                     current-cuda-roots
-                    current-cuda-wheel
                     load-cuda-library
                     locate-cuda-library
                     warn-of-bad-device)
@@ -31,6 +28,7 @@
                     current-probe
                     fetch-cuda!
                     setup-cuda!)
+           (only-in "../private/cuda-wheel.rkt" cuda-wheel current-cuda-wheels)
            (only-in "../private/native-library.rkt" load-native-library)
            (only-in "../private/native-location.rkt"
                     current-native-platform
@@ -50,7 +48,9 @@
                     answer
                     call-with-machine
                     contents
-                    fixture-wheel
+                    cuda13
+                    cuda13-dir
+                    fixture-wheels
                     library-path
                     machine-package
                     said
@@ -70,7 +70,7 @@
                        installed?
                        #:scheme [scheme "http"]
                        #:respond [respond (answer wheel-bytes)]
-                       #:probe [probe (lambda () '(driver 13020 1))]
+                       #:probe [probe (lambda () '(driver 13020 (86)))]
                        #:environment [environment '()])
     (call-with-machine (lambda (root _requests)
                          (define-values (out err) (said (lambda () (setup-cuda! #t #:root root))))
@@ -84,7 +84,7 @@
                        #:probe probe
                        #:environment environment))
 
-  (define downloaded #px"^xgboost: downloading the CUDA library [^\n]*\nxgboost: installed [^\n]*\n$")
+  (define downloaded #px"^xgboost: downloading the CUDA 13 library [^\n]*\nxgboost: installed [^\n]*\n$")
   (define silent #rx"^$")
 
   (define (refusal reason)
@@ -105,43 +105,42 @@
        (define-values (out err) (said (lambda () (setup-cuda! #t #:root root))))
        (check-regexp-match downloaded out)
        (check-equal? err "")
-       (define dir (cuda-dir root))
+       (define dir (cuda13-dir root))
        (for ([member (in-list contents)])
          (match-define (list path text) member)
          (check-equal? (file->string (build-path dir path)) text))
        (check-equal? (length (files-left root)) (length contents))
        (define-values (out-again err-again)
-         (said (lambda ()
-                 (parameterize ([current-probe no-probe])
-                   (setup-cuda! #t #:root root)))))
+         (said (lambda () (setup-cuda! #t #:root root))))
        (check-equal? (list out-again err-again (requests)) '("" "" 1)))))
 
   (test-case "no usable GPU, no download"
-    (for ([state (in-list '(none (driver 13020 0) (error 100) (error 34)))])
+    (for ([state (in-list '(none (driver 13020 ()) (error 100 13020) (error 34 #f)))])
       (check-setup silent silent #f #:probe (lambda () state)))
     (for ([(state reason)
-           (in-hash (hash '(driver 11040 1)
-                          "supports CUDA 11.4, but the library needs CUDA 12.0 .*: update the driver"
-                          '(error 803)
+           (in-hash (hash '(driver 11040 (86))
+                          "supports CUDA 11.4, but the library needs CUDA 12.0 [(]driver 525[)] or later: update the driver"
+                          '(error 803 13020)
                           "the old one still runs [(]error 803[)]: reboot"
-                          '(error 999)
+                          '(error 999 13020)
                           "error 999: see that `nvidia-smi` works"
                           'timeout
                           "did not answer within 20 s: see that `nvidia-smi` works"
                           'crashed
                           "asking the NVIDIA driver for its GPUs failed: see that `nvidia-smi` works"
-                          '(driver #f 1)
+                          '(driver #f (86))
+                          "for its GPUs failed: .*"
+                          '(driver 13020 (86 #f))
                           "for its GPUs failed: .*"
                           '(driver 12080 #f)
                           "for its GPUs failed: .*"
                           '(driver #f #f)
                           "for its GPUs failed: .*"))])
-      (check-setup silent (gpu-problem reason) #f #:probe (lambda () state)))
-    (check-setup downloaded silent #t #:probe (lambda () '(driver 12000 1))))
+      (check-setup silent (gpu-problem reason) #f #:probe (lambda () state))))
 
   (test-case "a GPU this user cannot open takes one line, unless none is to be visible"
     (call-with-machine
-     #:probe (lambda () '(error 100))
+     #:probe (lambda () '(error 100 13020))
      (lambda (root _requests)
        (define (setup-says)
          (define-values (_out err) (said (lambda () (setup-cuda! #t #:root root))))
@@ -190,16 +189,16 @@
 
   (test-case "an unreachable server and an unwritable place take one line too"
     (call-with-machine (lambda (root _requests)
-                         (define (fails-in place wheel reason)
+                         (define (fails-in place wheels reason)
                            (define-values (_out err)
                              (said (lambda ()
-                                     (parameterize ([current-cuda-wheel wheel])
+                                     (parameterize ([current-cuda-wheels wheels])
                                        (check-false (fetch-cuda! #:root place))))))
                            (check-regexp-match (failure reason) err))
                          (define file (build-path root "file"))
                          (put! "" file)
-                         (fails-in file (current-cuda-wheel) "xgboost-cuda")
-                         (fails-in root (fixture-wheel "http://127.0.0.1:1/wheel.whl") "refused"))))
+                         (fails-in file (current-cuda-wheels) "xgboost-cuda")
+                         (fails-in root (fixture-wheels "http://127.0.0.1:1/wheel.whl") "refused"))))
 
   (test-case "a fault in the probe or the directory does not fail the install"
     (check-setup silent (failure "probed") #f #:probe no-probe)
@@ -212,9 +211,10 @@
     (define (device value)
       `(("XGBOOST_DEVICE" ,value)))
     (check-setup silent silent #f #:probe no-probe #:environment (device "cpu"))
-    (check-setup downloaded silent #t #:probe no-probe #:environment (device "cuda"))
+    (check-setup downloaded silent #t #:environment (device "cuda"))
     (check-setup silent
-                 (refusal (string-append "XGBOOST_DEVICE is \"gpu\", but it can only be \"cpu\" or \"cuda\"; "
+                 (refusal (string-append "XGBOOST_DEVICE is \"gpu\", but it can only be \"cpu\", \"cuda\", "
+                                         "\"cuda12\" or \"cuda13\"; "
                                          "to get it, run `racket -l- xgboost/fetch-cuda`"))
                  #f
                  #:probe no-probe
@@ -232,7 +232,7 @@
                          (define (fetch-says)
                            (define-values (out _err) (said (lambda () (fetch-cuda! #:root root))))
                            out)
-                         (check-regexp-match #rx"the CUDA library is in [^\n]*/3.5.0\n$" (fetch-says))
+                         (check-regexp-match #rx"the CUDA library is in [^\n]*/3.5.0-cuda13\n$" (fetch-says))
                          (putenv "XGBOOST_DEVICE" "cpu")
                          (check-regexp-match
                           #rx"^xgboost: the CUDA library is in [^\n]*\n[^\n]*not used while XGBOOST_DEVICE is \"cpu\"\n$"
@@ -280,11 +280,11 @@
                       (answer wheel-bytes))
                   out))
      (lambda (root requests)
-       (define part (build-path root "xgboost-cuda" "3.5.0.part"))
+       (define part (build-path root "xgboost-cuda" "3.5.0-cuda13.part"))
        (define fetch
          (thread (lambda ()
                    (with-handlers ([exn:break? void])
-                     (said (lambda () (fetch-cuda-library root)))))))
+                     (said (lambda () (fetch-cuda-library root (cuda13))))))))
        (check-true (let wait ([tries 2000])
                      (or (and (positive? (requests)) (directory-exists? part))
                          (and (positive? tries)
@@ -297,8 +297,8 @@
        (put! "left by a killed process" (build-path part "wheel.zip"))
        (check-false (locate-cuda-library))
        (set! stall? #f)
-       (said (lambda () (fetch-cuda-library root)))
-       (check-equal? (locate-cuda-library) (cuda-dir root))
+       (said (lambda () (fetch-cuda-library root (cuda13))))
+       (check-equal? (locate-cuda-library) (cuda13-dir root))
        (check-equal? (length (files-left root)) (length contents)))))
 
   (test-case "of two concurrent installs one downloads"
@@ -306,9 +306,9 @@
                          (define dirs (make-channel))
                          (said (lambda ()
                                  (for ([_ (in-range 2)])
-                                   (thread (lambda () (channel-put dirs (fetch-cuda-library root)))))
+                                   (thread (lambda () (channel-put dirs (fetch-cuda-library root (cuda13))))))
                                  (for ([_ (in-range 2)])
-                                   (check-equal? (sync/timeout 30 dirs) (cuda-dir root)))))
+                                   (check-equal? (sync/timeout 30 dirs) (cuda13-dir root)))))
                          (check-equal? (requests) 1))
                        #:respond (lambda (out)
                                    (sleep 0.3)
@@ -325,11 +325,11 @@
                          (setup #f)
                          (check-equal? (requests) 2)
                          (parameterize ([current-cuda-roots (list (build-path root "none") shared)])
-                           (check-equal? (locate-cuda-library) (cuda-dir shared))))))
+                           (check-equal? (locate-cuda-library) (cuda13-dir shared))))))
 
   (test-case "a damaged install is replaced"
     (call-with-machine (lambda (root requests)
-                         (define library (build-path (cuda-dir root) library-path))
+                         (define library (build-path (cuda13-dir root) library-path))
                          (define (setup)
                            (said (lambda () (setup-cuda! #t #:root root))))
                          (setup)
@@ -353,7 +353,7 @@
        (check-pred packaged? (located))
        (said (lambda () (setup-cuda! #t #:root root)))
        (check-pred fetched? (located))
-       (check-equal? (native-location-dir (located)) (cuda-dir root))
+       (check-equal? (native-location-dir (located)) (cuda13-dir root))
        (check-equal? (native-location-dir (fetched-package (located)))
                      (build-path (machine-package root) "native-libs"))
        (check-false (problem "7.7"))
@@ -362,7 +362,7 @@
                                      (wrong-abi-message (located) 1 2)))])
          (check-regexp-match #rx"found in: [^\n]*/xgboost-x86_64-linux/native-libs\n.*raco pkg update"
                              message))
-       (check-regexp-match #rx"with the CUDA library in [^\n]*/3.5.0; XGBOOST_DEVICE=cpu loads it without$"
+       (check-regexp-match #rx"with the CUDA library in [^\n]*/3.5.0-cuda13; XGBOOST_DEVICE=cpu loads it without$"
                            (unloadable-message (located) "cut short"))
        (putenv "XGBOOST_DEVICE" "cpu")
        (check-pred packaged? (located))
@@ -408,7 +408,7 @@
          (check-regexp-match (refusal mismatch) err)
          (check-equal? (requests) 0)
          (check-equal? (load-says) "")
-         (said (lambda () (fetch-cuda-library root)))
+         (said (lambda () (fetch-cuda-library root (cuda13))))
          (check-regexp-match
           (pregexp (string-append "^xgboost: not using the CUDA library: " mismatch ", or set XGBOOST_DEVICE=cpu\n$"))
           (load-says))
@@ -419,8 +419,9 @@
     (call-with-machine
      (lambda (root _requests)
        (said (lambda () (setup-cuda! #t #:root root)))
-       (check-equal? (locate-cuda-library) (cuda-dir root))
-       (parameterize ([current-cuda-wheel (struct-copy cuda-wheel (current-cuda-wheel) [version "3.0.5"])])
+       (check-equal? (locate-cuda-library) (cuda13-dir root))
+       (parameterize ([current-cuda-wheels (for/list ([wheel (in-list (current-cuda-wheels))])
+                                             (struct-copy cuda-wheel wheel [version "3.0.5"]))])
          (check-false (locate-cuda-library)))
        (parameterize ([current-native-platform "aarch64-linux"])
          (check-false (locate-cuda-library)))
@@ -432,7 +433,7 @@
      (lambda (root _requests)
        (said (lambda () (setup-cuda! #t #:root root)))
        (define-values (_out err)
-         (said (lambda () (check-false (load-cuda-library (cuda-dir root))))))
+         (said (lambda () (check-false (load-cuda-library (cuda13-dir root))))))
        (check-regexp-match
         (pregexp (string-append "^xgboost: using the CPU library, because the CUDA one would not load: [^\n]*"
                                 "if its files are damaged, `racket -l- xgboost/fetch-cuda` replaces them; "

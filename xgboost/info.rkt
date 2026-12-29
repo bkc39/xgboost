@@ -39,6 +39,7 @@
     ("tests/changes-test.rkt" 300)
     ("tests/continue-test.rkt" 300)
     ("tests/core-test.rkt" 300)
+    ("tests/cuda-choice-test.rkt" 300)
     ("tests/cuda-driver-test.rkt" 300)
     ("tests/cuda-test.rkt" 300)
     ("tests/cv-error-test.rkt" 300)

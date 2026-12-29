@@ -66,6 +66,10 @@ These work now: @racket['contribs], @racket['interactions] and the gain of
 
 @section[#:tag "changed-packages-0.4"]{Packages}
 
-Linux needs glibc 2.28 or later. The CUDA build needs a GPU of compute capability 7.0 or
-later. The native packages are version 0.5, and a library of your own, for
+Linux needs glibc 2.28 or later. The native packages are version 0.5, and a library of your own, for
 @envvar{XGBOOST_NATIVE_LIB_PATH}, must be built again.
+
+There are two CUDA builds now, and the install takes the one that fits the driver and the
+GPU: see @secref["gpu-training"]. Neither runs on GPUs older than Volta, such as Pascal and
+Maxwell, which 0.4 could train on: they use the CPU build. With @envvar{XGBOOST_DEVICE} set to
+@litchar{cuda}, the install asks the driver too.

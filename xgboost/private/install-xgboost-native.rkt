@@ -2,7 +2,8 @@
 
 (require (only-in racket/file copy-directory/files delete-directory/files make-directory*)
          (only-in racket/match match)
-         (only-in "cuda-setup.rkt" setup-cuda!)
+         (only-in "cuda-library.rkt" current-driver-version)
+         (only-in "cuda-setup.rkt" no-driver setup-cuda!)
          (only-in "native-library.rkt" staged-library-problems)
          (only-in "native-location.rkt"
                   fetched?
@@ -27,7 +28,7 @@
 (define (warn problem)
   (eprintf "xgboost: ~a\n" problem))
 
-(define (pre-installer _collections-top-path this-collection-path user-specific?)
+(define (install-native! this-collection-path user-specific?)
   (define native-libs-dir (build-path this-collection-path "native-libs"))
   ;; `raco distribute` copies it, even empty, and fails without it.
   (make-directory* native-libs-dir)
@@ -42,3 +43,7 @@
     [(? staged?) (for-each warn (staged-library-problems location this-collection-path))]
     [(or (? packaged?) (? fetched?)) (setup-cuda! user-specific?)]
     [_ (void)]))
+
+(define (pre-installer _collections-top-path this-collection-path user-specific?)
+  (parameterize ([current-driver-version no-driver])
+    (install-native! this-collection-path user-specific?)))

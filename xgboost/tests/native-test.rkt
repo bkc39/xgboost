@@ -23,10 +23,10 @@
                     test-case)
            (only-in setup/getinfo get-info/full)
            (only-in setup/matching-platform matching-platform?)
-           (only-in "../private/cuda-library.rkt"
-                    cuda-dir
+           (only-in "../private/cuda-library.rkt" cuda-dir)
+           (only-in "../private/cuda-wheel.rkt"
                     cuda-wheel-members
-                    current-cuda-wheel
+                    most-compatible-wheel
                     wheel-member-path
                     wheel-member-size)
            (only-in "../private/install-xgboost-native.rkt" pre-installer)
@@ -116,7 +116,7 @@
     (parameterize ([current-error-port err]
                    [current-environment-variables
                     (environment-variables-copy (current-environment-variables))])
-      (putenv "XGBOOST_DEVICE" "cpu")
+      (putenv "PLT_PKG_BUILD_SERVICE" "1")
       (pre-installer #f xgboost #f))
     (get-output-string err))
 
@@ -302,8 +302,9 @@
     (copy-source! "foreign" "raw.rkt"))
 
   (define (put-false-cuda-library! addon-dir)
-    (for ([member (in-list (cuda-wheel-members (current-cuda-wheel)))])
-      (define file (build-path (cuda-dir addon-dir) (wheel-member-path member)))
+    (define wheel (most-compatible-wheel))
+    (for ([member (in-list (cuda-wheel-members wheel))])
+      (define file (build-path (cuda-dir addon-dir wheel) (wheel-member-path member)))
       (put! "" file)
       (call-with-output-file* file
                               #:exists 'update
