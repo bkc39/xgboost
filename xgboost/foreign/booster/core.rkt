@@ -39,8 +39,8 @@
   (xgb-handle 'booster-create
               (create-booster cache (lambda () (xgb-booster-create/raw handles)))))
 
-(define (booster-reset! b)
-  (xgb-check 'booster-reset! (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
+(define (booster-reset! b #:who [who 'booster-reset!])
+  (xgb-check who (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
 
 (define (booster-slice b begin-layer end-layer [step 1])
   (wrap-booster (xgb-handle 'booster-slice
@@ -81,19 +81,13 @@
   (follow-margin! who h dtrain)
   (xgb-check who (use-predictions! h (list dtrain) raw)))
 
-(define (booster-train-one-iter! h iter dtrain grad hess)
-  (unless (= (f32vector-length grad) (f32vector-length hess))
-    (error 'booster-train-one-iter!
-           "gradient length ~a does not match Hessian length ~a"
-           (f32vector-length grad)
-           (f32vector-length hess)))
-  (define-values (nrow n-outputs) (gradient-shape (f32vector-length grad) (dmatrix-rows dtrain)))
-  (define (raw)
-    (xgb-booster-train-one-iter/raw h dtrain iter grad hess nrow n-outputs))
-  (train-with-gradients! 'booster-train-one-iter! h dtrain n-outputs raw))
-
-(define (gradient-shape len rows)
-  (cond
-    [(zero? rows) (values len 1)]
-    [(and (positive? len) (zero? (remainder len rows))) (values rows (quotient len rows))]
-    [else (error 'booster-train-one-iter! "gradient length ~a does not fit ~a rows" len rows)]))
+(define (booster-train-one-iter! h iter dtrain grad hess #:who [who 'booster-train-one-iter!])
+  (define len (f32vector-length grad))
+  (unless (= len (f32vector-length hess))
+    (raise-arguments-error who
+                           "the gradient and the Hessian have different lengths"
+                           "values of the gradient" len
+                           "values of the Hessian" (f32vector-length hess)))
+  (define (raw outputs)
+    (xgb-booster-train-one-iter/raw h dtrain iter grad hess (dmatrix-rows dtrain) outputs))
+  (train-with-gradients! who h dtrain len raw))

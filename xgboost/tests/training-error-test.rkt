@@ -157,9 +157,6 @@
 
   (define not-a-model "#:from is not a model that training can continue")
 
-  ;; A name as long as no memory is.
-  (define endless #"{L\177\377\377\377\377\377\377\377")
-
   (define (continue from [X dm])
     (train X #:rounds 1 #:from from #:verbosity 0))
 
@@ -168,10 +165,9 @@
     (check-equal? (predict (continue (booster)) dm) (predict (train dm #:rounds 1 #:verbosity 0) dm))
     (refused read train (not-a-model "from: #\"\"") (continue #""))
     (refused read train (not-a-model) (continue (booster->bytes model)))
-    (refused read train (not-a-model "reason: " "Unknown construct") (continue (make-bytes 200 97)))
-    (refused read train (not-a-model "reason: the bytes are not a model") (continue endless))
-    (refused read train (not-a-model "Unknown construct") (continue #"not a model"))
-    (refused read train (not-a-model #rx"reason:[^:]*Expecting: \"L\".*[~^]$")
+    (refused read train (not-a-model "reason: " "neither JSON nor UBJSON") (continue (make-bytes 200 97)))
+    (refused read train (not-a-model "neither JSON nor UBJSON") (continue #"not a model"))
+    (refused read train (not-a-model #rx"reason: Expecting: \"L\"[^\n]*$")
              (continue (bytes-append #"{r" (bytes 255 254) #"model")))
     (call-with-temporary-directory
      (lambda (dir)

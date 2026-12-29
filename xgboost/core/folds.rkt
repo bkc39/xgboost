@@ -8,7 +8,8 @@
          (only-in racket/list argmax check-duplicates group-by list-prefix? range split-at)
          (only-in racket/match match match-define match-lambda)
          (only-in threading ~>)
-         (prefix-in foreign: "../foreign.rkt")
+         (prefix-in foreign: (except-in "../foreign.rkt" dmatrix-slice))
+         (prefix-in foreign: (only-in "../foreign/dmatrix/ops.rkt" dmatrix-slice))
          (only-in "input-contracts.rkt" data-source explained given source-rows))
 
 (provide (struct-out fold)
@@ -270,7 +271,7 @@
   (match-define (part rows queries) p)
   (define bounds (and queries (query-bounds dm)))
   (define weights (and queries (query-weights dm bounds)))
-  (define slice (foreign:dmatrix-slice dm rows #:allow-groups? #t))
+  (define slice (foreign:dmatrix-slice dm rows #:allow-groups? #t #:who 'cv))
   (when queries
     (define sizes (map (lambda (query) (query-size bounds query)) queries))
     (foreign:dmatrix-set-uint-info! slice "group" (list->u32vector sizes)))

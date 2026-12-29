@@ -27,7 +27,10 @@
          "../raw/os-thread.rkt"
          "../structs.rkt"
          (only-in "derived.rkt" change-info!)
-         (only-in "output-widths.rkt" forget-output-widths! learn-output-width!))
+         (only-in "output-widths.rkt"
+                  booster-save-json-config
+                  forget-output-widths!
+                  learn-output-width!))
 
 (provide change-params!
          create-booster
@@ -154,39 +157,70 @@
 
 ;; XGBoost adds the rounds that are missing, but for a dart booster it predicts from
 ;; every tree again, and so puts back those that a prediction for training dropped.
-;; A booster that is not initialized has predicted nothing, and cannot.
 ;; The round finds these predictions, although it is not a use: they are the newest,
 ;; or else there were fewer than 64 before it.
 ;;
-;; XGBoost refuses gradients for another number of outputs, and then has lost nothing.
-(define (train-with-gradients! who b dm outputs raw)
+;; `len` is the number of gradients, and `raw` takes the number of outputs.
+(define (train-with-gradients! who b dm len raw)
+  (define rows (dmatrix-impl-rows dm))
+  (when (zero? rows)
+    (raise-arguments-error who "a round with given gradients needs rows" "DMatrix" dm))
+  (define (check-gradients width)
+    (unless (= len (* rows width))
+      (raise-arguments-error who
+                             "the gradient does not have one value for each row and output"
+                             "expected" (* rows width)
+                             "given" len
+                             "rows" rows
+                             "outputs" width)))
   (follow-margin! who b dm)
+  (unless (initialized? b)
+    (check-gradients (first-output-width who b dm))
+    (predict-first! who b dm))
+  (unless (rounds? b)
+    (forget-output-widths! b))
   (define params (booster-impl-params b))
-  (define found (find-complete b dm))
-  (define width (and found (rounds? b) (learn-output-width! who b 'margin)))
-  (unless (or (not width) (= outputs width))
-    (error who "expected gradients for ~a outputs, got them for ~a" width outputs))
+  (define width (learn-output-width! who b 'margin))
+  (check-gradients width)
+  (define found (and (rounds? b) (find-complete b dm)))
   (define fits?
-    (and width
-         (or (= (complete-params found) params)
-             (eqv? (complete-size found) (* width (dmatrix-impl-rows dm))))))
+    (and found
+         (or (= (complete-params found) params) (eqv? (complete-size found) (* width rows)))))
   (define (predict)
-    (define-values (status _shape _dim)
-      (xgb-booster-predict/raw b 'margin 0 0 dm #f (make-f32vector 0)))
+    (define-values (status _shape _dim) (predict-margins b dm #f))
     status)
+  (define (train-now)
+    (train! b (lambda () (raw width))))
   (define (train)
     (cond
-      [(or (not (initialized? b))
-           (and fits? (eq? found (find-complete b dm)) (= params (booster-impl-params b))))
-       (list (train! b raw))]
+      [(and fits? (eq? found (find-complete b dm)) (= params (booster-impl-params b)))
+       (list (train-now))]
       [else
        (define status (use-predictions! b (list dm) predict))
        (if (status-or-size-ok? status)
-           (list (train! b raw) status)
+           (list (train-now) status)
            (list status))]))
   ;; The last first, as XGBoost has the message of that one only.
   (for ([status (in-list (call-as-uninterruptible train))])
     (xgb-probe who status)))
+
+(define (predict-margins b dm training?)
+  (xgb-booster-predict/raw b 'margin 0 0 dm training? (make-f32vector 0)))
+
+;; Only a prediction for training gives a new booster its first score and outputs.
+(define (predict-first! who b dm)
+  (define (predict)
+    (predict-margins b dm #t))
+  (xgb-probe who (use-predictions! b (list dm) predict)))
+
+;; What a new booster will have for a row of `dm`, of another one with its parameters:
+;; a round that is refused must not have given `b` a first score.
+(define (first-output-width who b dm)
+  (define config (booster-save-json-config b #:who who))
+  (define twin (wrap-booster (xgb-handle who (xgb-booster-create/raw '())) '()))
+  (xgb-check who (xgb-booster-load-json-config/raw twin config))
+  (predict-first! who twin dm)
+  (learn-output-width! who twin 'margin))
 
 ;; Without rounds a use of another DMatrix may change the number of outputs, and
 ;; there are no trees to drop.  An error here is one in the prediction, too.

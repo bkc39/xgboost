@@ -1,4 +1,4 @@
-#include "xgbcompat/detail/old_trees.hpp"
+#include "xgbcompat/detail/model_check.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8,8 +8,10 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include "xgbcompat/detail/error.hpp"
 
@@ -17,11 +19,26 @@ namespace xgbcompat::detail {
 
 namespace {
 
-struct Unreadable {};
+enum class Problem { kDamage, kDepth };
+
+struct Unreadable {
+  Problem problem;
+  std::size_t at;
+};
+
+// XGBoost reads a value within another by recursion; its own models nest 8
+// deep.
+constexpr std::size_t kMaxDepth = 64;
+
+constexpr std::string_view kSpaces = " \n\r\t";
 
 class Input {
  public:
-  explicit Input(std::string_view text) : rest_(text) {}
+  explicit Input(std::string_view text) : size_(text.size()), rest_(text) {}
+
+  [[noreturn]] void fail(Problem problem) const {
+    throw Unreadable{problem, size_ - rest_.size()};
+  }
 
   [[nodiscard]] std::string_view rest() const {
     return rest_;
@@ -29,13 +46,18 @@ class Input {
 
   [[nodiscard]] char peek() const {
     if (rest_.empty())
-      throw Unreadable{};
+      fail(Problem::kDamage);
     return rest_.front();
   }
 
-  std::string_view take(std::uint64_t n) {
+  // That there are `n` more bytes.
+  void require(std::uint64_t n) const {
     if (n > rest_.size())
-      throw Unreadable{};
+      fail(Problem::kDamage);
+  }
+
+  std::string_view take(std::uint64_t n) {
+    require(n);
     const std::string_view taken = rest_.substr(0, n);
     rest_.remove_prefix(n);
     return taken;
@@ -46,8 +68,9 @@ class Input {
   }
 
   void expect(char c) {
-    if (next() != c)
-      throw Unreadable{};
+    if (peek() != c)
+      fail(Problem::kDamage);
+    next();
   }
 
   // Up to the first of `ends`, or to the end.
@@ -57,38 +80,54 @@ class Input {
 
   void skip_spaces() {
     rest_.remove_prefix(
-        std::min(rest_.find_first_not_of(" \n\r\t"), rest_.size()));
+        std::min(rest_.find_first_not_of(kSpaces), rest_.size()));
   }
 
  private:
+  std::size_t size_;
   std::string_view rest_;
 };
 
-// Each reader is in front of a value: `skip` and `string` read one, and so must
-// the function that `each_member` and `each_element` call.
+class Depth {
+ public:
+  void enter(const Input& in) {
+    if (depth_ == kMaxDepth)
+      in.fail(Problem::kDepth);
+    ++depth_;
+  }
+
+  void leave() {
+    --depth_;
+  }
+
+  [[nodiscard]] std::size_t value() const {
+    return depth_;
+  }
+
+ private:
+  std::size_t depth_ = 0;
+};
+
+// Each reader is in front of a value, which `skip`, `string`, `each_member` and
+// `each_element` read, and so must the function that the last two call.  They
+// skip a value of another kind.
 class JsonReader {
  public:
   explicit JsonReader(Input in) : in_(in) {}
 
   // With its escape sequences.
-  std::string_view string() {
-    start('"');
-    const std::string_view text = in_.rest();
-    in_.take_until("\"\\");
-    while (in_.peek() == '\\') {
-      in_.take(2);
-      in_.take_until("\"\\");
-    }
-    const std::size_t length = text.size() - in_.rest().size();
-    in_.expect('"');
-    return text.substr(0, length);
+  std::optional<std::string_view> string() {
+    if (is('"'))
+      return text();
+    skip();
+    return std::nullopt;
   }
 
   void skip() {
     in_.skip_spaces();
     switch (in_.peek()) {
       case '"':
-        string();
+        text();
         break;
       case '{':
       case '[':
@@ -101,35 +140,64 @@ class JsonReader {
 
   template <typename F>
   void each_member(F read_value) {
-    start('{');
-    if (ended('}'))
+    if (!is('{')) {
+      skip();
       return;
-    do {
-      const std::string_view key = string();
-      start(':');
-      read_value(key);
-    } while (another('}'));
+    }
+    depth_.enter(in_);
+    in_.next();
+    if (!ended('}')) {
+      do {
+        const std::string_view key = text();
+        start(':');
+        read_value(key);
+      } while (another('}'));
+    }
+    depth_.leave();
   }
 
   template <typename F>
   void each_element(F read_value) {
-    start('[');
-    if (ended(']'))
+    if (!is('[')) {
+      skip();
       return;
-    do {
-      read_value();
-    } while (another(']'));
+    }
+    depth_.enter(in_);
+    in_.next();
+    if (!ended(']')) {
+      do {
+        read_value();
+      } while (another(']'));
+    }
+    depth_.leave();
   }
 
  private:
+  std::string_view text() {
+    start('"');
+    const std::string_view text = in_.rest();
+    in_.take_until("\"\\");
+    while (in_.peek() == '\\') {
+      in_.take(2);
+      in_.take_until("\"\\");
+    }
+    const std::size_t length = text.size() - in_.rest().size();
+    in_.expect('"');
+    return text.substr(0, length);
+  }
+
   void start(char c) {
     in_.skip_spaces();
     in_.expect(c);
   }
 
-  bool ended(char end) {
+  bool is(char c) {
     in_.skip_spaces();
-    if (in_.peek() != end)
+    return in_.peek() == c;
+  }
+
+  bool ended(char end) {
+    if (!is(end))
       return false;
     in_.next();
     return true;
@@ -143,24 +211,25 @@ class JsonReader {
   }
 
   void skip_nested() {
-    std::size_t depth = 0;
+    const std::size_t outside = depth_.value();
     do {
       in_.take_until("\"[]{}");
       const char c = in_.peek();
       if (c == '"') {
-        string();
+        text();
         continue;
       }
-      in_.next();
       if (c == '[' || c == '{') {
-        ++depth;
+        depth_.enter(in_);
       } else {
-        --depth;
+        depth_.leave();
       }
-    } while (depth > 0);
+      in_.next();
+    } while (depth_.value() > outside);
   }
 
   Input in_;
+  Depth depth_;
 };
 
 // Universal Binary JSON, as far as XGBoost writes and reads it.
@@ -168,9 +237,13 @@ class UbjReader {
  public:
   explicit UbjReader(Input in) : in_(in) {}
 
-  std::string_view string() {
-    in_.expect('S');
-    return text();
+  std::optional<std::string_view> string() {
+    if (in_.peek() == 'S') {
+      in_.next();
+      return text();
+    }
+    skip();
+    return std::nullopt;
   }
 
   void skip() {
@@ -191,32 +264,43 @@ class UbjReader {
         in_.next();
         break;
       default:
-        in_.next();
-        in_.take(number_size(type));
+        in_.take(1 + number_size(type));
     }
   }
 
   template <typename F>
   void each_member(F read_value) {
-    in_.expect('{');
+    if (in_.peek() != '{') {
+      skip();
+      return;
+    }
+    depth_.enter(in_);
+    in_.next();
     while (in_.peek() != '}')
       read_value(text());
     in_.next();
+    depth_.leave();
   }
 
   // The numbers of a typed array are skipped: they are no values with a type.
   template <typename F>
   void each_element(F read_value) {
-    in_.expect('[');
+    if (in_.peek() != '[') {
+      skip();
+      return;
+    }
+    depth_.enter(in_);
+    in_.next();
     if (in_.peek() == '$') {
       in_.next();
-      const std::uint64_t size = number_size(in_.next());
+      const std::uint64_t size = number_size(in_.peek());
+      in_.next();
       const std::uint64_t n = count();
-      if (n > UINT64_MAX / size)
-        throw Unreadable{};
+      in_.require(n);
       in_.take(n * size);
     } else if (in_.peek() == '#') {
       const std::uint64_t n = count();
+      in_.require(n);
       for (std::uint64_t i = 0; i < n; ++i)
         read_value();
     } else {
@@ -224,10 +308,11 @@ class UbjReader {
         read_value();
       in_.next();
     }
+    depth_.leave();
   }
 
  private:
-  static std::uint64_t number_size(char type) {
+  [[nodiscard]] std::uint64_t number_size(char type) const {
     switch (type) {
       case 'i':
       case 'U':
@@ -242,7 +327,7 @@ class UbjReader {
       case 'D':
         return 8;
       default:
-        throw Unreadable{};
+        in_.fail(Problem::kDamage);
     }
   }
 
@@ -265,6 +350,7 @@ class UbjReader {
   }
 
   Input in_;
+  Depth depth_;
 };
 
 constexpr std::array<std::string_view, 3> kNewFields{
@@ -324,9 +410,9 @@ class TreeCheck {
     in_.each_member([&](std::string_view key) {
       if (key == "tree_param") {
         within("size_leaf_vector", [&] {
-          const std::string_view digits = in_.string();
-          std::from_chars(digits.data(), digits.data() + digits.size(),
-                          outputs);
+          if (const auto digits = in_.string())
+            std::from_chars(digits->data(), digits->data() + digits->size(),
+                            outputs);
         });
       } else {
         new_fields += static_cast<std::size_t>(
@@ -342,22 +428,30 @@ class TreeCheck {
   bool found_ = false;
 };
 
-template <typename Reader>
-bool has_old_tree(Input model) {
-  try {
-    return TreeCheck<Reader>{Reader{model}}.finds_old_tree();
-  } catch (const Unreadable&) {
-    return false;
-  }
+// XGBoost says what is wrong with JSON, but it reads a number past the end.
+bool is_cut_off(std::string_view json) {
+  return json[json.find_last_not_of(kSpaces)] != '}';
 }
 
-bool is_json(Input model) {
+template <typename Reader>
+void check_as(std::string_view model) {
+  bool found = false;
   try {
-    model.expect('{');
-    model.skip_spaces();
-    return model.peek() == '"';
-  } catch (const Unreadable&) {
-    return false;
+    found = TreeCheck<Reader>{Reader{Input{model}}}.finds_old_tree();
+  } catch (const Unreadable& e) {
+    const std::string at = " at byte " + std::to_string(e.at);
+    if (e.problem == Problem::kDepth) {
+      refuse("the model has values nested more than " +
+             std::to_string(kMaxDepth) + " deep" + at);
+    }
+    if (std::is_same_v<Reader, UbjReader> || is_cut_off(model))
+      refuse("the model is damaged or cut off" + at);
+    return;
+  }
+  if (found) {
+    refuse(
+        "the model has multi-output trees of an older XGBoost, which this "
+        "version cannot read; train it again");
   }
 }
 
@@ -376,20 +470,29 @@ std::string contents(const char* path) {
   }
 }
 
-}  // namespace
-
-void refuse_old_trees(std::string_view model) {
-  const Input input{model};
-  if (is_json(input) ? has_old_tree<JsonReader>(input)
-                     : has_old_tree<UbjReader>(input)) {
-    refuse(
-        "the model has multi-output trees of an older XGBoost, which this "
-        "version cannot read; train it again");
+void check_object(std::string_view model) {
+  const std::size_t first = model.find_first_not_of(kSpaces, 1);
+  if (first == std::string_view::npos)
+    return;
+  if (model[first] == '"') {
+    check_as<JsonReader>(model);
+  } else if (model[first] == 'L') {
+    check_as<UbjReader>(model);
   }
 }
 
-void refuse_old_trees_of_file(const char* path) {
-  refuse_old_trees(contents(path));
+}  // namespace
+
+void check_model(std::string_view model) {
+  if (!model.starts_with('{'))
+    refuse("the model is neither JSON nor UBJSON: its first byte is not {");
+  check_object(model);
+}
+
+void check_model_file(const char* path) {
+  const std::string model = contents(path);
+  if (model.starts_with('{'))
+    check_object(model);
 }
 
 }  // namespace xgbcompat::detail

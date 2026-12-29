@@ -43,6 +43,17 @@ Custom objective training is available by supplying gradient and Hessian
 vectors, with one number for each row and output, for one boosting iteration at
 a time.
 
+These mistakes, which the functions of @racketmodname[xgboost] refuse, are not refused
+there, as in Python:
+
+@itemlist[
+ @item{A training with the objective @racket["rank:map"] and a query without rows ends
+  the process.}
+ @item{A @racket["gblinear"] booster reads past the end of weights that are one for each
+  query, so the model is wrong and differs from run to run.}
+ @item{An evaluation set with fewer features than the model is scored as if they were
+  missing.}]
+
 @section{Example}
 
 @racketblock[
@@ -118,7 +129,9 @@ trained or evaluated on, and keeps them when it is saved. From then on, as in Py
  @item{other data given to @racket[predict] or @racket[inplace-predict] must have
   the same names in the same order, or no names;}
  @item{such data must have the model's number of features; a DMatrix may have
-  fewer, except for contributions and interactions.}]
+  fewer, except for contributions and interactions;}
+ @item{an evaluation set must also have that number, unless it was read from a file,
+  where a DMatrix has only the features up to the last one in the file.}]
 
 Nothing is reordered: @racket[(predict model df #:columns (booster-feature-names model))]
 selects and orders the columns. @racket[#:validate-features? #f] skips the check of
@@ -382,7 +395,7 @@ Returns a fresh DMatrix containing the rows of @racket[dm] selected by
 carries ranking group information; the result has neither the groups nor the
 weights of the queries, so set them again. An index outside @racket[dm]'s rows raises
 @racket[exn:fail:contract], and so do weights that are neither one for each row nor one
-for each query.
+for each query, and bounds that are not one for each row.
 }
 
 @defproc[(dmatrix-save-binary! [dm dmatrix?]
@@ -564,10 +577,12 @@ custom objective: @racket[train] computes margin predictions, calls
 @racket[(objective-fn preds dtrain)] with the DMatrix, which must return
 @racket[(values grad hess)], each a @racketidfont{numbers/c}, and feeds those
 gradients into one boosting iteration. Use @racket[#:rounds 0]
-to construct an untrained Booster bound to the DMatrix (and any
+to construct a Booster bound to the DMatrix (and any
 @racket[#:evals] entries) for manual stepping with
-@racket[booster-update-one-iter!] or @racket[booster-train-one-iter!]. Before its first
-round it cannot predict, be evaluated or be saved as a model.
+@racket[booster-update-one-iter!] or @racket[booster-train-one-iter!]. As in Python, it
+predicts its first score, which comes from the labels and the objective, for every row. Give
+the objective and its parameters to @racket[train]: the score stays when
+@racket[booster-set-param!] sets another objective.
 
 A @racket[metric-fn] is called after each round for each evaluation set, with the
 predictions and the DMatrix, and returns a name and a number, or a list of them:
@@ -622,7 +637,9 @@ The Booster keeps its DMatrices, those made from other data too, alive;
 }
 
 @defproc[(booster) booster?]{
-Creates a booster with no trees and no training data.
+Creates a booster with no trees and no training data. Before its first round it has no
+model: a prediction, an evaluation, a dump or @racket[save-model] raises
+@racket[exn:fail:contract].
 }
 
 @defproc[(booster-cache [booster booster?]) (listof dmatrix?)]{
@@ -679,8 +696,10 @@ Releases internal training caches without resetting the trained model.
          booster?]{
 Returns a fresh Booster containing only the trees in the half-open layer
 range from @racket[begin-layer] (inclusive) to @racket[end-layer]
-(exclusive). The result is independent of @racket[booster] and shares no
-XGBoost-internal state; it has neither a best round nor an evaluation history.
+(exclusive), @racket[0] for the end of the model: the first, and every @racket[step]-th
+after it. The range must be of rounds that the model has. The result is independent of
+@racket[booster] and shares no XGBoost-internal state; it has neither a best round nor an
+evaluation history.
 }
 
 @defproc[(booster-set-param! [booster booster?] [key any/c] [value any/c])
@@ -706,7 +725,8 @@ Runs one XGBoost-built-in objective boosting round on @racket[dtrain].
          void?]{
 Runs one custom-objective boosting round using user-supplied gradient and
 Hessian vectors. Both vectors must have one entry per row of
-@racket[dtrain] (or per row times num-class for multiclass objectives).
+@racket[dtrain] (or per row times num-class for multiclass objectives), which must have
+rows. A round that is refused for the gradient gives a new booster no first score.
 }
 
 @subsection[#:tag "reference-cv"]{Cross-Validation}
@@ -978,7 +998,8 @@ the categories of another model would give wrong codes; see
                        (listof string?)])]{
 Read and write the feature-name and feature-type metadata stored on
 @racket[booster]. The names must be as @racket[dmatrix-set-feature-names!] takes
-them, but their number is not checked; @racket['()] clears them.
+them, and the types as @racket[dmatrix-set-feature-types!] does, but their number is not
+checked; @racket['()] clears them.
 }
 
 @defproc[(booster-config [booster booster?]) string?]{
@@ -998,7 +1019,8 @@ Loads a JSON configuration produced by @racket[booster-config].
          (listof string?)]{
 Returns one string per tree in @racket[booster]. Pass
 @racket[#:feature-names] and @racket[#:feature-types] together to substitute
-human-readable names into the dump.
+human-readable names into the dump. The names may have any character but NUL; the types
+are those of @racket[dmatrix-set-feature-types!].
 }
 
 @defproc[(booster-feature-score [booster booster?]
@@ -1165,7 +1187,7 @@ a model that has the categories takes only with @racket[#:validate-features? #f]
                                 [evals (listof (cons/c string? dmatrix?))])
          string?]{
 Evaluates @racket[booster] at @racket[iter] for the named DMatrices in
-@racket[evals], returning XGBoost's metric line.
+@racket[evals], returning XGBoost's metric line. The sets are as in @racket[train].
 }
 
 @defproc[(parse-eval-line [line string?]) (hash/c string? real?)]{
@@ -1181,7 +1203,12 @@ the file extension.
 }
 
 @defproc[(load-model [path path-string?]) booster?]{
-Loads a Booster from @racket[path].
+Loads a Booster from @racket[path], a JSON or UBJSON file or a pipe.
+
+Load models from trusted sources only, here and with @racket[model-bytes->booster],
+@racket[bytes->booster] and the @racket[#:from] of @racket[train]. A model that is cut off,
+or that has values nested more than 64 deep, raises @racket[exn:fail:contract], but other
+damage can still end the process when the model is loaded or used.
 }
 
 @defproc[(booster->model-bytes [booster booster?]

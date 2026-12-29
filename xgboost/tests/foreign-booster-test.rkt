@@ -173,7 +173,7 @@
                       (regexp-match? #rx"XGBoosterLoadModelFromBuffer"
                                      (exn-message e))))
                (lambda ()
-                 (booster-load-model-from-bytes! b (make-bytes 64 65))))
+                 (booster-load-model-from-bytes! b (bytes-append #"{" (make-bytes 64 65)))))
     (booster-free! b))
 
   (test-case "snapshot serialize/unserialize: predictions and training resume"
@@ -200,7 +200,7 @@
                       (regexp-match? #rx"XGBoosterUnserializeFromBuffer"
                                      (exn-message e))))
                (lambda ()
-                 (booster-unserialize-from-bytes! b (make-bytes 64 65))))
+                 (booster-unserialize-from-bytes! b (bytes-append #"{" (make-bytes 64 65)))))
     (booster-free! b))
 
   ;; --- Eval one iter ----------------------------------------------------

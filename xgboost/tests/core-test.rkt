@@ -462,4 +462,12 @@
                      #:rounds 5))
     (define snapshot (booster->bytes b))
     (define restored (bytes->booster snapshot))
-    (check-equal? (predict restored dm) (predict b dm))))
+    (check-equal? (predict restored dm) (predict b dm)))
+
+  (test-case "a saved model does not keep nthread, and a snapshot does"
+    (define b (train '((1.0) (2.0)) #:labels '(0 1) #:rounds 1 #:params '((nthread . 1))))
+    (define (threads model)
+      (cadr (regexp-match #rx"\"nthread\":\"([0-9]+)\"" (booster-config model))))
+    (check-equal? (threads b) "1")
+    (check-equal? (threads (model-bytes->booster (booster->model-bytes b))) "0")
+    (check-equal? (threads (bytes->booster (booster->bytes b))) "1")))

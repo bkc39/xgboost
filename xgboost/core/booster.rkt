@@ -27,7 +27,8 @@
          (only-in "../foreign/booster/inspect.rkt" string->score)
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-feature-score))
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
-         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-save-json-config)))
+         (prefix-in foreign:
+                    (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config)))
 
 (provide booster-num-feature
          booster-boosted-rounds
@@ -60,18 +61,10 @@
          booster-config
          booster-set-config!
          booster-dump
-         booster-feature-score
-         trained-num-feature)
+         booster-feature-score)
 
 (define (booster-num-feature b #:who [who 'booster-num-feature])
   (foreign:booster-num-feature b #:who who))
-
-;; XGBoost gives a model its features in the first round.
-(define (trained-num-feature b #:who who)
-  (define features (booster-num-feature b #:who who))
-  (when (zero? features)
-    (raise-arguments-error who "the model is not trained" "model" b))
-  features)
 
 (define (booster-boosted-rounds b #:who [who 'booster-boosted-rounds])
   (foreign:booster-boosted-rounds b #:who who))

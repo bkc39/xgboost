@@ -29,7 +29,8 @@
   '("scribblings" "tests/gpu-estimators-test.rkt" #rx"/examples/[0-9][^/]*[.]rkt$"))
 
 (define test-timeouts
-  '(("tests/callback-test.rkt" 300)
+  '(("tests/bad-input-test.rkt" 300)
+    ("tests/callback-test.rkt" 300)
     ("tests/categorical-cv-test.rkt" 300)
     ("tests/categorical-error-test.rkt" 300)
     ("tests/categorical-options-test.rkt" 300)

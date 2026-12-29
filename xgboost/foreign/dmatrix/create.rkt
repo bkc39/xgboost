@@ -32,12 +32,13 @@
   ;; Trust the user-supplied dimensions; avoids a redundant C round-trip.
   (dmatrix-impl (xgb-handle 'dmatrix-create-from-mat
                             (xgb-dmatrix-create-from-mat/raw data nrow ncol missing))
-                nrow ncol '()))
+                nrow ncol '() #f))
 
 (define (dmatrix-create-from-uri config)
   (wrap-dmatrix
    (xgb-handle 'dmatrix-create-from-uri
-                 (xgb-dmatrix-create-from-uri/raw config))))
+                 (xgb-dmatrix-create-from-uri/raw config))
+   #:from-file? #t))
 
 (define (dmatrix-create-from-dense-array-interface data-json [config "{\"missing\":NaN}"])
   (wrap-dmatrix

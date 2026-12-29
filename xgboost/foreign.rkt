@@ -31,7 +31,9 @@
          "foreign/booster/core.rkt"
          "foreign/booster/predict.rkt"
          "foreign/booster/persist.rkt"
-         "foreign/booster/inspect.rkt")
+         (only-in "foreign/booster/output-widths.rkt" booster-save-json-config)
+         "foreign/booster/inspect.rkt"
+         "foreign/booster/slice-contract.rkt")
 
 (define output/c
   (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'leaf))
@@ -119,10 +121,7 @@
   [booster? (-> any/c boolean?)]
   [booster-create (->* () ((listof dmatrix?)) booster?)]
   [booster-reset! (-> booster? void?)]
-  [booster-slice
-   (->* (booster? exact-integer? exact-integer?)
-        (exact-positive-integer?)
-        booster?)]
+  [booster-slice booster-slice/c]
   [booster-boosted-rounds (-> booster? exact-nonnegative-integer?)]
   [booster-num-feature (-> booster? exact-nonnegative-integer?)]
   [booster-set-param! (-> booster? string? string? void?)]

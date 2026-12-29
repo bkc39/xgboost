@@ -14,7 +14,7 @@
                              dmatrix-set-float-info!
                              dmatrix?))
          (prefix-in foreign: "../foreign/booster/predict.rkt")
-         (only-in "booster.rkt" booster-best-iteration trained-num-feature)
+         (only-in "booster.rkt" booster-best-iteration booster-num-feature)
          (only-in "categories.rkt"
                   booster-categories
                   check-column-codes
@@ -54,7 +54,7 @@
 
 (define (check-features s b columns #:narrower? [narrower? #f])
   (check-width s
-               (trained-num-feature b #:who (subject-who s))
+               (booster-num-feature b #:who (subject-who s))
                columns
                #:narrower? narrower?))
 

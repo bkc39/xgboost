@@ -142,4 +142,14 @@ layouts of @racket[csr->dmatrix] and @racket[columns->dmatrix]:
 (equal? (inplace-predict-columns alcohol columns) (inplace-predict alcohol (list bottle)))
 ]
 
+XGBoost uses a thread for each processor also for a single row, and on a busy machine it may
+wait for them longer than it predicts. A server of few rows needs only one. A model from
+@racket[load-model] has no such parameter, as @racket[save-model] does not keep it: set it
+after each load.
+
+@examples[#:eval ev #:label #f
+(booster-set-param! alcohol "nthread" 1)
+(inplace-predict alcohol (list bottle))
+]
+
 @(close-xgboost-eval ev)

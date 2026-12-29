@@ -156,10 +156,19 @@
                      (ev '(predict (train named) rows))))))
 
   (define errors-since-0.4
-    '([(predict (train data #:rounds 0) data) #rx"not trained|not yet initialized"]
-      [(booster-eval-one-iter (train data #:rounds 0) 0 (list (cons "a" data)))
-       #rx"not yet initialized"]
-      [(save-model (train data #:rounds 0) "model.ubj") #rx"not yet initialized"]
+    '([(booster-eval-one-iter (booster) 0 (list (cons "a" data))) #rx"the model is not trained"]
+      [(save-model (booster) "model.ubj") #rx"the model is not trained"]
+      [(booster->model-bytes (booster)) #rx"the model is not trained"]
+      [(train (dmatrix rows)) #rx"the objective needs labels"]
+      [(train data #:evals (list (cons "narrow" (dmatrix '((1.0)) #:labels '(1.0)))))
+       #rx"the model's number of features"]
+      [(train data #:objective-fn (lambda (_margins _dm) (values '(1.0) '(1.0))))
+       #rx"one value for each row and output"]
+      [(dmatrix-slice short-bounds '(0)) #rx"one bound for each row"]
+      [(cv short-bounds #:folds 2) #rx"cv: there is not one bound for each row"]
+      [(booster-set-feature-types! model '("float" "number")) #rx"contract violation"]
+      [(booster-dump model #:feature-names '("a\0" "b") #:feature-types '("q" "q")) #rx"NUL"]
+      [(model-bytes->booster (subbytes (booster->model-bytes model) 0 100)) #rx"damaged or cut off"]
       [(booster-set-param! (train data #:rounds 0) 'objective "multi:softprob") #rx"num_class"]
       [(booster-set-param! (train data #:rounds 0) 'objective "reg:quantileerror") #rx"quantile_alpha"]
       [(booster-update-one-iter! (let ([two (train data)])
@@ -174,12 +183,30 @@
     (call-with-xgboost-eval
      (lambda (ev)
        (prepare ev)
+       (ev '(require (only-in xgboost/foreign dmatrix-set-float-info!)))
+       (ev '(define short-bounds (dmatrix rows #:labels '(1 2 3 5))))
+       (ev '(dmatrix-set-float-info! short-bounds "label_lower_bound" (f32vector 1.0 2.0)))
        (for ([entry (in-list errors-since-0.4)])
          (match-define (list form message) entry)
          (check-exn message (lambda () (ev form)) (format "~s" form)))
        (ev '(define classes (dmatrix rows #:labels '(0 1 2 1))))
-       (ev '(define softprob (train classes #:rounds 0)))
-       (ev '(booster-set-param! softprob 'num_class 3))
-       (ev '(booster-set-param! softprob 'objective "multi:softprob"))
-       (ev '(booster-update-one-iter! softprob 0 classes))
-       (check-equal? (ev '(map length (predict softprob classes))) '(3 3 3 3))))))
+       (ev '(define (train-classes rounds)
+              (train classes #:rounds rounds #:objective "multi:softprob" #:num-class 3)))
+       (ev '(define (set-softprob! b)
+              (booster-set-param! b 'num_class 3)
+              (booster-set-param! b 'objective "multi:softprob")
+              b))
+       (ev '(define (after-a-round b)
+              (booster-update-one-iter! b 0 classes)
+              (predict b classes)))
+       (define at-once (ev '(predict (train-classes 1) classes)))
+       (check-equal? (map length at-once) '(3 3 3 3))
+       (check-equal? (ev '(after-a-round (train-classes 0))) at-once)
+       (check-equal? (ev '(after-a-round (set-softprob! (booster)))) at-once)
+       (check-not-equal? (ev '(after-a-round (set-softprob! (train classes #:rounds 0)))) at-once)
+       (ev '(define numbers (dmatrix rows #:labels '(1 5 0 9))))
+       (check-exn #rx"base_score must be in \\(0,1\\)"
+                  (lambda ()
+                    (ev '(let ([b (train numbers #:rounds 0)])
+                           (booster-set-param! b 'objective "binary:logistic")
+                           (booster-update-one-iter! b 0 numbers)))))))))

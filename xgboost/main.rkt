@@ -54,6 +54,7 @@
          "core/query-contracts.rkt"
          "core/train.rkt"
          "core/training-contracts.rkt"
+         (only-in "foreign/booster/slice-contract.rkt" booster-slice/c)
          "estimators.rkt")
 
 ;; In `->i`, an argument is named after its keyword: a violation then reads "in:
@@ -141,7 +142,7 @@
 
 (define (data-predictor/c name X/c #:in-place? in-place?)
   (predictor/c name (if in-place? inplace-output/c (prediction-output/c name b))
-               ([b booster?] [X X/c])
+               ([b (fitted/c name)] [X X/c])
                (#:ncol [|#:ncol| (X) (raw-only/c X (ncol/c X))]
                 #:columns [|#:columns| (X) (raw-only/c X (columns/c X))]
                 #:missing [|#:missing| (X) (raw-only/c X missing/c)]
@@ -158,7 +159,7 @@
 ;; every `arg`.
 (define-syntax-parse-rule (buffer-predictor/c name:expr ([arg:id arg/c:expr ...+] ...)
                                               #:rows rows:expr)
-  (predictor/c name inplace-output/c ([b booster?] [arg arg/c ...] ...)
+  (predictor/c name inplace-output/c ([b (fitted/c name)] [arg arg/c ...] ...)
                (#:missing [|#:missing| missing/c]
                 #:base-margin
                 [|#:base-margin| (b arg ...)
@@ -274,11 +275,8 @@
    (-> dmatrix? (values (listof exact-nonnegative-integer?) f32vector?))]
   [booster-num-feature (-> booster? exact-nonnegative-integer?)]
   [booster-boosted-rounds (-> booster? exact-nonnegative-integer?)]
-  [booster-reset! (-> booster? void?)]
-  [booster-slice
-   (->* (booster? exact-integer? exact-integer?)
-        (exact-positive-integer?)
-        booster?)]
+  [booster-reset! (-> (fitted/c 'booster-reset!) void?)]
+  [booster-slice booster-slice/c]
   [booster-set-attr! (-> booster? attribute-key/c string? void?)]
   [booster-attr (-> booster? string? (or/c #f string?))]
   [booster-attr-names (-> booster? (listof string?))]
@@ -289,21 +287,21 @@
   [eval-history/c flat-contract?]
   [eval-history->dataframe (-> (and/c eval-history/c pair?) dataframe?)]
   [booster-set-feature-names! (-> booster? (and/c list? (feature-names/c)) void?)]
-  [booster-set-feature-types! (-> booster? (listof string?) void?)]
+  [booster-set-feature-types! (-> booster? (and/c list? (feature-types/c)) void?)]
   [booster-feature-names (-> booster? (listof string?))]
   [booster-feature-types (-> booster? (listof string?))]
   [booster-categories (-> booster? categories/c)]
   [booster-config (-> booster? string?)]
   [booster-set-config! (-> booster? string? void?)]
   [booster-dump
-   (->* (booster?)
+   (->* ((fitted/c 'booster-dump))
         (#:format (or/c "text" "json" "dot")
          #:with-stats? any/c
-         #:feature-names (or/c #f (listof string?))
-         #:feature-types (or/c #f (listof string?)))
+         #:feature-names dump-names/c
+         #:feature-types (feature-types/c))
         (listof string?))]
   [booster-feature-score
-   (->* (booster?)
+   (->* ((fitted/c 'booster-feature-score))
         (#:importance-type string?
          #:feature-names (or/c #f (listof string?))
          #:config (or/c #f string?))
@@ -377,12 +375,14 @@
   [bytes->booster (-> bytes? booster?)]
   [predict (data-predictor/c 'predict data-or-dmatrix/c #:in-place? #f)]
   [struct predictions ([vector f32vector?] [shape (listof exact-nonnegative-integer?)])]
-  [save-model (-> booster? path-string? void?)]
+  [save-model (-> (fitted/c 'save-model) path-string? void?)]
   [load-model (-> path-string? booster?)]
   [booster (-> booster?)]
-  [booster->model-bytes (->* (booster?) (#:format (or/c "json" "ubj")) bytes?)]
+  [booster->model-bytes
+   (->* ((fitted/c 'booster->model-bytes)) (#:format (or/c "json" "ubj")) bytes?)]
   [model-bytes->booster (-> bytes? booster?)]
-  [booster-eval-one-iter (-> booster? exact-integer?
+  [booster-eval-one-iter (-> (fitted/c 'booster-eval-one-iter)
+                             exact-integer?
                              (listof (cons/c string? dmatrix?))
                              string?)]
   [booster-cache (-> booster? (listof dmatrix?))]

@@ -291,7 +291,7 @@
                  (lambda () (fit rows #:evals codes-set #:rounds rounds))))
     (define step (fit (unnamed) #:rounds 0))
     (for ([evals (in-list (list codes-set (list (cons "set" (dict-ref matrices 'text)))))])
-      (check-exn #rx"Model is not yet initialized" (lambda () (booster-eval-one-iter step 0 evals)))
+      (check-regexp-match #rx"set-rmse" (booster-eval-one-iter step 0 evals))
       (check-equal? (booster-feature-types step) '())
       (check-equal? (booster-categories step) '()))
     (booster-set-feature-names! step '())

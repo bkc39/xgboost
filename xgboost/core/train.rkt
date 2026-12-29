@@ -12,16 +12,26 @@
          (only-in racket/match match match-define)
          (only-in threading ~>)
          (prefix-in foreign:
-                    (except-in "../foreign.rkt" booster-eval-one-iter booster-update-one-iter!))
-         (prefix-in foreign: (only-in "../foreign/booster/core.rkt" booster-update-one-iter!))
+                    (except-in "../foreign.rkt"
+                               booster-eval-one-iter
+                               booster-reset!
+                               booster-train-one-iter!
+                               booster-update-one-iter!))
+         (prefix-in foreign:
+                    (only-in "../foreign/booster/core.rkt"
+                             booster-reset!
+                             booster-train-one-iter!
+                             booster-update-one-iter!))
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-eval-one-iter))
          (only-in "../foreign/structs.rkt"
                   booster-impl-log
+                  dmatrix-impl-from-file?
                   set-booster-impl-cache!
                   set-booster-impl-log!)
          (only-in "booster.rkt"
                   booster-boosted-rounds
                   booster-kind
+                  booster-num-feature
                   booster-set-params!
                   params->pairs)
          "callback.rkt"
@@ -31,7 +41,8 @@
          "evaluation.rkt"
          "features.rkt"
          "input.rkt"
-         (only-in "query-limits.rkt" check-queries))
+         (only-in "persist.rkt" read-booster)
+         (only-in "query-limits.rkt" check-labels check-queries labeled?))
 
 (provide as-dmatrix
          boost!
@@ -111,6 +122,11 @@
               #:unseen-category unseen-category
               #:features (matrix-coding dtrain)))
 
+;; A text file does not tell that its last features are missing in every row.
+(define (check-evaluation-width s features dm)
+  (check-width s features (foreign:dmatrix-cols dm)
+               #:narrower? (or (dmatrix-impl-from-file? dm) (zero? (foreign:dmatrix-rows dm)))))
+
 (define (evals-subject who name)
   (define what
     (case who
@@ -118,35 +134,6 @@
       [(booster-eval-one-iter) "evals"]
       [else "#:eval-set"]))
   (subject who what (list "evaluation set" name)))
-
-;; -> a new booster with the model `from`, the argument #:from.
-(define (start-from from)
-  (define b (foreign:booster-create))
-  (define (load!)
-    (cond
-      [(foreign:booster? from)
-       (foreign:booster-unserialize-from-bytes! b (foreign:booster-serialize-to-bytes from))]
-      [(bytes? from) (foreign:booster-load-model-from-bytes! b from)]
-      [else (foreign:booster-load-model! b (path->complete-path from))]))
-  ;; XGBoost puts the place in its source before a problem, and a stack trace after
-  ;; it. A message without them is C++'s, as "std::bad_alloc", about a length read
-  ;; from what is no model.
-  (define (reason message)
-    (match message
-      [(regexp #rx"^booster-[^ ]+: (the model .*)$" (list _ problem)) problem]
-      [(pregexp #px"(?s:\\[[0-9:]+\\] \\S+:[0-9]+:\\s*(.*?)\\s*(?:\nStack trace:.*)?$)" (list _ problem))
-       problem]
-      [_ #:when (bytes? from) "the bytes are not a model"]
-      [_ #:when (path-string? from) "the file is not a model"]
-      [_ message]))
-  (define (refuse-start e)
-    (raise-arguments-error 'train
-                           "#:from is not a model that training can continue"
-                           "from" from
-                           "reason" (~> e exn-message reason unquoted-printing-string)))
-  (with-handlers ([exn:fail? refuse-start])
-    (load!))
-  b)
 
 ;; What the model that training continues says of the features of raw data.
 (define (features-to-continue s model X labels weights columns missing)
@@ -211,6 +198,8 @@
                           #:early-stopping-rounds early-stopping-rounds)
   (define (update! round)
     (when (zero? round)
+      (unless objective-fn
+        (check-labels who b dtrain))
       (check-queries who b dtrain #:own-objective? objective-fn))
     (cond
       [objective-fn
@@ -219,7 +208,8 @@
        (define-values (gradient hessian) (objective-fn preds dtrain))
        (foreign:booster-train-one-iter! b round dtrain
                                         (derivatives who "the gradient" gradient)
-                                        (derivatives who "the Hessian" hessian))]
+                                        (derivatives who "the Hessian" hessian)
+                                        #:who who)]
       [else (foreign:booster-update-one-iter! b round dtrain #:who who)]))
   (define output (if objective-fn 'margin 'value))
   (define (own-scores)
@@ -268,7 +258,9 @@
                #:verbosity [verbosity #f]
                #:who [who 'train])
   (define s (subject who "X" '()))
-  (define start (and from (start-from from)))
+  (define start
+    (and from
+         (read-booster 'train "#:from is not a model that training can continue" "from" from)))
   (define dtrain
     (as-dmatrix s X
                 #:labels labels
@@ -310,14 +302,13 @@
   (when (positive? rounds)
     (adopt-all!))
   (when from
-    (define features-of-from (foreign:booster-num-feature b))
+    (define features-of-from (booster-num-feature b #:who who))
     ;; A model that is not trained has none.
     (unless (zero? features-of-from)
       (check-width s features-of-from (foreign:dmatrix-cols dtrain))))
   (for ([set-subject (in-list eval-subjects)]
         [dm (in-list eval-sets)])
-    (check-width set-subject (foreign:dmatrix-cols dtrain) (foreign:dmatrix-cols dm)
-                 #:narrower? #t))
+    (check-evaluation-width set-subject (foreign:dmatrix-cols dtrain) dm))
   (define pairs
     (training-params params
                      #:objective objective
@@ -340,14 +331,23 @@
             (built-in-callbacks #:verbose-eval (and evaluates? verbose-eval)
                                 #:early-stopping-rounds early-stopping-rounds
                                 #:maximize? maximize?)))
-  (boost! b rounds callbacks
-          #:update! update!
-          #:scores (and evaluates? scores)
-          #:from from))
+  (define trained
+    (boost! b rounds callbacks
+            #:update! update!
+            #:scores (and evaluates? scores)
+            #:from from))
+  ;; Without a round the model is its first score, which a reset takes from the labels.
+  (when (and (eq? trained b)
+             (not start)
+             (zero? (booster-num-feature b #:who who))
+             (labeled? dtrain))
+    (foreign:booster-reset! b #:who who))
+  trained)
 
 (define (booster-update-one-iter! b iter dtrain)
   (define who 'booster-update-one-iter!)
   (adopt-features! (subject who "dtrain" '()) b dtrain)
+  (check-labels who b dtrain)
   (check-queries who b dtrain)
   (foreign:booster-update-one-iter! b iter dtrain))
 
@@ -363,5 +363,7 @@
   (define who 'booster-eval-one-iter)
   (for ([entry (in-list evals)])
     (match-define (cons name dm) entry)
-    (check-evaluation-set (evals-subject who name) (trained-coding who b) b dm))
+    (define s (evals-subject who name))
+    (check-evaluation-set s (trained-coding who b) b dm)
+    (check-evaluation-width s (booster-num-feature b #:who who) dm))
   (foreign:booster-eval-one-iter b iter evals))

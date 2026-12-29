@@ -1,8 +1,7 @@
 #lang racket/base
 
 ;; Booster persistence: model save/load to and from filesystem paths and
-;; bytes, full-state serialize/unserialize snapshots, and JSON config
-;; round-trips.
+;; bytes, full-state serialize/unserialize snapshots, and loading a JSON config.
 
 (require "../error.rkt"
          "../raw/booster.rkt"
@@ -14,7 +13,6 @@
          booster-load-model-from-bytes!
          booster-serialize-to-bytes
          booster-unserialize-from-bytes!
-         booster-save-json-config
          booster-load-json-config!)
 
 (define (booster-save-model! h path)
@@ -49,11 +47,6 @@
 (define (booster-unserialize-from-bytes! h buf)
   (xgb-check 'booster-unserialize-from-bytes!
              (replace-model! h (lambda () (xgb-booster-unserialize-from-buffer/raw h buf)))))
-
-(define (booster-save-json-config h #:who [who 'booster-save-json-config])
-  (copy-string-result who
-                      (lambda (capacity buf)
-                        (xgb-booster-save-json-config/raw h capacity buf))))
 
 (define (booster-load-json-config! h config)
   (xgb-check 'booster-load-json-config!

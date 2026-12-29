@@ -257,8 +257,10 @@ XGBoost has many objectives by name, such as @racket["reg:absoluteerror"],
 
 @section[#:tag "own-loop"]{Your own loop}
 
-Zero rounds give a booster to train round by round. It predicts only after
-the first. @racket[booster-eval-one-iter] returns XGBoost's line of scores, and
+Zero rounds give a booster to train round by round. Before the first it predicts its first
+score for every row, which comes from the labels and the objective: give the objective and
+its parameters to @racket[train], not to @racket[booster-set-param!] afterwards.
+@racket[booster-eval-one-iter] returns XGBoost's line of scores, and
 @racket[parse-eval-line] reads it:
 
 @examples[#:eval ev #:label #f

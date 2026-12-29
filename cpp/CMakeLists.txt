@@ -30,7 +30,7 @@ target_sources(xgbcompat
     src/xgbcompat/detail/array_interface.cpp
     src/xgbcompat/detail/buffer.cpp
     src/xgbcompat/detail/error.cpp
-    src/xgbcompat/detail/old_trees.cpp
+    src/xgbcompat/detail/model_check.cpp
     src/xgbcompat/detail/sparse.cpp
     src/xgbcompat/dmatrix/create.cpp
     src/xgbcompat/dmatrix/info.cpp
@@ -77,7 +77,7 @@ if(BUILD_TESTING)
     tests/xgbcompat/booster/feature_info_test.cpp
     tests/xgbcompat/booster/inplace_prediction_test.cpp
     tests/xgbcompat/booster/lifecycle_test.cpp
-    tests/xgbcompat/booster/old_trees_test.cpp
+    tests/xgbcompat/booster/model_check_test.cpp
     tests/xgbcompat/booster/prediction_test.cpp
     tests/xgbcompat/booster/refresh_predictions_test.cpp
     tests/xgbcompat/booster/serialization_test.cpp
@@ -105,7 +105,7 @@ if(BUILD_TESTING)
 
   xgbcompat_enable_warnings(xgbcompat_tests)
   xgbcompat_apply_nix_cflags(xgbcompat_tests)
-  gtest_discover_tests(xgbcompat_tests)
+  gtest_discover_tests(xgbcompat_tests PROPERTIES TIMEOUT 300)
 endif()
 
 install(TARGETS xgbcompat
