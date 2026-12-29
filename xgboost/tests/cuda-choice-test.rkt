@@ -17,7 +17,7 @@
            (only-in "../private/cuda-setup.rkt" current-probe fetch-cuda! setup-cuda!)
            (only-in "../private/install-xgboost-native.rkt" pre-installer)
            (only-in "../private/native-library.rkt" load-native-library)
-           (only-in "../private/native-location.rkt" locate-native-library)
+           (only-in "../private/native-location.rkt" library-file locate-native-library)
            (only-in "cuda-machine.rkt"
                     call-with-machine
                     cuda12-dir
@@ -359,7 +359,7 @@
        (install! root "cuda13")
        (define xgboost (build-path root "xgboost"))
        (write-info! xgboost '(define native-version "7.7")) ;; noqa
-       (put! "not a library" (build-path xgboost "native-libs" "libxgbcompat.so"))
+       (put! "not a library" (build-path xgboost "native-libs" library-file))
        (parameterize ([current-driver-version no-probe])
          (define-values (_out err) (said (lambda () (pre-installer root xgboost #t))))
          (check-regexp-match #rx"found but would not load" err)
