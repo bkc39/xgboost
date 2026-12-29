@@ -96,9 +96,7 @@
                       (predict model codes #:validate-features? #f
                                #:iteration-range (cons 0 rounds))))))
 
-  ;; XGBoost has one source of random numbers, and a booster seeds it when it is first
-  ;; configured, which in Python is its first round.
-  (test-case "sampled rows are those of boosters whose first round is their first use"
+  (test-case "sampled rows are those of boosters that are trained one by one"
     (define dtrain (dmatrix table #:labels toy-labels #:categorical #t))
     (define boosters
       (for/list ([test (in-list folds)])
@@ -108,7 +106,7 @@
         (for ([(key value) (in-dict (cons '(subsample . 0.5) small))])
           (booster-set-param! b key value))
         (cons b part)))
-    (for* ([round (in-range 3)] [(b part) (in-dict boosters)])
+    (for* ([(b part) (in-dict boosters)] [round (in-range 3)])
       (foreign:booster-update-one-iter! b round part))
     (define codes (columns->codes toy all-colors))
     (define result (cross-validate table #:categorical #t #:params '((subsample . 0.5))))

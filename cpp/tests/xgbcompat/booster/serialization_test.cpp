@@ -213,6 +213,15 @@ TEST(XgbBoosterSerdeTest, UnserializeFromGarbageBufferFails) {
   xgb_booster_free(b);
 }
 
+TEST(XgbBoosterSerdeTest, LoadFromEmptyBufferFails) {
+  xgb_booster_t booster = xgb_booster_create(nullptr, 0);
+  ASSERT_NE(booster, nullptr);
+  EXPECT_EQ(xgb_booster_load_model_from_buffer(booster, "", 0), 1);
+  EXPECT_NE(std::string{xgb_last_error()}.find("the buffer is empty"),
+            std::string::npos);
+  xgb_booster_free(booster);
+}
+
 TEST(XgbBoosterSerdeTest, LoadFromGarbageBufferFails) {
   xgb_booster_t b = xgb_booster_create(nullptr, 0);
   ASSERT_NE(b, nullptr);

@@ -143,7 +143,7 @@ There must be at least two classes. Two train @racket["binary:logistic"], and mo
 @racket["multi:softprob"]; @racket[train] has the other objectives. The labels of an
 evaluation set must be among those of @racket[y]. The other arguments are those of
 @racket[xgb-regressor-fit]. @racket[scale-pos-weight] is for two classes: the weight of the
-second.}
+second. For three or more XGBoost does not use it.}
 
 @defproc[(xgb-ranker-fit [X data/c]
                          [y row-values/c]
@@ -212,8 +212,10 @@ unless @racket[verbose-eval] asks for it. The other arguments are those of
 @racket[xgb-regressor-fit].
 
 @racket[sample-weight] is an error with the @tt{gblinear} booster, unless each query has one
-row: XGBoost 3.0.5 would read past the end of the weights. Leave them out, or train
-@tt{gbtree}. @racket[train] and @racket[cv] refuse the same.}
+row: XGBoost would read past the end of the weights. Leave them out, or train
+@tt{gbtree}. @racket[train] and @racket[cv] refuse the same. XGBoost 3.5 deprecates the
+boosters @tt{gblinear} and @tt{dart}, and warns when one is set. A tree booster with
+@tt{rate_drop} is what @tt{dart} was.}
 
 @deftogether[(
 @defproc[(xgb-rf-regressor-fit [X data/c]
@@ -307,7 +309,9 @@ class.
 
 The arguments are those of @racket[xgb-regressor-fit] and @racket[xgb-classifier-fit], and
 so are the results. A hyperparameter that is @racket[#f] has XGBoost's default, not that of
-the forest. There is one round, so early stopping is an error.}
+the forest. There is one round, so early stopping is an error. XGBoost 3.5 deprecates the
+two classes in Python; the same forest is @racket[(num_parallel_tree . 200)] in the
+@racket[#:params] of one round of @racket[train].}
 
 @deftogether[(
 @defproc[(xgb-regressor-params [#:params params (or/c #f hash? (listof pair?)) #f]
@@ -415,8 +419,7 @@ of the features, as Python's @tt{feature_importances_}. For a @tt{gblinear} mode
 share in the weights, with a list for each feature if there are more than two classes. The
 weights of several classes may have a sum near 0, by which they are divided: the shares then mean
 little, and differ from Python's.
-@racket[booster-feature-score] has other kinds of importance. It has no gain for
-@tt{multi_output_tree} trees, so neither do these.}
+@racket[booster-feature-score] has other kinds of importance.}
 
 @section[#:tag "reference-estimators-save"]{Save and Load}
 
@@ -465,7 +468,7 @@ its objective is a ranking one; only NaN is missing.}
 
 @tabular[#:style 'boxed #:column-properties '(left left) #:row-properties '(bottom-border ())
  (list
-  (list @bold{Racket} @bold{Python 3.0.5})
+  (list @bold{Racket} @bold{Python 3.5.0})
   (list "Labels are any integers, strings or symbols." "Labels are 0 to K-1.")
   (list "Labels that are floats or booleans are an error." "They are read as integers.")
   (list "An evaluation label that is not in the training data is an error."

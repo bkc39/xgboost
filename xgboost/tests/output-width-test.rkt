@@ -55,10 +55,11 @@
                  [(margin class) (in-parallel row classes)])
       (define p (/ (exp margin) total))
       (values (- p (if (= class label) 1.0 0.0))
-              (* 2.0 p (- 1.0 p)))))
+              (abs (- p (if (= class label) 1.0 0.0))))))
 
   (test-case "given gradients of the objective train the model that it trains"
-    (for ([params (in-list (list '() dart (append dart '(("sample_type" . "weighted")))))])
+    (for ([kind (in-list (list '() dart (append dart '(("sample_type" . "weighted")))))])
+      (define params (cons '("base_score" . "0.5") kind))
       (define-values (built-in dtrain) (train-classes #:params params #:rounds 8))
       (define-values (b own-train) (train-classes #:params params #:rounds 0))
       (for ([iter (in-range 8)])
@@ -129,13 +130,14 @@
                                      (list 8 (quotient (f32vector-length labels) 8)))])
         (dmatrix-set-info-from-interface! dtrain "label" json))
       (define b (booster-create (list dtrain)))
-      (for ([param (in-list (cons '("verbosity" . "0") params))])
-        (booster-set-param! b (car param) (cdr param)))
+      (booster-set-params! b (cons '("verbosity" . "0") params))
       (for ([iter (in-range rounds)])
         (booster-update-one-iter! b iter dtrain))
       (with-check-info (['params params] ['rounds rounds] ['output output])
-        ;; Two calls read the config.
-        (check-equal? (predict-calls b dtrain #:output output #:training? #t) 3)
+        ;; Two calls read the config, which before the first prediction has the number of
+        ;; classes, but not that of the quantiles or targets.
+        (check-equal? (predict-calls b dtrain #:output output #:training? #t)
+                      (if (and (zero? rounds) (> n-margins 1) (not (assoc "num_class" params))) 5 3))
         (for ([rate (in-list '("eta" "learning_rate"))])
           (booster-set-param! b rate "0.2")
           (check-equal? (predict-calls b dtrain #:output output #:training? #t) 1))
@@ -162,9 +164,8 @@
     (define (train cache?)
       (define-values (_booster dtrain) (train-booster #:rounds 0))
       (define b (booster-create (if cache? (list dtrain) '())))
-      (for ([(key value) (in-dict params)])
-        (booster-set-param! b key value))
-      (check-equal? (values-in b dtrain #:training? #t) (if cache? 24 8))
+      (booster-set-params! b params)
+      (check-equal? (values-in b dtrain #:training? #t) 24)
       (for/list ([iter (in-range 8)])
         (define margins
           (f32vector->list (predicted (booster-predict b dtrain #:output 'margin #:training? #t))))
@@ -177,12 +178,12 @@
         margins))
     (check-equal? (train #f) (train #t)))
 
-  (test-case "labels that are set after a prediction for training"
+  (test-case "labels of more targets are refused once a prediction for training has begun the model"
     (define-values (b dtrain) (train-booster #:rounds 0))
     (check-equal? (values-in b dtrain #:training? #t) 8)
     (with-array-interfaces ([json (f32-array-interface (make-f32vector 16 1.0) '(8 2))])
       (dmatrix-set-info-from-interface! dtrain "label" json))
-    (check-equal? (values-in b dtrain #:training? #t) 16))
+    (check-exn #rx"Inconsistent number of targets" (lambda () (values-in b dtrain #:training? #t))))
 
   (define (load-saved! b source)
     (define path (make-temporary-file "~a.ubj"))
@@ -194,7 +195,7 @@
 
   (test-case "loading changes the number of values"
     (define-values (wide _wide-train)
-      (train-booster #:params (class-params "multi:softprob" 5) #:rounds 0 #:labels class-labels))
+      (train-booster #:params (class-params "multi:softprob" 5) #:rounds 1 #:labels class-labels))
     (for* ([load! (in-list (list load-saved!
                                  (lambda (b source)
                                    (booster-load-model-from-bytes!
@@ -203,7 +204,7 @@
                                    (booster-unserialize-from-bytes!
                                     b (booster-serialize-to-bytes source)))))]
            [training? (in-list '(#f #t))])
-      (define-values (b dtrain) (train-classes #:rounds 0))
+      (define-values (b dtrain) (train-classes #:rounds 1))
       (check-equal? (values-in b dtrain #:training? training?) 24)
       (load! b wide)
       (check-equal? (values-in b dtrain #:training? training?) 40)))

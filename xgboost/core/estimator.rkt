@@ -11,11 +11,11 @@
          (only-in "booster.rkt"
                   booster-best-iteration
                   booster-feature-score
-                  booster-num-feature
                   booster-objective
                   booster-outputs
                   gblinear?
-                  predicts-in-place?)
+                  predicts-in-place?
+                  trained-num-feature)
          (only-in "categories.rkt" matrix-coding)
          (only-in "classes.rkt" label-cells labels->classes labels->codes)
          (only-in "dmatrix.rkt" dmatrix)
@@ -112,7 +112,7 @@
 (define-params xgb-rf-classifier-params forest-classifier-parameters)
 
 (define (->result make-result who b own)
-  (make-result b (booster-num-feature b #:who who) own))
+  (make-result b (trained-num-feature b #:who who) own))
 
 ;; names: those of the model's features, or #f; used: the columns of X that are no features.
 (define (columns-by-name s names X [used '()])

@@ -86,11 +86,11 @@ of @tt{qsec} with the weight and with the power. With the constraint they are 0:
 
 @subsection[#:tag '("recipe-dart" "DART_booster")]{Dropped trees}
 
-The booster
-@hyperlink["https://xgboost.readthedocs.io/en/stable/tutorials/dart.html"]{@tt{dart}} leaves
-out some of the trees when it learns the next, so that the later trees count too. In each
-round, @tt{skip_drop} is the chance to leave out none, and @tt{rate_drop} is the share to
-leave out otherwise. This is a model of the patients of @secref["ex-regressor"], and its error
+With
+@hyperlink["https://xgboost.readthedocs.io/en/stable/tutorials/dart.html"]{@tt{rate_drop}},
+XGBoost leaves out some of the trees when it learns the next, so that the later trees count
+too. In each round, @tt{skip_drop} is the chance to leave out none, and @tt{rate_drop} is the
+share to leave out otherwise. This is a model of the patients of @secref["ex-regressor"], and its error
 next to that of the mean:
 
 @chunk[<*>
@@ -105,7 +105,7 @@ next to that of the mean:
          #:rounds 200
          #:max-depth 4
          #:eta 0.1
-         #:params '((booster . "dart") (rate_drop . 0.1) (skip_drop . 0.5))))
+         #:params '((rate_drop . 0.1) (skip_drop . 0.5))))
 
 (define responses (dmatrix-label dtest))
 (define (mean values)

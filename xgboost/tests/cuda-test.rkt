@@ -232,7 +232,7 @@
                          (define (fetch-says)
                            (define-values (out _err) (said (lambda () (fetch-cuda! #:root root))))
                            out)
-                         (check-regexp-match #rx"the CUDA library is in [^\n]*/3.0.5\n$" (fetch-says))
+                         (check-regexp-match #rx"the CUDA library is in [^\n]*/3.5.0\n$" (fetch-says))
                          (putenv "XGBOOST_DEVICE" "cpu")
                          (check-regexp-match
                           #rx"^xgboost: the CUDA library is in [^\n]*\n[^\n]*not used while XGBOOST_DEVICE is \"cpu\"\n$"
@@ -249,8 +249,8 @@
     (check-setup downloaded silent #t #:environment '(("NIX_BUILD_TOP" "/tmp") ("IN_NIX_SHELL" "impure"))))
 
   (test-case "a system the library cannot run on"
-    (for ([glibc (in-list '("2.17" #f))]
-          [reason (in-list '("this system has 2.17" "this system has another libc"))])
+    (for ([glibc (in-list '("2.27" #f))]
+          [reason (in-list '("this system has 2.27" "this system has another libc"))])
       (call-with-machine (lambda (root requests)
                            (define-values (_out err)
                              (parameterize ([current-glibc (lambda () glibc)])
@@ -280,7 +280,7 @@
                       (answer wheel-bytes))
                   out))
      (lambda (root requests)
-       (define part (build-path root "xgboost-cuda" "3.0.5.part"))
+       (define part (build-path root "xgboost-cuda" "3.5.0.part"))
        (define fetch
          (thread (lambda ()
                    (with-handlers ([exn:break? void])
@@ -362,7 +362,7 @@
                                      (wrong-abi-message (located) 1 2)))])
          (check-regexp-match #rx"found in: [^\n]*/xgboost-x86_64-linux/native-libs\n.*raco pkg update"
                              message))
-       (check-regexp-match #rx"with the CUDA library in [^\n]*/3.0.5; XGBOOST_DEVICE=cpu loads it without$"
+       (check-regexp-match #rx"with the CUDA library in [^\n]*/3.5.0; XGBOOST_DEVICE=cpu loads it without$"
                            (unloadable-message (located) "cut short"))
        (putenv "XGBOOST_DEVICE" "cpu")
        (check-pred packaged? (located))
@@ -387,10 +387,10 @@
          (check-pred embedded? (locate-native-library (build-path root "staged") (list main)))))))
 
   (test-case "a package of another XGBoost keeps the CUDA library out, and says so once"
-    (for ([version (in-list '("3.1.0" #f))]
-          [reason (in-list '("holds XGBoost 3.1.0" "does not say which one it holds"))])
+    (for ([version (in-list '("3.0.5" #f))]
+          [reason (in-list '("holds XGBoost 3.0.5" "does not say which one it holds"))])
       (define mismatch
-        (string-append "it is XGBoost 3.0.5, but the package xgboost-x86_64-linux "
+        (string-append "it is XGBoost 3.5.0, but the package xgboost-x86_64-linux "
                        reason
                        "; update both with `raco pkg update xgboost xgboost-x86_64-linux`"))
       (call-with-machine
@@ -420,7 +420,7 @@
      (lambda (root _requests)
        (said (lambda () (setup-cuda! #t #:root root)))
        (check-equal? (locate-cuda-library) (cuda-dir root))
-       (parameterize ([current-cuda-wheel (struct-copy cuda-wheel (current-cuda-wheel) [version "3.1.0"])])
+       (parameterize ([current-cuda-wheel (struct-copy cuda-wheel (current-cuda-wheel) [version "3.0.5"])])
          (check-false (locate-cuda-library)))
        (parameterize ([current-native-platform "aarch64-linux"])
          (check-false (locate-cuda-library)))

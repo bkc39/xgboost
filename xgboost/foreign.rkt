@@ -34,7 +34,7 @@
          "foreign/booster/inspect.rkt")
 
 (define output/c
-  (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'approx-interactions 'leaf))
+  (or/c 'value 'margin 'contribs 'approx-contribs 'interactions 'leaf))
 
 (define uint64? (integer-in 0 (sub1 (expt 2 64))))
 (define iteration-range/c (cons/c uint64? uint64?))
@@ -126,6 +126,7 @@
   [booster-boosted-rounds (-> booster? exact-nonnegative-integer?)]
   [booster-num-feature (-> booster? exact-nonnegative-integer?)]
   [booster-set-param! (-> booster? string? string? void?)]
+  [booster-set-params! (-> booster? (listof (cons/c string? string?)) void?)]
   [booster-update-one-iter! (-> booster? exact-integer? dmatrix? void?)]
   [booster-train-one-iter! (-> booster? exact-integer? dmatrix? f32vector? f32vector? void?)]
   [booster-predict

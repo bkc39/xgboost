@@ -1,9 +1,8 @@
 #lang racket/base
 
 ;; A booster keeps its predictions for a DMatrix, by OS thread.  XGBoost does not
-;; notice that the base margin in them has changed.  A round with given gradients
-;; adds its tree to them, even if they are not of all the rounds before it, and an
-;; objective that fits its leaves reads them, even if there are none.
+;; notice that the DMatrix no longer has the base margin in them.  A round with given
+;; gradients adds its tree to them, even if they are not of all the rounds before it.
 ;;
 ;; In include/xgboost/cache.h a use drops the DMatrices that are freed, and then, if
 ;; there are 64 left, all but the newest 31.  A booster has an entry for each one that
@@ -155,6 +154,7 @@
 
 ;; XGBoost adds the rounds that are missing, but for a dart booster it predicts from
 ;; every tree again, and so puts back those that a prediction for training dropped.
+;; A booster that is not initialized has predicted nothing, and cannot.
 ;; The round finds these predictions, although it is not a use: they are the newest,
 ;; or else there were fewer than 64 before it.
 ;;
@@ -176,7 +176,8 @@
     status)
   (define (train)
     (cond
-      [(and fits? (eq? found (find-complete b dm)) (= params (booster-impl-params b)))
+      [(or (not (initialized? b))
+           (and fits? (eq? found (find-complete b dm)) (= params (booster-impl-params b))))
        (list (train! b raw))]
       [else
        (define status (use-predictions! b (list dm) predict))
@@ -192,6 +193,10 @@
 (define (rounds? b)
   (define-values (status rounds) (xgb-booster-boosted-rounds/raw b))
   (and (eqv? status xgb-ok) (positive? rounds)))
+
+(define (initialized? b)
+  (define-values (status features) (xgb-booster-num-feature/raw b))
+  (not (and (eqv? status xgb-ok) (zero? features))))
 
 ;; These too return the status of `raw`.
 (define (replace-model! b raw)

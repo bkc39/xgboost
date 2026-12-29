@@ -233,8 +233,7 @@ learning rate. @racket[training-checkpoint] saves the model every so many rounds
 ]
 
 A booster brings its parameters along. A file does not have them, so give them again.
-Only the @tt{booster} cannot change: the trees of a @racket["gbtree"] model are not those of
-a @racket["dart"] model.
+Only the @tt{booster} cannot change: a @racket["gblinear"] model has no trees.
 
 @section[#:tag '("objectives"
                  "The___objective-fn_keyword"
@@ -258,8 +257,9 @@ XGBoost has many objectives by name, such as @racket["reg:absoluteerror"],
 
 @section[#:tag "own-loop"]{Your own loop}
 
-Zero rounds give a booster to train round by round. @racket[booster-eval-one-iter] returns
-XGBoost's line of scores, and @racket[parse-eval-line] reads it:
+Zero rounds give a booster to train round by round. It predicts only after
+the first. @racket[booster-eval-one-iter] returns XGBoost's line of scores, and
+@racket[parse-eval-line] reads it:
 
 @examples[#:eval ev #:label #f
 (define evals (list (cons "valid" dvalid)))
@@ -278,9 +278,10 @@ XGBoost's line of scores, and @racket[parse-eval-line] reads it:
 @racket[booster-train-one-iter!] does a round with derivatives that you give:
 
 @examples[#:eval ev #:label #f
-(define by-hand (train dtrain #:rounds 0 #:max-depth 3 #:eta 0.1))
+(define by-hand
+  (train dtrain #:rounds 1 #:max-depth 3 #:eta 0.1 #:objective-fn squared-error))
 
-(for ([round (in-range 50)])
+(for ([round (in-range 1 50)])
   (define scores (predict by-hand dtrain #:output 'margin #:as 'f32vector))
   (define-values (gradient hessian) (squared-error scores dtrain))
   (booster-train-one-iter! by-hand round dtrain gradient hessian))

@@ -113,8 +113,6 @@
       (define-values (b dtrain) (train-kind params))
       (define margin (margin-for params))
       (define shifted (matrix-with-margin margin))
-      ;; XGBoost sums the weighted trees of dart in another order in place.
-      (define tolerance (if (assoc "booster" params) 1e-5 0.0))
       (for* ([output (in-list '(value margin))]
              [range (in-list '((0 . 0) (0 . 1) (0 . 4) (1 . 3) (3 . 4) (2 . 0)))]
              [(layout predict) (in-hash in-place)])
@@ -129,12 +127,9 @@
           (define plain (matrix-prediction dtrain))
           (define want (matrix-prediction shifted))
           (check-not-equal? want plain)
-          (if (assoc "booster" params)
-              (check-refused #rx"a dart booster cannot predict in place with a base_margin"
-                             (lambda () (in-place-prediction margin)))
-              (check-near (in-place-prediction margin) want tolerance))
+          (check-equal? (in-place-prediction margin) want)
           ;; Nothing of the margin is left for the next call.
-          (check-near (in-place-prediction #f) plain tolerance)))))
+          (check-equal? (in-place-prediction #f) plain)))))
 
   ;; A dart booster that drops no trees is a gbtree one.
   (test-case "dart predicts as gbtree does, with a base margin on the DMatrix too"
@@ -142,8 +137,7 @@
       (define-values (gbtree gbtree-dtrain) (train-kind params))
       (define-values (dart-booster dart-dtrain) (train-kind (append dart params)))
       (define shifted (matrix-with-margin (margin-for params)))
-      (for* ([output (in-list '(value margin contribs approx-contribs interactions
-                                      approx-interactions leaf))]
+      (for* ([output (in-list '(value margin contribs approx-contribs interactions leaf))]
              [range (in-list '((0 . 0) (0 . 2) (0 . 4) (1 . 3)))]
              #:when (or (zero? (car range)) (memq output '(value margin)))
              [dms (in-list (list (cons gbtree-dtrain dart-dtrain) (cons shifted shifted)))])
@@ -153,17 +147,11 @@
         (with-check-info (['output output] ['range range])
           (check-near (prediction dart-booster (cdr dms)) (prediction gbtree (car dms)) 1e-5)))))
 
-  (test-case "a dart booster without rounds is refused in place"
-    (define-values (b dtrain) (train-booster #:params `(,@dart ("base_score" . "0.25")) #:rounds 0))
-    ;; XGBoost would return what this leaves in the booster's buffer.
-    (define margin (margin-for '()))
-    (check-equal? (~> b (booster-predict (matrix-with-margin margin)) predicted f32vector->list)
-                  (f32vector->list margin))
-    (for ([predict (in-hash-values in-place)])
-      (check-refused #rx"a dart booster without rounds cannot predict in place"
-                     (lambda () (predict b))))
-    (check-equal? (~> b (booster-predict dtrain) predicted f32vector->list)
-                  (for/list ([_ (in-range 8)]) 0.25)))
+  (test-case "a booster that is not trained does not predict in place"
+    (for ([params (in-list (list '() dart))])
+      (define-values (b _dtrain) (train-booster #:params params #:rounds 0))
+      (for ([predict (in-hash-values in-place)])
+        (check-exn #rx"Model is not yet initialized" (lambda () (predict b))))))
 
   (test-case "a base margin of the wrong length is refused"
     (define-values (b _dtrain) (train-booster #:rounds 2))
@@ -227,16 +215,18 @@
                        (booster-predict b dtrain #:iteration-range (cons 0 (expt 2 64)))))))
 
   (test-case "contributions, interactions and leaves begin at the first round"
-    (for ([params (in-hash-values (hash-remove tree-kinds "gbtree of multi-output trees"))])
+    (for* ([(kind params) (in-hash tree-kinds)]
+           [output (in-list '(contribs approx-contribs interactions leaf))]
+           #:unless (and (eq? output 'approx-contribs)
+                         (equal? kind "gbtree of multi-output trees")))
       (define-values (b dtrain) (train-kind params))
-      (for ([output (in-list '(contribs approx-contribs interactions approx-interactions leaf))])
-        (define (prediction range)
-          (prediction-as f32vector->list
-                         (booster-predict b dtrain #:output output #:iteration-range range)))
-        (check-not-equal? (prediction '(0 . 2)) (prediction '(0 . 0)))
-        (for ([range (in-list '((2 . 4) (2 . 0)))])
-          (check-refused #rx"iteration range [(]2, [04][)] does not begin at 0"
-                         (lambda () (prediction range)))))))
+      (define (prediction range)
+        (prediction-as f32vector->list
+                       (booster-predict b dtrain #:output output #:iteration-range range)))
+      (check-not-equal? (prediction '(0 . 2)) (prediction '(0 . 0)))
+      (for ([range (in-list '((2 . 4) (2 . 0)))])
+        (check-refused #rx"iteration range [(]2, [04][)] does not begin at 0"
+                       (lambda () (prediction range))))))
 
   (test-case "gblinear predicts with all its rounds, and not in place"
     (define-values (b dtrain) (train-kind '(("booster" . "gblinear"))))
@@ -253,7 +243,7 @@
   (test-case "only values and margins are predicted in place"
     (define-values (b _dtrain) (train-booster))
     (for* ([predict (in-hash-values in-place)]
-           [output (in-list '(contribs approx-contribs interactions approx-interactions leaf))])
+           [output (in-list '(contribs approx-contribs interactions leaf))])
       (check-refused #rx"needs a DMatrix; only values and margins are predicted in place"
                      (lambda () (predict b #:output output)))))
 

@@ -64,7 +64,8 @@
   (hooks before-training void after-iteration after-training))
 
 (define (maximized? metric)
-  (and (regexp-match? #rx"^(auc|pre|map|ndcg)" metric) (not (equal? metric "mape"))))
+  (and (regexp-match? #rx"^(ams@|auc|interval-regression-accuracy|map|ndcg|pre)" metric)
+       (not (equal? metric "mape"))))
 
 (define (named-entry kind name entries)
   (cond
@@ -137,11 +138,11 @@
                               "the list has no rate for this round"
                               "round" round
                               "rates" (length rates))]))
-  (define (after-iteration model round _scores)
+  (define (before-iteration model round _scores)
     (define new-rate (rate round))
     (for ([b (in-list (boosters model))])
       (booster-set-param! b "learning_rate" new-rate)))
-  (hooks void void after-iteration void))
+  (hooks void before-iteration void void))
 
 (define (training-checkpoint directory
                              #:name [name "model"]

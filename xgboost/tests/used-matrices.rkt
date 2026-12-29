@@ -15,6 +15,7 @@
          check-as-fresh
          copy-of
          evaluation
+         first-use!
          kinds
          margin
          matrix
@@ -70,6 +71,12 @@
   (prediction-as f32vector->list
                  (booster-predict b dm #:output output #:iteration-range range)))
 
+;; A booster without rounds has only the prediction for training.
+(define (first-use! b dm)
+  (define-values (_predictions _shape)
+    (booster-predict b dm #:training? (zero? (booster-boosted-rounds b))))
+  (void))
+
 (define (evaluation b dm)
   (booster-eval-one-iter b 0 (list (cons "data" dm))))
 
@@ -102,8 +109,6 @@
 
 (define parts '((0 . 2) (1 . 3) (3 . 0)))
 
-;; Its leaves are quantiles of the labels less the kept predictions, so these
-;; also show in the trees of a dart booster, which never predicts from them.
 (define absolute-error '(("objective" . "reg:absoluteerror") ("base_score" . "0.5")))
 
 (define quantile-error

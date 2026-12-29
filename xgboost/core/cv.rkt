@@ -9,7 +9,7 @@
          (only-in racket/math sqr)
          (only-in threading ~>)
          (prefix-in foreign: "../foreign.rkt")
-         (only-in "booster.rkt" booster-best-iteration booster-best-score)
+         (only-in "booster.rkt" booster-best-iteration booster-best-score booster-set-params!)
          (only-in "callback.rkt" built-in-callbacks training-callback-after-training)
          (only-in "evaluation.rkt" check-same-names log->history)
          (only-in "features.rkt" adopt-features!)
@@ -26,7 +26,6 @@
                   log-scores!
                   round-procedures
                   run-rounds!
-                  set-params!
                   training-params))
 
 (provide cv
@@ -120,7 +119,7 @@
       (define dtest (take-part data (fold-test fold)))
       (define b (foreign:booster-create (list dtrain dtest)))
       (adopt-features! s b dtrain #:new? #t)
-      (set-params! 'cv b pairs)
+      (booster-set-params! b pairs #:who 'cv)
       (define-values (update! fold-scores)
         (round-procedures 'cv b dtrain (list (cons "train" dtrain) (cons "test" dtest))
                           #:objective-fn objective-fn

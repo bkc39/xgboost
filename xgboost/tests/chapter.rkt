@@ -23,6 +23,7 @@
 (define (chapter-examples name)
   (append-map (match-lambda
                 [`(examples #:eval ev #:label #f . ,forms) forms]
+                [`(examples #:hidden #:eval ev . ,forms) forms]
                 [_ '()])
               (chapter-body name)))
 

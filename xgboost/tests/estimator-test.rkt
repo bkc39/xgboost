@@ -329,7 +329,7 @@
     (define numeric (xgb-regressor-fit X numbers #:n-estimators 12 #:params dart))
     (define b (booster-of numeric))
     (check-equal? (xgb-regressor-predict numeric X-test) (inplace-predict b X-test))
-    (check-not-equal? (xgb-regressor-predict numeric X-test) (predict b X-test))
+    (check-equal? (xgb-regressor-predict numeric X-test) (predict b X-test))
     (define labelled (xgb-classifier-fit X labels #:n-estimators 12 #:params dart))
     (check-equal? (xgb-classifier-predict-proba labelled X-test)
                   (inplace-predict (booster-of labelled) X-test)))
@@ -370,8 +370,7 @@
     (define small (xgb-regressor-fit '((1.0) (2.0)) '(1 2) #:params quiet))
     (check-equal? (format "~v" small) "#<xgb-regressor-result: 1 feature>"))
 
-  ;; A booster with a new seed uses it for all boosters, when it is next asked for something.
-  (test-case "to print a result does not change the rows that are sampled"
+  (test-case "to use a result does not change the rows that are sampled"
     (define dtrain (dmatrix X #:labels numbers))
     (define printed (list (xgb-regressor-fit X numbers #:params quiet)
                           (xgb-classifier-fit X labels #:params quiet)))
@@ -384,13 +383,22 @@
         (booster-update-one-iter! b round dtrain))
       (predict b X-test))
     (check-equal? (grow! (lambda (result) (format "~a" result))) (grow! void))
-    (check-not-equal? (grow! (lambda (result) (booster-config (booster-of result)))) (grow! void)))
+    (check-equal? (grow! (lambda (result) (booster-config (booster-of result)))) (grow! void)))
 
   (test-case "importances are the shares of the gain"
     (for ([importances (in-list (list (xgb-regressor-result-feature-importances regressor)
                                       (xgb-classifier-result-feature-importances classifier)))])
       (check-equal? (length importances) 3)
       (check-= (apply + importances) 1.0 1e-6)))
+
+  (test-case "trees of several outputs have importances"
+    (define importances
+      (xgb-classifier-result-feature-importances
+       (xgb-classifier-fit X labels
+                           #:n-estimators 3
+                           #:params '((multi_strategy . "multi_output_tree")))))
+    (check-equal? (length importances) 3)
+    (check-= (apply + importances) 1.0 1e-6))
 
   (define (importances-of rows y . params)
     (xgb-regressor-result-feature-importances

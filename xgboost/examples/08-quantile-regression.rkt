@@ -39,9 +39,9 @@ patients of @secref["ex-regressor"]. The list in @tt{quantile_alpha} needs its p
 
 (printf "quantiles of the first patient: ~a\n" (first (intervals 0)))]
 
-Four of five responses should lie between the outer two. Here each quarter of the patients is
-predicted by a model of the others, and only about three of four are inside. So measure this
-before you rely on such an interval:
+Four of five responses should lie between the outer two. That is not certain for patients
+that the model has not seen, so measure it before you rely on such an interval. Here each
+quarter of the patients is predicted by a model of the others:
 
 @chunk[<*>
 (define (inside start)

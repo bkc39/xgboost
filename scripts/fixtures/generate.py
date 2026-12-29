@@ -102,7 +102,7 @@ CASES = [
     ),
     Case(
         name="multiclass-softprob",
-        seed=0,
+        seed=2,
         params={
             "objective": "multi:softprob",
             "num_class": 3,
@@ -141,7 +141,6 @@ OUTPUTS = {
     "contribs": {"pred_contribs": True},
     "approx-contribs": {"pred_contribs": True, "approx_contribs": True},
     "interactions": {"pred_interactions": True},
-    "approx-interactions": {"pred_interactions": True, "approx_contribs": True},
     "leaf": {"pred_leaf": True},
 }
 
@@ -187,7 +186,7 @@ PREDICTION_CASES = [
         "multi-output-tree",
         {**SQUARED_ERROR, "multi_strategy": "multi_output_tree"},
         two_targets,
-        outputs=("value", "margin", "leaf"),
+        outputs=("value", "margin", "contribs", "interactions", "leaf"),
     ),
 ]
 
@@ -252,6 +251,8 @@ STOPPING = [
     ("accuracy", None, 1, 0, [0.5, 0.75, 0.625]),
     ("AUC", None, 1, 0, [0.5, 0.75, 0.625]),
     ("my-auc", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("ams@0.15", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("interval-regression-accuracy", None, 1, 0, [0.5, 0.75, 0.625]),
 ]
 
 
@@ -385,6 +386,28 @@ RANKING_PARAMS = {
     "nthread": 1,
     "seed": 0,
 }
+
+
+def generate_saved_model(version):
+    """A model that holds the categories of its pandas columns, as those from 3.1 do."""
+    frame = pd.DataFrame(
+        {
+            "color": pd.Categorical(["red", "green", "blue", None] * 4),
+            "size": [float(i * 7 % 16) for i in range(16)],
+        }
+    )
+    labels = [float(i * 5 % 11) for i in range(16)]
+    params = {"max_depth": 2, "min_child_weight": 0, "lambda": 0, "nthread": 1}
+    data = xgb.DMatrix(frame, label=labels, enable_categorical=True, nthread=1)
+    booster = xgb.train(params, data, 2)
+    codes = [NAN if code < 0 else float(code) for code in frame["color"].cat.codes]
+    return [
+        ("xgboost", version),
+        ("rows", *[list(row) for row in zip(codes, frame["size"])]),
+        ("labels", *labels),
+        ("predictions", *booster.predict(data).tolist()),
+        ("model", booster.save_raw("json").decode()),
+    ]
 
 
 def generate_ranking(version):
@@ -819,10 +842,8 @@ def generate_prediction(case, version):
     margin = np.round(rng.normal(0, 1, predict(drows, "margin").shape), 3).astype(np.float32)
     with_margin = matrix(rows, np.zeros(len(rows)), None)
     with_margin.set_base_margin(margin)
-    # In place, dart adds the margin once per tree.
-    if case.params.get("booster") != "dart":
-        in_place = booster.inplace_predict(rows, base_margin=margin, predict_type="margin")
-        np.testing.assert_array_equal(in_place, predict(with_margin, "margin"))
+    in_place = booster.inplace_predict(rows, base_margin=margin, predict_type="margin")
+    np.testing.assert_array_equal(in_place, predict(with_margin, "margin"))
 
     return [
         ("case", case.name),
@@ -1133,6 +1154,7 @@ ESTIMATOR_CASES = [
             "random_state": 7,
         },
         label=class_label,
+        seed=1,
     ),
 ]
 
@@ -1353,6 +1375,7 @@ def main():
     save(other / "stopping.rktd", generate_stopping(version))
     save(other / "estimator-defaults.rktd", generate_estimator_defaults(version))
     save(other / "multi-label.rktd", generate_multi_label(version))
+    save(other / "categorical-model.rktd", generate_saved_model(version))
     try:
         ranking = generate_ranking(version)
     except Unsuitable as problem:

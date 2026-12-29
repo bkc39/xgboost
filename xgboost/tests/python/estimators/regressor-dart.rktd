@@ -1,5 +1,5 @@
 ((case "regressor-dart")
- (xgboost "3.0.5")
+ (xgboost "3.5.0")
  (estimator "XGBRegressor")
  (params
   ("n_estimators" 12)

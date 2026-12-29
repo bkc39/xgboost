@@ -63,10 +63,11 @@ With the CUDA build of XGBoost, the parameter @tt{device} trains on an NVIDIA GP
 ]
 
 On x86_64 Linux, @exec{raco pkg install xgboost} asks the NVIDIA driver for a GPU, and if
-there is one it downloads that build (95 MB, and 183 MB on disk) from PyPI. It needs a
-driver that supports CUDA 12.0 or later (525.60.13), glibc 2.27 or later, and no CUDA
-toolkit. If the download fails, the install says why, and the CPU build works. For a GPU or
-a driver added later, run
+there is one it downloads that build (104 MB, and 162 MB on disk) from PyPI. It needs a
+driver that supports CUDA 12.0 or later (525.60.13), glibc 2.28 or later, and no CUDA
+toolkit, and has code for GPUs of compute capability 7.0 or later (Volta, 2017). If the
+download fails, the install says why, and the CPU build works. For a GPU or a driver added
+later, run
 
 @commandline{racket -l- xgboost/fetch-cuda}
 

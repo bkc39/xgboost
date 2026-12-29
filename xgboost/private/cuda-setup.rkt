@@ -104,10 +104,10 @@
 (define (glibc-problem)
   (match ((current-glibc))
     [(regexp #px"^2[.](\\d+)" (list _ (app string->number minor)))
-     #:when (>= minor 27)
+     #:when (>= minor 28)
      #f]
     [found
-     (format (string-append "it needs glibc 2.27 or later, but this system has ~a; "
+     (format (string-append "it needs glibc 2.28 or later, but this system has ~a; "
                             "XGBOOST_DEVICE=cpu keeps the install from trying")
              (or found "another libc"))]))
 

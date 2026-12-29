@@ -22,7 +22,7 @@
          (only-in "booster.rkt"
                   booster-boosted-rounds
                   booster-kind
-                  booster-set-param!
+                  booster-set-params!
                   params->pairs)
          "callback.rkt"
          (only-in "categories.rkt" matrix-coding model-coding uncoded)
@@ -39,7 +39,6 @@
          log-scores!
          round-procedures
          run-rounds!
-         set-params!
          train
          training-params
          booster-update-one-iter!
@@ -72,10 +71,6 @@
           (maybe-param 'num_class num-class)
           (metric-params eval-metric)
           (maybe-param 'verbosity verbosity)))
-
-(define (set-params! who b pairs)
-  (for ([(key value) (in-dict pairs)])
-    (booster-set-param! b key value #:who who)))
 
 (define (as-dmatrix s data
                     #:labels labels
@@ -138,7 +133,8 @@
   ;; from what is no model.
   (define (reason message)
     (match message
-      [(pregexp #px"(?s:\\[[0-9:]+\\] \\S+:[0-9]+: (.*?)\\s*(?:\nStack trace:.*)?$)" (list _ problem))
+      [(regexp #rx"^booster-[^ ]+: (the model .*)$" (list _ problem)) problem]
+      [(pregexp #px"(?s:\\[[0-9:]+\\] \\S+:[0-9]+:\\s*(.*?)\\s*(?:\nStack trace:.*)?$)" (list _ problem))
        problem]
       [_ #:when (bytes? from) "the bytes are not a model"]
       [_ #:when (path-string? from) "the file is not a model"]
@@ -314,7 +310,10 @@
   (when (positive? rounds)
     (adopt-all!))
   (when from
-    (check-width s (foreign:booster-num-feature b) (foreign:dmatrix-cols dtrain)))
+    (define features-of-from (foreign:booster-num-feature b))
+    ;; A model that is not trained has none.
+    (unless (zero? features-of-from)
+      (check-width s features-of-from (foreign:dmatrix-cols dtrain))))
   (for ([set-subject (in-list eval-subjects)]
         [dm (in-list eval-sets)])
     (check-width set-subject (foreign:dmatrix-cols dtrain) (foreign:dmatrix-cols dm)
@@ -328,8 +327,8 @@
                      #:eval-metric eval-metric
                      #:verbosity verbosity))
   (if from
-      (call-keeping-rounds b (lambda () (set-params! who b pairs)))
-      (set-params! who b pairs))
+      (call-keeping-rounds b (lambda () (booster-set-params! b pairs #:who who)))
+      (booster-set-params! b pairs #:who who))
   (define-values (update! scores)
     (round-procedures who b dtrain (map cons eval-names eval-sets)
                       #:objective-fn objective-fn

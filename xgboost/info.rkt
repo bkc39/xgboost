@@ -3,9 +3,9 @@
 #|review: ignore|#
 
 (define collection "xgboost")
-(define version "0.4")
-(define native-version "0.4")
-(define native-abi-versions '((1 "0.2") (2 "0.3") (3 "0.4")))
+(define version "0.5")
+(define native-version "0.5")
+(define native-abi-versions '((1 "0.2") (2 "0.3") (3 "0.4") (4 "0.5")))
 (define deps
   `(("base" #:version "9.0")
     ("datasets-core" #:version "0.4")
@@ -72,6 +72,7 @@
     ("tests/prediction-shape-test.rkt" 300)
     ("tests/python-test.rkt" 300)
     ("tests/ranker-test.rkt" 300)
+    ("tests/saved-models-test.rkt" 300)
     ("tests/sparse-input-test.rkt" 300)
     ("tests/time-limits-test.rkt" 300)
     ("tests/training-error-test.rkt" 300)

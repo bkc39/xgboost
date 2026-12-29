@@ -70,6 +70,7 @@
 
   (define (prepare ev)
     (for ([form (in-list '((require ffi/vector (only-in polars dataframe series) xgboost)
+                           (xgboost-set-global-config! "{\"verbosity\": 0}")
                            (define rows '((1.0 5.0) (2.0 3.0) (3.0 4.0) (4.0 1.0)))
                            (define data (dmatrix rows #:labels '(1 2 3 5)))
                            (define model (train data #:rounds 3)) ;; noqa
@@ -152,4 +153,33 @@
          (check-exn message (lambda () (ev form)) (format "~s" form)))
        (check-equal? (ev '(predict (train named) (dmatrix rows #:feature-names '("b" "a"))
                                    #:validate-features? #f))
-                     (ev '(predict (train named) rows)))))))
+                     (ev '(predict (train named) rows))))))
+
+  (define errors-since-0.4
+    '([(predict (train data #:rounds 0) data) #rx"not trained|not yet initialized"]
+      [(booster-eval-one-iter (train data #:rounds 0) 0 (list (cons "a" data)))
+       #rx"not yet initialized"]
+      [(save-model (train data #:rounds 0) "model.ubj") #rx"not yet initialized"]
+      [(booster-set-param! (train data #:rounds 0) 'objective "multi:softprob") #rx"num_class"]
+      [(booster-set-param! (train data #:rounds 0) 'objective "reg:quantileerror") #rx"quantile_alpha"]
+      [(booster-update-one-iter! (let ([two (train data)])
+                                   (booster-set-param! two 'num_class 2)
+                                   two)
+                                 1
+                                 data)
+       #rx"does not match"]
+      [(predict model data #:output 'approx-interactions) #rx"predict: contract violation"]))
+
+  (test-case "calls that are errors since 0.4, and what works instead"
+    (call-with-xgboost-eval
+     (lambda (ev)
+       (prepare ev)
+       (for ([entry (in-list errors-since-0.4)])
+         (match-define (list form message) entry)
+         (check-exn message (lambda () (ev form)) (format "~s" form)))
+       (ev '(define classes (dmatrix rows #:labels '(0 1 2 1))))
+       (ev '(define softprob (train classes #:rounds 0)))
+       (ev '(booster-set-param! softprob 'num_class 3))
+       (ev '(booster-set-param! softprob 'objective "multi:softprob"))
+       (ev '(booster-update-one-iter! softprob 0 classes))
+       (check-equal? (ev '(map length (predict softprob classes))) '(3 3 3 3))))))

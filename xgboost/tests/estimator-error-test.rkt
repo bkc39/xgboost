@@ -282,7 +282,7 @@
                (lambda ()
                  (xgb-regressor-fit rows ys #:eval-metric "nothing"
                                     #:eval-set (list (cons rows ys)))))
-    (check-exn #rx"^booster->xgb-regressor-result: "
+    (check-exn #rx"^booster->xgb-regressor-result: the model is not trained"
                (lambda () (booster->xgb-regressor-result (booster)))))
 
   (define regressor (xgb-regressor-fit rows ys #:params quiet))

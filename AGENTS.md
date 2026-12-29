@@ -233,8 +233,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   when the manual is built, in the evaluator of `scribblings/utils.rkt`: it starts
   empty, so a chapter shows every `require`, and in a new directory. A native library
   is therefore needed to build the manual. `tests/guide-test.rkt` checks what a chapter
-  says of its results, `tests/changes-test.rkt` the names, calls and errors of "Changes
-  since 0.3", and `tests/docs-tags-test.rkt` that no tag is lost.
+  says of its results, `tests/changes-test.rkt` the names, calls and errors of its
+  "Changes since" chapters, and `tests/docs-tags-test.rkt` that no tag is lost.
 
 Every new public API or user-visible feature should include an
 example-backed E2E test in the same change set unless that is impractical.
@@ -287,10 +287,14 @@ dependency, and load `$XGBOOST_NATIVE_LIB_PATH`. `scripts/release/build.rkt`
 makes the real ones:
 
 - XGBoost is not compiled. `scripts/release/pins.rktd` pins upstream's PyPI
-  wheels (CPU, manylinux2014 and macOS 12), the sdist whose headers the shim is
-  built against, and conda-forge's `libomp` for macOS and `libstdc++` for Linux,
-  each by url, sha256 and size. Their files are packaged byte for byte, in the
-  layout their rpaths expect; only `libstdc++` is stripped.
+  wheels (CPU, manylinux_2_28 and macOS 12), the sdist whose headers the shim is
+  built against, and conda-forge's `libstdc++` for Linux, each by url, sha256 and
+  size. Their files are packaged byte for byte, in the layout their rpaths expect;
+  only `libstdc++` is stripped. `libxgboost` gets the name of its soname, which has
+  XGBoost's major version: `libxgboost.so.3`, `libxgboost.3.dylib`. The macOS one
+  does without OpenMP: it uses a thread pool of upstream's own.
+- Linux needs glibc 2.28, the floor of upstream's wheels and just what the images of
+  the package server have.
 - `native-libs/fallback/libstdc++.so.6` is loaded only where the loader finds no
   other, as in a Racket from Nix. Keep it at least as new as any the wheels need:
   once loaded it serves every library in the process. `test-install.sh` loads it in
@@ -304,8 +308,7 @@ makes the real ones:
   for the record: nothing reads it, as `raco pkg` checks the zip's checksum.
 
 To move to another XGBoost, change every pin together, `cuda-wheel.rktd` too, and
-the `xgboost` that `flake.lock` gives the dev shell; then run
-`nix run .#python-fixtures`.
+`nix/xgboost.nix`, which the dev shell has; then run `nix run .#python-fixtures`.
 
 ### The ABI version
 

@@ -33,6 +33,24 @@ int xgb_booster_set_param(xgb_booster_t handle, const char* key,
   }
 }
 
+int xgb_booster_set_params(xgb_booster_t handle, const char* params) {
+  if (!handle || !params) {
+    xgbcompat::g_last_error = "xgb_booster_set_params: invalid argument";
+    return 1;
+  }
+  try {
+    xgbcompat::check(
+        XGBoosterSetParams(static_cast<BoosterHandle>(handle), params),
+        "XGBoosterSetParams");
+    return 0;
+  } catch (const std::exception&) {
+    return 1;
+  } catch (...) {
+    xgbcompat::g_last_error = "xgb_booster_set_params: unknown exception";
+    return 1;
+  }
+}
+
 int xgb_booster_update_one_iter(xgb_booster_t handle, int iter,
                                 xgb_dmatrix_t dtrain) {
   if (!handle || !dtrain) {

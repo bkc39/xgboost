@@ -18,7 +18,7 @@ saves it.
 
 @commandline{raco pkg install xgboost}
 
-This also installs the XGBoost library, for Linux on x86_64 and aarch64 with glibc 2.17
+This also installs the XGBoost library, for Linux on x86_64 and aarch64 with glibc 2.28
 or later, and for macOS 12 or later on Apple silicon. To train on an NVIDIA GPU, see
 @secref["gpu-training"].
 

@@ -31,8 +31,7 @@
     '((1.0 2.0 0.5) (2.0 1.0 1.5) (3.0 +nan.0 0.0) (0.5 3.0 2.0)
       (4.0 2.0 1.0) (1.5 1.5 +nan.0) (2.5 3.5 1.5) (0.0 1.0 0.0)))
   (define ys '(3.5 3.5 6.5 2.0 9.0 4.0 7.0 1.0))
-  (define outputs
-    '(value margin contribs approx-contribs interactions approx-interactions leaf))
+  (define outputs '(value margin contribs approx-contribs interactions leaf))
 
   (define (fit X
                #:ncol [ncol #f]

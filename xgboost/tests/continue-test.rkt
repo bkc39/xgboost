@@ -154,13 +154,13 @@
     (check-equal? (booster-feature-names from-bytes) '("a" "b"))
     (check-equal? (booster-boosted-rounds from-bytes) 3))
 
-  (test-case "a snapshot trains on as the first booster would, unless rows are sampled"
+  (test-case "a snapshot trains on as the first booster would, with the rows that it samples"
     (define (in-one-or-two-parts params)
       (define restored (~> (fit #:rounds 3 #:params params) booster->bytes bytes->booster))
       (map (lambda (model) (predict model deval))
            (list (fit #:rounds 6 #:params params) (fit #:rounds 3 #:from restored #:params '()))))
-    (check-true (apply equal? (in-one-or-two-parts params)))
-    (check-false (apply equal? (in-one-or-two-parts (dict-set params 'subsample 0.5)))))
+    (for ([params (in-list (list params (dict-set params 'subsample 0.5)))])
+      (check-true (apply equal? (in-one-or-two-parts params)))))
 
   (test-case "a gblinear model continues, and 'best is its last round only"
     (define linear '((booster . "gblinear") (updater . "coord_descent") (verbosity . 0)))

@@ -75,7 +75,7 @@ These names differ:
 @section[#:tag '("parameters" "The___params_bundle" "Keyword_conveniences")]{Parameters}
 
 The usual parameters are keywords. @racket[#:params] takes any
-@hyperlink["https://xgboost.readthedocs.io/en/release_3.0.0/parameter.html"]{parameter of
+@hyperlink["https://xgboost.readthedocs.io/en/release_3.5.0/parameter.html"]{parameter of
 XGBoost}, in a hash or an association list. A symbol may have hyphens for underscores:
 
 @examples[#:eval ev #:label #f

@@ -17,4 +17,5 @@ The chapters follow a model from its data to its use. Most of their data is from
 @include-section["guide/prediction.scrbl"]
 @include-section["guide/models.scrbl"]
 @include-section["guide/config.scrbl"]
+@include-section["guide/changes-0.4.scrbl"]
 @include-section["guide/changes.scrbl"]

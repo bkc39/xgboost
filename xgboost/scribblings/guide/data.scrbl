@@ -147,10 +147,11 @@ have is an error, or a missing value if you say so:
 (xgb-classifier-predict survival guest #:unseen-category 'missing)
 ]
 
-The parameters @tt{max_cat_to_onehot} and @tt{max_cat_threshold} say how a split divides the
-categories. The tree method must be @racket["hist"], which is the default, or
-@racket["approx"]. See @secref["reference-categories"] for the order of the categories,
-and for data that has codes.
+A split takes one category from the others. With the parameter @tt{max_cat_to_onehot}, a
+feature that has at least so many categories is split into two groups of them;
+@tt{max_cat_threshold} limits how many are considered. The tree method must be
+@racket["hist"], which is the default, or @racket["approx"]. See
+@secref["reference-categories"] for the order of the categories, and for data that has codes.
 
 @section[#:tag '("guide-row-values" "ex-dmatrix-metadata")]{Labels, weights and other values}
 
@@ -217,7 +218,13 @@ with three missing cells:
 @section[#:tag '("guide-files" "Loading_from_a_file")]{Files}
 
 @racket[uri->dmatrix] reads a file in XGBoost's text formats, @racket["libsvm"] and
-@racket["csv"]. This one has the ozone, the wind and the temperature of two days:
+@racket["csv"]. They are deprecated, and XGBoost says so unless its messages are off. This
+file has the ozone, the wind and the temperature of two days:
+
+@examples[#:hidden #:eval ev
+(define settings (xgboost-global-config))
+(xgboost-set-global-config! "{\"verbosity\": 0}")
+]
 
 @examples[#:eval ev #:label #f
 (call-with-output-file "days.libsvm"
@@ -227,6 +234,10 @@ with three missing cells:
 (define from-file (uri->dmatrix "days.libsvm" #:format "libsvm"))
 (dmatrix->list from-file)
 (dmatrix-label from-file)
+]
+
+@examples[#:hidden #:eval ev
+(xgboost-set-global-config! settings)
 ]
 
 @racket[dmatrix-save-binary!] writes a DMatrix with its labels in XGBoost's binary format,

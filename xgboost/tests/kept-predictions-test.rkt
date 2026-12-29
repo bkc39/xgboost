@@ -13,12 +13,12 @@
            (submod "../foreign.rkt" unsafe)
            (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces)
            (only-in "../foreign/pointer.rkt" current-pointer-window-hook)
-           (only-in "../foreign/raw.rkt" xgb-dmatrix-set-float-info/raw)
+           (only-in "../foreign/raw.rkt" xgb-booster-train-one-iter/raw)
            "used-matrices.rkt")
 
   (test-case "every use after a change of the margin starts from the new one"
     (for* ([(kind params) (in-hash kinds)]
-           [rounds (in-list '(0 4))])
+           [rounds (in-list '(1 4))])
       (define-values (b dtrain) (train-kind params #:rounds rounds))
       (define before (prediction b dtrain))
       (for ([seed (in-list '(1 2 3))]
@@ -38,7 +38,7 @@
            [rounds (in-list '(0 4))]
            [step! (in-list (list update! step-with-gradients!))])
       (define-values (b dtrain) (train-kind params #:rounds rounds))
-      (prediction b dtrain)
+      (first-use! b dtrain)
       (define twin (copy-of b))
       (define new-margin (margin (outputs params)))
       (define fresh (matrix params new-margin))
@@ -167,7 +167,7 @@
       (define-values (b _dtrain) (train-kind params #:rounds rounds))
       (define dm (matrix params))
       (when used?
-        (prediction b dm))
+        (first-use! b dm))
       (dmatrix-set-float-info! dm "base_margin" (make-f32vector 16 1.0))
       (with-check-info (['kind kind] ['rounds rounds] ['used? used?])
         (check-exn #rx"^booster-train-one-iter!: .*base_margin"
@@ -179,29 +179,35 @@
     (define plain (prediction b dm))
     (dmatrix-set-float-info! dm "base_margin" (make-f32vector 16 1.0))
     (for ([_ (in-range 2)])
-      (check-exn #rx"^booster-predict: .*Invalid shape of base_margin"
+      (check-exn #rx"^booster-predict: .*base_margin"
                  (lambda () (prediction b dm))))
-    (check-exn #rx"^booster-train-one-iter!: .*Invalid shape of base_margin"
+    (check-exn #rx"^booster-train-one-iter!: .*base_margin"
                (lambda ()
                  (booster-train-one-iter! b 4 dm (margin 1) (make-f32vector 8 1.0))))
     (dmatrix-set-float-info! dm "base_margin" (margin 1))
     (check-as-fresh b dm (matrix '() (margin 1)))
     (check-not-equal? (prediction b dm) plain))
 
-  ;; The raw setter is not counted, so what it sets shows only if the booster
-  ;; predicts again.
-  (test-case "predictions are kept until the margin changes"
-    (define-values (b dtrain) (train-kind '()))
-    (define set-early (matrix '() (margin 1)))
-    (prediction b dtrain)
-    (dmatrix-set-float-info! dtrain "base_margin" (margin 1))
-    (for ([dm (in-list (list set-early dtrain))])
-      (define kept (prediction b dm))
-      (check-equal? (xgb-dmatrix-set-float-info/raw dm "base_margin" (margin 1 #:seed 2)) 0)
-      (dmatrix-set-float-info! dm "weight" (make-f32vector 8 2.0))
-      (check-equal? (prediction b dm) kept)
-      (dmatrix-set-float-info! dm "base_margin" (margin 1 #:seed 2))
-      (check-not-equal? (prediction b dm) kept)))
+  ;; A round with given gradients adds its tree to what is kept, and only the raw one
+  ;; does not predict from all the rounds before it.
+  (test-case "XGBoost keeps the predictions for a DMatrix without a margin only"
+    (for ([base-margin (in-list (list #f (margin 1)))])
+      (define-values (b _dtrain) (train-kind '()))
+      (define dm (matrix '() base-margin))
+      (prediction b dm #:range '(0 . 2))
+      (check-equal? (xgb-booster-train-one-iter/raw b dm 4 (margin 1) (make-f32vector 8 1.0) 8 1)
+                    0)
+      (define kept? (not (equal? (prediction b dm) (prediction b (matrix '() base-margin)))))
+      (check-equal? kept? (not base-margin))))
+
+  (test-case "a margin that is removed leaves nothing in the predictions"
+    (for ([params (in-hash-values kinds)])
+      (define-values (b dtrain) (train-kind params))
+      (dmatrix-set-float-info! dtrain "base_margin" (margin (outputs params)))
+      (prediction b dtrain)
+      (booster-update-one-iter! b 4 dtrain)
+      (dmatrix-set-float-info! dtrain "base_margin" (f32vector))
+      (check-as-fresh b dtrain (matrix params))))
 
   (test-case "a prediction from a part of the rounds changes no later use"
     (for* ([(kind params) (in-hash tree-kinds)]

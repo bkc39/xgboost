@@ -100,12 +100,11 @@
       (define dm (dmatrix-create-from-mat cells nrow 2))
       (dmatrix-set-float-info! dm "label" labels)
       (define b (booster-create (list dm)))
-      (for ([param (in-list `(("max_depth" "4") ("nthread" "2") ("verbosity" "0")
-                              ("num_class" ,(number->string (if (= outputs 1) 0 outputs)))
-                              ("objective" ,(if (= outputs 1)
-                                                "reg:squarederror"
-                                                "multi:softprob"))))])
-        (apply booster-set-param! b param))
+      (booster-set-params!
+       b
+       `(("max_depth" . "4") ("nthread" . "2") ("verbosity" . "0")
+         ("num_class" . ,(number->string (if (= outputs 1) 0 outputs)))
+         ("objective" . ,(if (= outputs 1) "reg:squarederror" "multi:softprob"))))
       (booster-update-one-iter! b 0 dm)
       (values b dm))
     (define-values (b _dm) (make-booster))

@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; Queries that XGBoost 3.0.5 takes and cannot train on.
+;; Queries that XGBoost takes and cannot train on.
 
 (require (only-in ffi/vector f32vector-length u32vector-length u32vector-ref)
          (only-in "../foreign.rkt" dmatrix-get-float-info dmatrix-get-uint-info dmatrix-rows)

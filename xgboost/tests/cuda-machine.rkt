@@ -50,7 +50,7 @@
                                    (regexp-replace* #rx#"xx/evil" (file->bytes file) #"../evil"))))
 
 (define (fixture-wheel url)
-  (cuda-wheel "3.0.5"
+  (cuda-wheel "3.5.0"
               url
               (sha256 wheel-bytes)
               (bytes-length wheel-bytes)
@@ -120,7 +120,7 @@
                            #:respond [respond (answer wheel-bytes)]
                            #:probe [probe (lambda () '(driver 13020 1))]
                            #:environment [environment '()]
-                           #:xgboost-version [xgboost-version "3.0.5"])
+                           #:xgboost-version [xgboost-version "3.5.0"])
   (define environment-variables (environment-variables-copy (current-environment-variables)))
   (for ([name (in-list '(#"PLT_PKG_BUILD_SERVICE" #"NIX_BUILD_TOP"
                                                   #"IN_NIX_SHELL"

@@ -17,13 +17,10 @@ const std::vector<Kind> kKinds = {
     {"gbtree", 1, 4, {{"tree_method", "exact"}}},
     {"gbtree", 1, 4, {{"tree_method", "approx"}}},
     {"gbtree", 1, 4, {{"num_parallel_tree", "2"}, {"subsample", "0.7"}}},
-    {"gbtree", 1, 0, {{"base_score", "0.25"}}},
     {"gbtree", 3, 4},
     {"gbtree", 3, 4, {{"multi_strategy", "multi_output_tree"}}},
     {"dart", 1, 4, kDropTrees},
-    {"dart", 1, 0, {{"base_score", "0.25"}}},
-    {"gblinear", 1, 4},
-    {"gblinear", 1, 0, {{"base_score", "0.25"}}}};
+    {"gblinear", 1, 4}};
 
 void set_margin(xgb_dmatrix_t dmat, const std::vector<float>& margin,
                 std::uint64_t rows) {
@@ -88,6 +85,41 @@ TEST(XgbBoosterTest, GivenGradientsTrainAfterARefresh) {
   }
 }
 
+TEST(XgbBoosterTest, RefreshLeavesAModelThatHasYetToBeInitialized) {
+  for (const std::string booster : {"gbtree", "dart", "gblinear"}) {
+    const Model m(Kind{booster, 1, 0});
+    EXPECT_EQ(xgb_booster_refresh_predictions(m.booster, m.dtrain), 0)
+        << xgb_last_error();
+    EXPECT_EQ(predict(m, XGB_OUTPUT_VALUE).rc, 1);
+  }
+}
+
+// The first round adds its tree to the predictions that are kept.
+TEST(XgbBoosterTest, RefreshForgetsAMarginThatWentBeforeTheFirstRound) {
+  const Model m(Kind{"gbtree", 1, 0});
+  set_margin(m.dtrain, m.margin, m.fixture.nrow);
+  EXPECT_EQ(predicted(1000,
+                      [&](auto... out) {
+                        return xgb_booster_predict(m.booster, XGB_OUTPUT_MARGIN,
+                                                   0, 0, m.dtrain, 1, out...);
+                      })
+                .values,
+            m.margin);
+  ASSERT_EQ(xgb_dmatrix_set_float_info(m.dtrain, "base_margin", nullptr, 0), 0)
+      << xgb_last_error();
+  ASSERT_EQ(xgb_booster_refresh_predictions(m.booster, m.dtrain), 0)
+      << xgb_last_error();
+  const std::vector<float> hess(m.margin.size(), 1.0f);
+  ASSERT_EQ(xgb_booster_train_one_iter(m.booster, m.dtrain, 0, m.margin.data(),
+                                       hess.data(), m.fixture.nrow, 1),
+            0)
+      << xgb_last_error();
+  xgb_dmatrix_t fresh = make_train_matrix(m.fixture);
+  EXPECT_EQ(predict(m, XGB_OUTPUT_MARGIN).values,
+            predict(m, XGB_OUTPUT_MARGIN, {}, 1000, fresh).values);
+  xgb_dmatrix_free(fresh);
+}
+
 TEST(XgbBoosterTest, RefreshReportsItsErrors) {
   const Model m(1);
   for (const auto& [booster, dmat] :
@@ -98,7 +130,7 @@ TEST(XgbBoosterTest, RefreshReportsItsErrors) {
   }
   set_margin(m.dtrain, std::vector<float>(16, 1.0f), 8);
   EXPECT_EQ(xgb_booster_refresh_predictions(m.booster, m.dtrain), 1);
-  EXPECT_NE(std::string(xgb_last_error()).find("Invalid shape of base_margin"),
+  EXPECT_NE(std::string(xgb_last_error()).find("base_margin_.Shape(1)"),
             std::string::npos)
       << xgb_last_error();
 }

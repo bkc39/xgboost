@@ -61,7 +61,7 @@
           (dmatrix-impl-categories dm)
           '()))
 
-;; XGBoost 3.0 does not keep categories, so a model has them in an attribute:
+;; XGBoost gets codes only, so a model has the categories in an attribute:
 ;; {"categories":[[0,["Brown","Polar"]],[2,[10,20]]],"version":1}
 (define categories-attribute "xgboost-rkt:categories")
 

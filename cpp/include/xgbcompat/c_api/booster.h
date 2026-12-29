@@ -40,6 +40,12 @@ int xgb_booster_num_feature(xgb_booster_t handle, uint64_t* out_features);
 int xgb_booster_set_param(xgb_booster_t handle, const char* key,
                           const char* value);
 
+/* Sets every parameter of the JSON object {"params": [[name, value], ...]},
+ * where both are strings, at once.  XGBoost checks an objective with each call,
+ * so "multi:softprob" is an error in a call of its own, without its
+ * "num_class". */
+int xgb_booster_set_params(xgb_booster_t handle, const char* params);
+
 /* Run one boosting round on `dtrain` at iteration `iter`. */
 int xgb_booster_update_one_iter(xgb_booster_t handle, int iter,
                                 xgb_dmatrix_t dtrain);
@@ -53,14 +59,14 @@ int xgb_booster_train_one_iter(xgb_booster_t handle, xgb_dmatrix_t dtrain,
 /* The most dimensions that a prediction has. */
 #define XGB_MAX_PREDICTION_DIM 4
 
-/* What a prediction holds, with XGBoost's numbers. */
+/* What a prediction holds, with XGBoost's numbers.  5 was approximate
+ * interactions, which XGBoost no longer computes. */
 enum {
   XGB_OUTPUT_VALUE = 0,
   XGB_OUTPUT_MARGIN = 1,
   XGB_OUTPUT_CONTRIBS = 2,
   XGB_OUTPUT_APPROX_CONTRIBS = 3,
   XGB_OUTPUT_INTERACTIONS = 4,
-  XGB_OUTPUT_APPROX_INTERACTIONS = 5,
   XGB_OUTPUT_LEAF = 6
 };
 
@@ -71,7 +77,8 @@ enum {
  * number of boosted rounds.  A range without rounds is an error, except 0 to 0,
  * and so is one past the last round.  Only values and margins take a begin
  * other than 0, and a gblinear booster takes all its rounds only.  `training`
- * other than 0 drops trees of a dart booster, as in training.
+ * other than 0 drops trees of a dart booster, as in training, and starts a
+ * model without rounds, which XGBoost refuses to predict with otherwise.
  *
  * `buffer_capacity` is the number of floats available in `out_buffer`; pass
  * 0 / NULL to size-probe.  `out_shape` has room for XGB_MAX_PREDICTION_DIM
@@ -108,10 +115,7 @@ int xgb_booster_refresh_predictions(xgb_booster_t handle, xgb_dmatrix_t dmat);
  * interfaces, one per column.  A value equal to `missing`, or NaN, is missing.
  *
  * `base_margin` is NULL, with `n_base_margin` 0, or row-major, with a multiple
- * of `nrow` floats: one per row and output of the model.  XGBoost adds it once
- * per tree of a dart booster, so that is an error, as is a dart booster without
- * rounds, for which XGBoost returns its previous prediction.  Both work with a
- * DMatrix.
+ * of `nrow` floats: one per row and output of the model.
  *
  * Apple's arm64 packs an int on the stack, so ints are among the first eight
  * arguments. */

@@ -3,11 +3,11 @@
 let
   pins = builtins.readFile ../scripts/release/pins.rktd;
   wheel = builtins.match
-    ".*[(]url \"([^\"]+-manylinux2014_x86_64[.]whl)\"[)][[:space:]]+[(]sha256 \"([0-9a-f]+)\"[)].*"
+    ".*[(]url \"([^\"]+-manylinux_2_28_x86_64[.]whl)\"[)][[:space:]]+[(]sha256 \"([0-9a-f]+)\"[)].*"
     pins;
 in
 python3Packages.buildPythonPackage {
-  pname = "xgboost";
+  pname = "xgboost-cpu";
   version = builtins.head (builtins.match "[(][(]version \"([^\"]+)\"[)].*" pins);
   format = "wheel";
   src = fetchurl {
@@ -17,6 +17,5 @@ python3Packages.buildPythonPackage {
   nativeBuildInputs = [ autoPatchelfHook ];
   buildInputs = [ stdenv.cc.cc.lib ];
   dependencies = [ python3Packages.numpy python3Packages.scipy ];
-  pythonRemoveDeps = [ "nvidia-nccl-cu12" ];
   pythonImportsCheck = [ "xgboost" ];
 }

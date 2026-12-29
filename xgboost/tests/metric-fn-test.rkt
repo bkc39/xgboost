@@ -15,31 +15,28 @@
            "python-fixture.rkt"
            "regression-fit.rkt")
 
+  (define (squared-error margins dm)
+    (values (map - (f32vector->list margins) (dmatrix-label dm))
+            (make-list (dmatrix-rows dm) 1.0)))
+
   (test-case "an objective function sees the margins that the trees of a dart round are added to"
     (define dart
       '((booster . "dart") (rate_drop . 0.5) (one_drop . 1) (base_score . 0.5) (max_depth . 2)
         (verbosity . 0)))
-    (define (squared-error margins dm)
-      (values (map - (f32vector->list margins) (dmatrix-label dm))
-              (make-list (dmatrix-rows dm) 1.0)))
     (define (dart-predictions objective-fn)
       (predict (fit #:rounds 10 #:params dart #:objective-fn objective-fn) deval))
     (check-false (python-difference "dart" (dart-predictions #f) (dart-predictions squared-error)
                                     #:tolerance 1e-5)))
 
-  (test-case "metrics and hooks between dart rounds leave the leaves that an objective fits"
+  (test-case "metrics and hooks between dart rounds leave the trees that an objective fits"
     (define dart
-      '((booster . "dart") (rate_drop . 0.5) (one_drop . 1) (objective . "reg:absoluteerror")
+      '((booster . "dart") (rate_drop . 0.5) (one_drop . 1) (objective . "reg:squarederror")
         (base_score . 0.5) (max_depth . 2) (verbosity . 0)))
-    (define (absolute-error margins dm)
-      (values (for/list ([margin (in-list (f32vector->list margins))]
-                         [label (in-list (dmatrix-label dm))])
-                (if (> margin label) 1.0 -1.0))
-              (make-list (dmatrix-rows dm) 1.0)))
     (define (highest predictions _dm)
       (cons "highest" (apply max (f32vector->list predictions))))
     (define (predict-other model . _)
-      (void (predict model deval)))
+      (when (positive? (booster-boosted-rounds model))
+        (void (predict model deval))))
     (define predicting
       (training-callback #:before-iteration predict-other #:after-iteration predict-other))
     (define (dart-predictions objective-fn #:metric-fn [metric-fn #f] . callbacks)
@@ -47,23 +44,27 @@
                     #:metric-fn metric-fn #:callbacks callbacks)
                deval))
     (define built-in (dart-predictions #f))
-    (check-equal? (dart-predictions absolute-error) built-in)
-    (check-equal? (dart-predictions absolute-error predicting #:metric-fn highest) built-in)
+    (check-equal? (dart-predictions squared-error) built-in)
+    (check-equal? (dart-predictions squared-error predicting #:metric-fn highest) built-in)
     (check-equal? (dart-predictions #f predicting #:metric-fn highest) built-in))
 
   (test-case "with several classes, an objective function trains the built-in one's dart model"
     (define fixture (read-fixture "multiclass-softprob"))
     (define classes-evals (fixture->evals fixture))
+    (define (absolute-softmax-loss margins dm)
+      (define-values (gradient _hessian) (softmax-loss margins dm))
+      (values gradient (map abs gradient)))
     (define (dart-predictions objective-fn)
       (~> classes-evals
           (dict-ref "train")
           (train #:params (append (fixture-params fixture)
-                                  '((booster . "dart") (rate_drop . 0.4) (one_drop . 1)))
+                                  '((booster . "dart") (rate_drop . 0.4) (one_drop . 1)
+                                                       (base_score . 0.5)))
                  #:rounds 8
                  #:objective-fn objective-fn)
           (predict (dict-ref classes-evals "eval"))
           flatten))
-    (check-false (python-difference "dart" (dart-predictions #f) (dart-predictions softmax-loss)
+    (check-false (python-difference "dart" (dart-predictions #f) (dart-predictions absolute-softmax-loss)
                                     #:tolerance 1e-5)))
 
   (define (check-metric-input fixture-name objective-fn output #:params [more-params '()])

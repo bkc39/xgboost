@@ -1,5 +1,5 @@
 ((case "regressor-linear")
- (xgboost "3.0.5")
+ (xgboost "3.5.0")
  (estimator "XGBRegressor")
  (params ("n_estimators" 200) ("booster" "gblinear") ("early_stopping_rounds" 2) ("n_jobs" 1))
  (sent ("objective" "reg:squarederror") ("booster" "gblinear") ("n_jobs" 1))

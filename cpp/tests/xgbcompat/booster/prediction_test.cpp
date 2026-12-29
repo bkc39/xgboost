@@ -57,7 +57,6 @@ TEST(XgbBoosterTest, PredictReportsTheShapeOfEveryOutput) {
       {XGB_OUTPUT_CONTRIBS, {8, 4}, {8, 3, 4}},
       {XGB_OUTPUT_APPROX_CONTRIBS, {8, 4}, {8, 3, 4}},
       {XGB_OUTPUT_INTERACTIONS, {8, 4, 4}, {8, 3, 4, 4}},
-      {XGB_OUTPUT_APPROX_INTERACTIONS, {8, 4, 4}, {8, 3, 4, 4}},
       {XGB_OUTPUT_LEAF, {8, 2}, {8, 6}}};
   for (const std::uint64_t outputs : {1u, 3u}) {
     const Model m(outputs);
@@ -104,7 +103,7 @@ TEST(XgbBoosterTest, PredictRefusesInvalidArguments) {
             1);
   EXPECT_STREQ(xgb_last_error(),
                "xgb_booster_predict_from_columnar: invalid argument");
-  for (const int output : {-1, 7}) {
+  for (const int output : {-1, 5, 7}) {
     EXPECT_EQ(predict(m, output).rc, 1);
     EXPECT_EQ(xgb_last_error(),
               "invalid argument: there is no output " + std::to_string(output));

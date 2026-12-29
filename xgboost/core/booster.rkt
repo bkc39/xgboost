@@ -5,6 +5,7 @@
 ;; model dumps, and feature importance scores.
 
 (require (only-in json read-json string->jsexpr)
+         (only-in racket/dict in-dict)
          (only-in racket/match match)
          (only-in racket/math infinite? nan?)
          (only-in racket/string string-replace)
@@ -15,12 +16,14 @@
                                booster-feature-score
                                booster-num-feature
                                booster-save-json-config
-                               booster-set-param!))
+                               booster-set-param!
+                               booster-set-params!))
          (prefix-in foreign:
                     (only-in "../foreign/booster/core.rkt"
                              booster-boosted-rounds
                              booster-num-feature
-                             booster-set-param!))
+                             booster-set-param!
+                             booster-set-params!))
          (only-in "../foreign/booster/inspect.rkt" string->score)
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-feature-score))
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
@@ -31,6 +34,7 @@
          booster-reset!
          booster-slice
          booster-set-param!
+         booster-set-params!
          booster-set-attr!
          booster-attr
          booster-attr-names
@@ -56,10 +60,18 @@
          booster-config
          booster-set-config!
          booster-dump
-         booster-feature-score)
+         booster-feature-score
+         trained-num-feature)
 
 (define (booster-num-feature b #:who [who 'booster-num-feature])
   (foreign:booster-num-feature b #:who who))
+
+;; XGBoost gives a model its features in the first round.
+(define (trained-num-feature b #:who who)
+  (define features (booster-num-feature b #:who who))
+  (when (zero? features)
+    (raise-arguments-error who "the model is not trained" "model" b))
+  features)
 
 (define (booster-boosted-rounds b #:who [who 'booster-boosted-rounds])
   (foreign:booster-boosted-rounds b #:who who))
@@ -104,6 +116,13 @@
                               (param-key->string key)
                               (param-value->string value)
                               #:who who))
+
+;; `params` is a dictionary, which may have a key twice.
+(define (booster-set-params! b params #:who [who 'booster-set-params!])
+  (foreign:booster-set-params! b
+                               (for/list ([(key value) (in-dict params)])
+                                 (cons (param-key->string key) (param-value->string value)))
+                               #:who who))
 
 (define (booster-set-attr! b key value)
   (foreign:booster-set-attr! b key value))
@@ -178,7 +197,7 @@
 (define (gradient-booster config)
   (hash-ref (learner config) 'gradient_booster))
 
-;; "gbtree", "dart" or "gblinear".
+;; "gbtree", which "dart" is too, or "gblinear".
 (define (booster-kind b #:who who)
   (~> b (booster-config #:who who) gradient-booster (hash-ref 'name)))
 
