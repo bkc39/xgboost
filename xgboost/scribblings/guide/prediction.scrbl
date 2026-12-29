@@ -97,6 +97,63 @@ end what the model gives before it sees any of them. They sum to the raw score:
 faster approximation of the first. @racket['leaf] is the leaf of
 each tree in which the row ends. @racket[predict] in the reference has the shape of each.
 
+@section[#:tag "ranges"]{A range for each prediction}
+
+One number does not say how sure a model is. @racket["reg:normal"] gives two for each row:
+the mean, and the logarithm of the variance. A normal distribution has 95% of its values
+within 1.96 standard deviations of the mean, so they make a range. This model of the
+@racket['diabetes] table, which @secref["choosing"] describes, keeps every fourth patient
+to test it:
+
+@examples[#:eval ev #:label #f
+(require racket/match)
+
+(define patients (dmatrix (load-dataset-table 'diabetes) #:labels "response"))
+(define-values (test-rows training-rows)
+  (partition (lambda (row) (zero? (modulo row 4))) (range (dmatrix-rows patients))))
+(define test (dmatrix-slice patients test-rows))
+(define normal
+  (train (dmatrix-slice patients training-rows)
+         #:objective "reg:normal"
+         #:rounds 50
+         #:max-depth 2
+         #:eta 0.1))
+
+(define ranges
+  (for/list ([row (in-list (predict normal test))])
+    (match-define (list mean log-variance) row)
+    (define half (* 1.96 (exp (/ log-variance 2))))
+    (list (- mean half) (+ mean half))))
+(first ranges)
+]
+
+The 95% are the model's claim. Measure the share on rows that it has not seen:
+
+@examples[#:eval ev #:label #f
+(define inside
+  (count (match-lambda** [((list low high) response) (<= low response high)])
+         ranges
+         (dmatrix-label test)))
+(/ inside (length ranges) 1.0)
+]
+
+105 of the 111 are inside, or 95%. A model that follows the training rows too closely claims
+too much: with 100 rounds of depth 3 it is 88%. For another share, or if the errors are not
+normal, train the quantiles themselves, as @secref["ex-quantile-regression"] does.
+@racket["reg:expectileerror"] gives expectiles, which are to the mean what quantiles are to
+the median. They never cross in a row:
+
+@examples[#:eval ev #:label #f
+(define expectiles
+  (train (dmatrix-slice patients training-rows)
+         #:objective "reg:expectileerror"
+         #:params '((expectile_alpha 0.1 0.5 0.9))
+         #:rounds 50
+         #:max-depth 2
+         #:eta 0.1))
+(first (predict expectiles test))
+]
+
 @section[#:tag "rounds"]{Rounds and starting scores}
 
 @racket[#:iteration-range] is a pair of the first round to use and the one after the last.

@@ -28,6 +28,7 @@
          hook/c
          metric-fn/c
          needs-evals
+         param-value/c
          params-problem
          params/c
          rates/c
@@ -129,13 +130,18 @@
   (flat-named-contract 'eval-history/c
                        (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
 
+;; A list of one is the slip (list key value) for (cons key value).
+(define param-value/c
+  (flat-named-contract
+   'param-value/c
+   (or/c string? symbol? keyword? real? boolean? (cons/c real? (non-empty-listof real?)))))
+
 (define (param-problem entry)
   (match entry
-    [(cons (or (? string?) (? symbol?) (? keyword?))
-           (or (? string?) (? symbol?) (? keyword?) (? real?) (? boolean?)))
-     #f]
+    [(cons (or (? string?) (? symbol?) (? keyword?)) (? param-value/c)) #f]
     [(list key value) (~a (~s entry) " is a list; write " (~s (cons key value)))]
-    [_ (~a (~s entry) " is not a name paired with a string, symbol, number or boolean")]))
+    [_ (~a (~s entry) " is not a name paired with a string, symbol, number, boolean or list of "
+           "two or more numbers")]))
 
 (define (params-problem params)
   (if (or (not params) (hash? params) (list? params))

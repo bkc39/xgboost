@@ -85,10 +85,13 @@ A hyperparameter that is @racket[#f] has XGBoost's default. @racket[device] is
 function has for it, with hyphens or underscores. A keyword wins over it, and it wins over
 the default of a keyword. A parameter that is there twice is an error, also by two names,
 such as @tt{eta} and @tt{learning_rate}. So is another argument of the fit, or of
-Python's classes, such as @tt{missing}.
+Python's classes, such as @tt{missing}. Its values are those of @racket[train].
 
 @racketblock[
-(xgb-regressor-fit X y #:max-depth 3 #:params '((max_leaves . 8) (grow_policy . "lossguide")))]}
+(xgb-regressor-fit X y #:max-depth 3 #:params '((max_leaves . 8) (grow_policy . "lossguide")))
+(xgb-regressor-fit X y
+                   #:objective "reg:expectileerror"
+                   #:params '((expectile_alpha 0.1 0.5 0.9)))]}
 
 @defproc[(xgb-classifier-fit [X data/c]
                              [y (or/c sequence? string? symbol?)]

@@ -367,7 +367,7 @@
    (->* (path-string?)
         (#:name checkpoint-name/c #:interval exact-positive-integer?)
         training-callback?)]
-  [booster-set-param! (-> booster? any/c any/c void?)]
+  [booster-set-param! (-> booster? any/c param-value/c void?)]
   [booster-update-one-iter! (-> booster? exact-integer? dmatrix? void?)]
   [booster-train-one-iter!
    (-> booster? exact-integer? dmatrix? numbers/c numbers/c void?)]

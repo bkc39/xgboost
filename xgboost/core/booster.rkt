@@ -6,9 +6,10 @@
 
 (require (only-in json read-json string->jsexpr)
          (only-in racket/dict in-dict)
+         (only-in racket/format ~a)
          (only-in racket/match match)
          (only-in racket/math infinite? nan?)
-         (only-in racket/string string-replace)
+         (only-in racket/string string-join string-replace)
          (only-in threading ~>)
          (prefix-in foreign:
                     (except-in "../foreign.rkt"
@@ -98,7 +99,17 @@
     [(real? v)
      (define x (real->double-flonum v))
      (if (infinite? x) (infinity->string x) (number->string x))]
+    [(and (list? v) (andmap real? v))
+     (~a "[" (string-join (map param-element->string v) ",") "]")]
     [else (format "~a" v)]))
+
+;; XGBoost reads a list as JSON, with its own names for what JSON does not have.
+(define (param-element->string x)
+  (match (param-value->string x)
+    ["inf" "Infinity"]
+    ["-inf" "-Infinity"]
+    ["+nan.0" "NaN"]
+    [text text]))
 
 ;; As Python and C++ print them.
 (define (infinity->string x)

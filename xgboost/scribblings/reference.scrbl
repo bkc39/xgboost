@@ -532,8 +532,10 @@ even with @racket[#:verbose-eval #f].
 
 @racket[params] is a hash, or an association list, where a parameter may be
 repeated. A name is a string, symbol or keyword; the last two have underscores for
-hyphens. A value is a string, symbol, keyword, real number or boolean; write a
-parameter that is a list as XGBoost's string.
+hyphens. A value is a string, symbol, keyword, real number, boolean, or a list of two or
+more real numbers, for @tt{expectile_alpha}, @tt{quantile_alpha} and @tt{base_score}:
+@racket['(expectile_alpha 0.1 0.9)] is @racket[(cons 'expectile_alpha '(0.1 0.9))]. Write
+any other list as XGBoost's string.
 
 @racketblock[
 (train dtrain
@@ -541,7 +543,38 @@ parameter that is a list as XGBoost's string.
                   (eval_metric . "rmse")
                   (eval_metric . "mae")
                   (monotone_constraints . "(1,0,-1)")
-                  (interaction_constraints . "[[0,1],[2]]")))]
+                  (interaction_constraints . "[[0,1],[2]]")))
+(train dtrain
+       #:objective "reg:expectileerror"
+       #:params '((expectile_alpha 0.1 0.5 0.9)))]
+
+Some objectives give each row several numbers, or have a metric of their own, which early
+stopping minimizes:
+
+@tabular[#:style 'boxed
+         #:column-properties '(left left left left)
+         #:row-properties '(bottom-border ())
+(list
+ (list "Objective" "Parameter" "Value for each row" "Metric")
+ (list @racket["reg:quantileerror"]
+       @elem{@tt{quantile_alpha}, required, increasing, in [0, 1]}
+       "a quantile for each"
+       @tt{quantile})
+ (list @racket["reg:expectileerror"]
+       @elem{@tt{expectile_alpha}, required, increasing, in [0, 1]}
+       @elem{an expectile for each, never crossing; @racket['margin] is before that step}
+       @tt{expectile})
+ (list @racket["reg:normal"]
+       "none"
+       "the mean and the logarithm of the variance"
+       @tt{normal-nloglik})
+ (list @racket["reg:squaredlog1perror"]
+       "none; labels > -1"
+       "one number for each label"
+       @tt{rmsle}))]
+
+The first three take one label for each row. A string of several alphas needs its brackets:
+@racket["0.1,0.5"] trains one output for the first, as in Python.
 
 Keyword conveniences such as @racket[#:objective] and @racket[#:max-depth] are
 merged after @racket[params], so they override entries with the same XGBoost
@@ -702,12 +735,17 @@ after it. The range must be of rounds that the model has. The result is independ
 evaluation history.
 }
 
-@defproc[(booster-set-param! [booster booster?] [key any/c] [value any/c])
+@defproc[(booster-set-param! [booster booster?]
+                             [key any/c]
+                             [value (or/c string? symbol? keyword? real? boolean?
+                                          (cons/c real? (non-empty-listof real?)))])
          void?]{
 Sets a single XGBoost parameter. Keys and values are coerced through the
 same rules as @racket[train]'s @racket[#:params]. XGBoost checks each parameter when it is
-set: set @tt{num_class} before an objective for classes, and @tt{quantile_alpha} before
-@racket["reg:quantileerror"]. The number of outputs cannot change after the first round.
+set: set @tt{num_class} before an objective for classes. Give
+@racket["reg:quantileerror"] and @racket["reg:expectileerror"] to @racket[train], with their
+alphas: XGBoost forgets the alphas that are set before the objective. The number of outputs
+cannot change after the first round.
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]
@@ -1080,8 +1118,8 @@ their shape.
 (predictions-shape (predict model X #:as 'predictions #:output 'contribs))]
 
 The shape is that of the array Python returns, for @math{n} rows, @math{F}
-features, @math{T} trees and @math{K} outputs, which are the classes, labels or
-quantiles of the model:
+features, @math{T} trees and @math{K} outputs, which are the classes, labels, quantiles or
+expectiles of the model, or the mean and the logarithm of the variance:
 
 @tabular[#:style 'boxed #:column-properties '(left left left) #:row-properties '(bottom-border ())
 (list

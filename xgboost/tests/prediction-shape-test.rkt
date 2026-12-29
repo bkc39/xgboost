@@ -70,7 +70,7 @@
       (check-= x y (* tolerance (max 1 (abs y))))))
 
   (test-case "every kind of model has a fixture of the XGBoost under test"
-    (check-equal? (length models) 10)
+    (check-equal? (length models) 13)
     (for-each-model
      (lambda (t)
        (check-equal? (fixture-value (trained-fixture t) 'xgboost) (xgboost-version)))))
@@ -258,6 +258,12 @@
       (~> learner (hash-ref 'learner_model_param) (hash-ref 'base_score) string->jsexpr))
     (match (dict-ref (fixture-ref (trained-fixture t) 'params) "objective")
       ['("binary:logistic") (for/list ([p (in-list scores)]) (log (/ p (- 1 p))))]
+      ['("reg:squaredlog1perror") (for/list ([score (in-list scores)]) (log (+ 1 score)))]
+      ;; The first, and what the logistic function's integral makes the step to each next one.
+      ['("reg:expectileerror")
+       (cons (car scores)
+             (for/list ([score (in-list scores)] [next (in-list (cdr scores))])
+               (log (- (exp (- next score 1e-6)) 1))))]
       [_ scores]))
 
   (test-case "two ranges that meet add up to the whole and a base score"

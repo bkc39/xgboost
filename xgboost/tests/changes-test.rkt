@@ -171,6 +171,8 @@
       [(model-bytes->booster (subbytes (booster->model-bytes model) 0 100)) #rx"damaged or cut off"]
       [(booster-set-param! (train data #:rounds 0) 'objective "multi:softprob") #rx"num_class"]
       [(booster-set-param! (train data #:rounds 0) 'objective "reg:quantileerror") #rx"quantile_alpha"]
+      [(booster-set-param! model 'expectile_alpha #(0.1 0.9)) #rx"param-value/c"]
+      [(booster-set-param! model 'expectile_alpha '(0.5)) #rx"param-value/c"]
       [(booster-update-one-iter! (let ([two (train data)])
                                    (booster-set-param! two 'num_class 2)
                                    two)
