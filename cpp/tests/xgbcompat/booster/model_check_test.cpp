@@ -145,6 +145,7 @@ TEST(XgbModelCheckTest, WordsInNamesAndAttributesAreNotFields) {
 }
 
 constexpr char kDamaged[] = "the model is damaged or cut off at byte ";
+constexpr char kNoObject[] = "the model is neither JSON nor UBJSON";
 
 bool has(const std::string& error, const std::string& part) {
   return error.find(part) != std::string::npos;
@@ -279,17 +280,38 @@ TEST(XgbModelCheckTest, EveryValueThatXgboostReadsPasses) {
   }
 }
 
-TEST(XgbModelCheckTest, WhatIsNoModelIsLeftToXgboost) {
-  for (const std::string garbage :
-       {"", "{", "{}", "xx", "{ ", "{x", "{\x01\x02", "binf", "[1]"}) {
+TEST(XgbModelCheckTest, AnObjectThatIsNoModelIsLeftToXgboost) {
+  for (const std::string garbage : {"{", "{}", "{ ", "{x", "{\x01\x02"}) {
     for (const std::string format : {"ubj", "snapshot"}) {
       const std::string error = load(garbage, format);
       EXPECT_FALSE(error.empty()) << garbage;
       EXPECT_FALSE(has(error, "invalid argument: ")) << error;
     }
   }
-  EXPECT_TRUE(has(load_file("aaaa", ".ubj"), "Invalid model format"));
   EXPECT_TRUE(has(load(R"({"a":1 "b"})", "json"), "character position"));
+}
+
+// The second byte is that of a UBJSON object.
+std::string deep_array() {
+  return "[" + counted(0) + repeated("[", 1000000);
+}
+
+TEST(XgbModelCheckTest, WhatIsNoObjectIsRefused) {
+  const Model m(Kind{"gbtree", 1, 1});
+  for (const std::string& document : std::vector<std::string>{
+           "xx", "[1]", R"("a")", " " + save(m.booster, "json"),
+           R"(["a",)" + repeated("[", 1000000), deep_array()}) {
+    for (const std::string format : {"ubj", "snapshot"}) {
+      EXPECT_TRUE(has(load(document, format), kNoObject))
+          << document.substr(0, 20);
+    }
+    for (const auto* suffix : {".json", ".ubj", "_model"}) {
+      EXPECT_TRUE(has(load_file(document, suffix), "Invalid model format"))
+          << document.substr(0, 20);
+    }
+  }
+  EXPECT_TRUE(has(load("binf", "ubj"), kNoObject));
+  EXPECT_TRUE(has(load_file("binf", ".ubj"), "The binary format"));
 }
 
 // XGBoost 3.0.5 read a pipe whose name had no extension.
@@ -312,6 +334,7 @@ TEST(XgbModelCheckTest, APipeIsReadOnce) {
   EXPECT_EQ(load_pipe(saved), "");
   EXPECT_TRUE(has(load_pipe(saved.substr(0, 100)), kDamaged));
   EXPECT_TRUE(has(load_pipe(""), "the buffer is empty"));
+  EXPECT_TRUE(has(load_pipe(deep_array()), kNoObject));
 }
 
 TEST(XgbModelCheckTest, AFileThatCannotBeReadIsLeftToXgboost) {

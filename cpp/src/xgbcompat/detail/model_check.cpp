@@ -470,11 +470,7 @@ std::string contents(const char* path) {
   }
 }
 
-}  // namespace
-
-void check_model(std::string_view model) {
-  if (!model.starts_with('{'))
-    return;
+void check_object(std::string_view model) {
   const std::size_t first = model.find_first_not_of(kSpaces, 1);
   if (first == std::string_view::npos)
     return;
@@ -485,8 +481,18 @@ void check_model(std::string_view model) {
   }
 }
 
+}  // namespace
+
+void check_model(std::string_view model) {
+  if (!model.starts_with('{'))
+    refuse("the model is neither JSON nor UBJSON: its first byte is not {");
+  check_object(model);
+}
+
 void check_model_file(const char* path) {
-  check_model(contents(path));
+  const std::string model = contents(path);
+  if (model.starts_with('{'))
+    check_object(model);
 }
 
 }  // namespace xgbcompat::detail
