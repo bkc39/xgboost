@@ -18,6 +18,7 @@
          "core/ranker.rkt"
          "core/training-contracts.rkt"
          (only-in "core/input.rkt" used-columns)
+         (only-in "core/prediction-contracts.rkt" fitted/c)
          (only-in "foreign.rkt" booster?))
 
 ;; An argument is named after its keyword, as in main.rkt.
@@ -140,7 +141,8 @@
   [xgb-regressor-result-booster (-> xgb-regressor-result? booster?)]
   [xgb-regressor-result-n-features-in (-> xgb-regressor-result? exact-positive-integer?)]
   [xgb-regressor-result-feature-importances (-> xgb-regressor-result? importances/c)]
-  [booster->xgb-regressor-result (-> booster? xgb-regressor-result?)]
+  [booster->xgb-regressor-result
+   (-> (fitted/c 'booster->xgb-regressor-result) xgb-regressor-result?)]
   [xgb-classifier-fit
    (fit/c xgb-classifier-fit classifier-parameters
           #:target classification-target/c
@@ -161,7 +163,8 @@
   [xgb-classifier-result-classes (-> xgb-classifier-result? (listof class-label/c))]
   [xgb-classifier-result-n-features-in (-> xgb-classifier-result? exact-positive-integer?)]
   [xgb-classifier-result-feature-importances (-> xgb-classifier-result? importances/c)]
-  [booster->xgb-classifier-result (-> booster? xgb-classifier-result?)]
+  [booster->xgb-classifier-result
+   (-> (fitted/c 'booster->xgb-classifier-result) xgb-classifier-result?)]
   [xgb-ranker-fit
    (fit/c xgb-ranker-fit ranker-parameters
           #:target regression-target/c
@@ -179,7 +182,8 @@
   [xgb-ranker-result-booster (-> xgb-ranker-result? booster?)]
   [xgb-ranker-result-n-features-in (-> xgb-ranker-result? exact-positive-integer?)]
   [xgb-ranker-result-feature-importances (-> xgb-ranker-result? importances/c)]
-  [booster->xgb-ranker-result (-> booster? xgb-ranker-result?)]
+  [booster->xgb-ranker-result
+   (-> (fitted/c 'booster->xgb-ranker-result) xgb-ranker-result?)]
   [xgb-rf-regressor-fit
    (fit/c xgb-rf-regressor-fit forest-regressor-parameters
           #:target regression-target/c

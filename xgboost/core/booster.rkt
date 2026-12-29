@@ -60,18 +60,10 @@
          booster-config
          booster-set-config!
          booster-dump
-         booster-feature-score
-         trained-num-feature)
+         booster-feature-score)
 
 (define (booster-num-feature b #:who [who 'booster-num-feature])
   (foreign:booster-num-feature b #:who who))
-
-;; XGBoost gives a model its features in the first round.
-(define (trained-num-feature b #:who who)
-  (define features (booster-num-feature b #:who who))
-  (when (zero? features)
-    (raise-arguments-error who "the model is not trained" "model" b))
-  features)
 
 (define (booster-boosted-rounds b #:who [who 'booster-boosted-rounds])
   (foreign:booster-boosted-rounds b #:who who))

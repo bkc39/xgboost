@@ -3,10 +3,13 @@
 ;; Queries that XGBoost takes and cannot train on.
 
 (require (only-in ffi/vector f32vector-length u32vector-length u32vector-ref)
+         (only-in threading ~>)
          (only-in "../foreign.rkt" dmatrix-get-float-info dmatrix-get-uint-info dmatrix-rows)
          (only-in "booster.rkt" booster-objective gblinear? param-value->string))
 
-(provide check-queries
+(provide check-labels
+         check-queries
+         labeled?
          linear?
          needs-rows?
          no-empty-query
@@ -41,6 +44,16 @@
   (define rows (dmatrix-rows dtrain))
   (unless (or (zero? weights) (= weights rows) (not (gblinear? b #:who who)))
     (raise-arguments-error who no-query-weights "weights" weights "rows" rows)))
+
+(define (labeled? dm)
+  (for/or ([field (in-list '("label" "label_lower_bound" "label_upper_bound"))])
+    (~> dm (dmatrix-get-float-info field) f32vector-length positive?)))
+
+;; For some objectives, XGBoost would train trees without a split.
+(define (check-labels who b dtrain)
+  (unless (or (zero? (dmatrix-rows dtrain)) (labeled? dtrain))
+    (raise-arguments-error who "the objective needs labels, and the data has none"
+                           "objective" (booster-objective b #:who who))))
 
 ;; own-objective?: whether the gradient is not from the objective of `b`.
 (define (check-queries who b dtrain #:own-objective? [own-objective? #f])

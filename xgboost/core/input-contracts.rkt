@@ -26,6 +26,7 @@
          dataframe-column/c
          entries/c
          explained
+         dump-names/c
          f32-columns/c
          feature-count
          feature-names/c
@@ -223,6 +224,17 @@
 
 (define (feature-names/c [width #f])
   (feature-list/c 'feature-names/c width feature-name-problem #:distinct? #t))
+
+;; For the text of a dump, which any name but one with a NUL can be part of.
+(define dump-names/c
+  (explained 'dump-names/c
+             (lambda (names)
+               (cond
+                 [(not names) #f]
+                 [(not (and (list? names) (andmap string? names))) "expected a list of strings"]
+                 [(findf (lambda (name) (regexp-match? #rx"\0" name)) names)
+                  => (lambda (name) (~a (~s name) " has a NUL"))]
+                 [else #f]))))
 
 (define (feature-types/c [width #f])
   (feature-list/c 'feature-types/c

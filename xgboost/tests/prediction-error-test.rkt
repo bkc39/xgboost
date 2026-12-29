@@ -18,7 +18,9 @@
   (define names '("a" "b"))
   (define dm (dmatrix rows))
 
-  (define (fit #:labels [labels '(1.0 2.0 3.0 4.0)] #:rounds [rounds 3] #:params [params '()])
+  (define ys '(1.0 2.0 3.0 4.0))
+
+  (define (fit #:labels [labels ys] #:rounds [rounds 3] #:params [params '()])
     (train rows
            #:labels labels
            #:rounds rounds
@@ -46,12 +48,8 @@
     (for ([range (in-list `((0 . 4) (3 . 0) (3 . 3) (3 . 5) (7 . 0) (0 . ,(expt 2 32))
                             (,(expt 2 32) . 0) (0 . ,(expt 2 64)) (,(expt 2 70) . 1)))])
       (check-range-refused model range "the model has 3 rounds" (format "given: '~s" range)))
-    (define untrained (fit #:rounds 0))
-    (check-range-refused untrained '(0 . 1) "the model has 0 rounds")
-    (check-range-refused (booster-slice model 0 1) '(1 . 0) "the model has 1 round")
-    (for* ([(who predict-with) (in-hash all-predictors)])
-      (check-refused 'read who '("the model is not trained")
-                     (lambda () (predict-with untrained)))))
+    (check-range-refused (fit #:rounds 0) '(0 . 1) "the model has 0 rounds")
+    (check-range-refused (booster-slice model 0 1) '(1 . 0) "the model has 1 round"))
 
   (test-case "a range without rounds is refused"
     (for ([range (in-list '((1 . 1) (2 . 1)))])
@@ -219,18 +217,55 @@
             [margin (in-list (flatten (predict loaded dm #:output 'margin)))])
         (check-= sum margin 1e-5))))
 
-  (test-case "a booster without a model is reported by the function that was called"
+  (test-case "a booster without a model is refused by the function that was called"
     (define untrained (booster))
-    (define (check-reported who thunk)
-      (check-exn (regexp (format "^~a: the model is not trained" who)) thunk))
-    (for ([(who predict-with) (in-hash all-predictors)])
-      (check-reported who (lambda () (predict-with untrained)))
-      (check-reported who (lambda () (predict-with untrained #:base-margin '(1 2 3 4))))
-      (check-exn (regexp (format "^~a: .*the model has 0 rounds" who))
-                 (lambda () (predict-with untrained #:iteration-range '(0 . 1)))))
+    (define with-parameter (booster))
+    (booster-set-param! with-parameter "eta" 0.5)
+    (define after-refused-round (booster))
+    (check-exn exn:fail?
+               (lambda () (booster-update-one-iter! after-refused-round 0 (dmatrix rows))))
+    (define (check-untrained who thunk)
+      (check-refused 'contract who (list "the model is not trained" #rx"blaming: [^\n]*/tests/")
+                     thunk))
+    (for* ([(who predict-with) (in-hash all-predictors)]
+           [b (in-list (list untrained with-parameter after-refused-round))])
+      (check-untrained who (lambda () (predict-with b)))
+      (check-untrained who (lambda () (predict-with b #:base-margin '(1 2 3 4))))
+      (check-untrained who (lambda () (predict-with b #:iteration-range '(0 . 1)))))
     (for ([output (in-list '(contribs interactions leaf))])
-      (check-reported 'predict (lambda () (predict untrained dm #:output output))))
-    (check-reported 'predict (lambda () (predict untrained (rows->table rows names)))))
+      (check-untrained 'predict (lambda () (predict untrained dm #:output output))))
+    (check-untrained 'predict (lambda () (predict untrained (rows->table rows names))))
+    (for ([(who use)
+           (in-hash (hash 'booster-eval-one-iter
+                          (lambda (b) (booster-eval-one-iter b 0 (list (cons "set" dm))))
+                          'save-model (lambda (b) (save-model b "no-model.ubj"))
+                          'booster->model-bytes booster->model-bytes
+                          'booster-dump booster-dump
+                          'booster-feature-score booster-feature-score
+                          'booster-reset! booster-reset!))])
+      (check-untrained who (lambda () (use untrained)))))
+
+  ;; As in Python, whose train ends with a reset.
+  (test-case "a training without rounds gives the first score"
+    (define first-score (fit #:rounds 0))
+    (define sets (list (cons "set" (dmatrix rows #:labels ys))))
+    (for ([predict-with (in-hash-values all-predictors)])
+      (check-equal? (predict-with first-score) (map (lambda (_y) 2.5) ys)))
+    (check-regexp-match #rx"set-rmse" (booster-eval-one-iter first-score 0 sets))
+    (check-equal? (predict (model-bytes->booster (booster->model-bytes first-score)) dm)
+                  (predict first-score dm))
+    (define unlabeled (train dm #:rounds 0))
+    (check-refused 'contract 'predict '("the model is not trained")
+                   (lambda () (predict unlabeled dm)))
+    (booster-train-one-iter! unlabeled 0 dm ys '(1.0 1.0 1.0 1.0))
+    (check-equal? (length (predict unlabeled dm)) 4))
+
+  (test-case "a wrong parameter is not taken for a missing training"
+    (define b (booster))
+    (check-exn #rx"^booster-set-param!: .*reg:nothing"
+               (lambda () (booster-set-param! b "objective" "reg:nothing")))
+    (check-exn #rx"^predict: .*reg:nothing" (lambda () (predict b dm)))
+    (check-exn #rx"^save-model: .*reg:nothing" (lambda () (save-model b "no-model.ubj"))))
 
   (test-case "a damaged best round is reported by the function that was called"
     (define damaged (booster-slice model 0 2))

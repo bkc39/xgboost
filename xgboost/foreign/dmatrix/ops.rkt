@@ -45,8 +45,19 @@
     [(? vector?) (list->s32vector (check-rows who (vector->list xs) dm))]
     [_ (list->s32vector (check-rows who xs dm))]))
 
-;; XGBoost takes the weights of the rows by their numbers, unless there is one for each
-;; query, and reads past the end of a vector with fewer.
+;; XGBoost takes the weights and the bounds of the rows by their numbers, unless there is a
+;; weight for each query, and reads past the end of a vector with fewer.
+(define (check-bounds who dm)
+  (define rows (dmatrix-rows dm))
+  (for ([field (in-list '("label_lower_bound" "label_upper_bound"))])
+    (define bounds (f32vector-length (dmatrix-get-float-info dm field)))
+    (unless (memv bounds (list 0 rows))
+      (raise-arguments-error who
+                             "there is not one bound for each row"
+                             "field" field
+                             "bounds" bounds
+                             "rows" rows))))
+
 (define (check-weights who dm)
   (define weights (f32vector-length (dmatrix-get-float-info dm "weight")))
   (define rows (dmatrix-rows dm))
@@ -58,13 +69,15 @@
                            "rows" rows
                            "queries" queries)))
 
-(define (dmatrix-slice h rows #:allow-groups? [allow-groups? #f])
-  (define idx (row-indices->s32vector 'dmatrix-slice rows h))
-  (check-weights 'dmatrix-slice h)
+(define (dmatrix-slice h rows #:allow-groups? [allow-groups? #f] #:who [who 'dmatrix-slice])
+  (define idx (row-indices->s32vector who rows h))
+  (check-bounds who h)
+  (check-weights who h)
   (define slice
     (wrap-dmatrix
-     (xgb-handle 'dmatrix-slice
-                 (xgb-dmatrix-slice/raw h idx (if allow-groups? 1 0)))))
+     (xgb-handle who
+                 (xgb-dmatrix-slice/raw h idx (if allow-groups? 1 0)))
+     #:from-file? (dmatrix-impl-from-file? h)))
   (set-dmatrix-impl-categories! slice (dmatrix-impl-categories h))
   slice)
 

@@ -5,9 +5,11 @@
 (require (only-in racket/contract/base and/c or/c)
          (only-in racket/format ~a)
          (only-in racket/match match-lambda)
+         (only-in "../foreign/structs.rkt" booster?)
          (only-in "booster.rkt"
                   booster-best-iteration
                   booster-boosted-rounds
+                  booster-num-feature
                   booster-outputs
                   gblinear?
                   multi-output-trees?)
@@ -20,10 +22,17 @@
                   source-rows)
          (only-in "input.rkt" column-name? numbers-length numbers? rows?))
 
-(provide inplace-output/c
+(provide fitted/c
+         inplace-output/c
          iteration-range/c
          prediction-margin/c
          prediction-output/c)
+
+;; XGBoost gives a model its features when it has the first score.
+(define (fitted/c who)
+  (define (fitted-problem b)
+    (and (zero? (booster-num-feature b #:who who)) "the model is not trained"))
+  (and/c booster? (explained 'fitted/c fitted-problem)))
 
 (define shap-outputs '(contribs approx-contribs interactions))
 (define inplace-output/c (or/c 'value 'margin))
