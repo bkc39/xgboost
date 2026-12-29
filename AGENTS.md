@@ -252,7 +252,9 @@ with a new wheel. The CUDA 12 wheel runs wherever the CUDA 13 one does.
   for pkg-build or in a Nix build, and asks the driver for its version and GPUs by running
   `cuda-driver.rkt` in a subprocess with a time limit, at every setup. It keeps a library
   that is there and works, and otherwise fetches the newest CUDA that fits. Every failure is
-  one line on stderr, and never fails the install.
+  one line on stderr, and never fails the install. The probe tells the driver's version beside
+  an error of `cuInit` too. Where it did not learn it, only `fetch-cuda` asks the driver in
+  its own process, as programs do, so that it does not keep a library they refuse.
 - `cuda-fetch.rkt` downloads, verifies, unpacks into `<version>-cuda<N>.part` and renames,
   under a file lock, to `xgboost-cuda/<version>-cuda<N>` in the addon directory, or in the
   share directory for an installation-wide package. Up to 0.4 it was `<version>`. Setup never

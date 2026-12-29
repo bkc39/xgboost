@@ -1236,9 +1236,10 @@ warns and trains on the CPU.
 
 Downloads the CUDA build of XGBoost that fits this machine from PyPI, checks its SHA-256,
 and installs it in @filepath{xgboost-cuda} under @racket[(find-system-path 'addon-dir)], for
-every later @racket[(require xgboost)] of the same user. It does nothing if an intact copy
-that works is there. Where no GPU answers, it takes the CUDA 12 build;
-@envvar{XGBOOST_DEVICE}, as @litchar{cuda12} or @litchar{cuda13}, names one. It exits with
+every later @racket[(require xgboost)] of the same user. It downloads nothing if there is an
+intact copy that works, there or in the directory of an installation-wide package. Where no
+GPU answers, it keeps a copy that the driver, if any, can run, and otherwise takes the CUDA 12
+build; @envvar{XGBOOST_DEVICE}, as @litchar{cuda12} or @litchar{cuda13}, names one. It exits with
 status 1, and leaves the build in use as it is, if it fails or the platform is not x86_64
 Linux. @secref["gpu-training"] says which build fits, and when @exec{raco pkg install xgboost}
 does the same by itself. To free the space, delete the directory.
