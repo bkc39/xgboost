@@ -1,13 +1,11 @@
 #lang racket/base
 
 ;; Booster persistence: model save/load to and from filesystem paths and
-;; bytes, full-state serialize/unserialize snapshots, and JSON config
-;; round-trips.
+;; bytes, full-state serialize/unserialize snapshots, and loading a JSON config.
 
 (require "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" change-params! replace-model!)
-         (only-in "output-widths.rkt" booster-save-json-config))
+         (only-in "kept-predictions.rkt" change-params! replace-model!))
 
 (provide booster-save-model!
          booster-load-model!
@@ -15,7 +13,6 @@
          booster-load-model-from-bytes!
          booster-serialize-to-bytes
          booster-unserialize-from-bytes!
-         booster-save-json-config
          booster-load-json-config!)
 
 (define (booster-save-model! h path)

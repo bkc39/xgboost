@@ -27,7 +27,8 @@
          (only-in "../foreign/booster/inspect.rkt" string->score)
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-feature-score))
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
-         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-save-json-config)))
+         (prefix-in foreign:
+                    (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config)))
 
 (provide booster-num-feature
          booster-boosted-rounds

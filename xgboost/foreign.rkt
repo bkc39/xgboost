@@ -31,6 +31,7 @@
          "foreign/booster/core.rkt"
          "foreign/booster/predict.rkt"
          "foreign/booster/persist.rkt"
+         (only-in "foreign/booster/output-widths.rkt" booster-save-json-config)
          "foreign/booster/inspect.rkt"
          "foreign/booster/slice-contract.rkt")
 
