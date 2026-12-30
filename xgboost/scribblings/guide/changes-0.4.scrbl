@@ -108,7 +108,8 @@ the keyword @racket[#:multi-strategy] of the fits of estimators, @racket['contri
 
 @racket[quantile-dmatrix] is new: a DMatrix that needs much less memory for training. It is an
 error to use it with a model that has a split inside one of its bins, where XGBoost would give
-wrong scores. See @secref["guide-quantile"].
+wrong scores. XGBoost 3.0.5 had other bins for the same rows, so a model of 0.4 usually needs a
+@racket[dmatrix]. See @secref["guide-quantile"].
 
 @section[#:tag "changed-packages-0.4"]{Packages}
 

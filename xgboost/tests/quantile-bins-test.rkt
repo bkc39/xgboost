@@ -6,16 +6,20 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in ffi/vector f32vector->list)
+           (only-in ffi/vector f32vector f32vector->list u32vector u64vector)
            (only-in racket/dict dict-ref in-dict)
-           (only-in racket/list make-list)
+           (only-in racket/list make-list second)
            (only-in racket/match match-define)
            (only-in racket/math nan?)
            rackunit
            (only-in threading ~>)
+           (only-in "../core/query-limits.rkt" check-known-bins)
            (prefix-in foreign: "../foreign.rkt")
            "../foreign/booster/bins.rkt"
-           (only-in "../foreign/structs.rkt" wrap-booster)
+           (only-in "../foreign/structs.rkt"
+                    quantile-dmatrix-impl-cuts
+                    set-quantile-dmatrix-impl-cuts!
+                    wrap-booster)
            "../main.rkt"
            "input-kinds.rkt"
            "quantile-data.rkt"
@@ -23,13 +27,14 @@
 
   (define split-inside-bin "a split of the model is inside a bin of the quantile DMatrix")
   (define split-by-categories "the model splits a feature by categories")
+  (define missing-edge "at an edge that the bins of the evaluation set do not have")
 
   (define (fit dm
                #:params [params '((max_bin . 16))]
                #:evals [evals '()]
                #:from [from #f]
                #:rounds [rounds 3])
-    (train dm #:params (append params quiet) #:rounds rounds #:evals evals #:from from
+    (train dm #:params (append quiet params) #:rounds rounds #:evals evals #:from from
            #:verbose-eval #f))
 
   ;; Many values, one value, none, some that are all -4 to 0, a category, and no category.
@@ -232,6 +237,140 @@
     (check-equal? (predict b other) (predict loaded plain-other))
     (refused read predict [split-inside-bin] (predict b dtrain)))
 
+  ;; A tree of one split takes the first number in the first round, and in the second one the
+  ;; other number, at 2.
+  (define steps
+    (for*/list ([_ (in-range 10)] [a (in-range 2)] [b (in-range 4)])
+      (list (exact->inexact a) (exact->inexact b))))
+  (define (step-label row)
+    (match-define (list a b) row)
+    (+ (* 10.0 a) b))
+  (define stump '((max_bin . 16) (max_depth . 1) (eta . 1)))
+  (define (step-bins data #:ref [ref #f] #:max-bin [max-bin #f])
+    (quantile-dmatrix data #:labels (map step-label data) #:ref ref #:max-bin max-bin))
+  (define on-steps (step-bins steps #:max-bin 16))
+  (define steps-without-2 (filter (lambda (row) (not (= (second row) 2.0))) steps))
+  (define without-2 (step-bins steps-without-2 #:max-bin 16))
+
+  (test-case "an evaluation set that a later round could score wrongly is refused before the first"
+    (define no-round
+      (training-callback #:after-iteration
+                         (lambda (_model _round _scores) (fail "a round was done"))))
+    (define (squared-error preds dm)
+      (values (map - preds (dmatrix-label dm)) (map (lambda (_) 1.0) preds)))
+    (define one-round (fit on-steps #:params stump #:rounds 1))
+    (for ([options (in-list `(() ((#:early-stopping-rounds . 2))
+                                 ((#:objective-fn . ,squared-error))
+                                 ((#:from . ,one-round))))])
+      (refused read train [missing-edge "#:ref" "evaluation set: \"mine\"" "feature: 1" "edge: 2.0"]
+               (call-with-options train
+                                  (list on-steps)
+                                  `((#:params . ,(append quiet stump))
+                                    (#:evals . (("train" . ,on-steps) ("mine" . ,without-2)))
+                                    (#:callbacks . (,no-round))
+                                    (#:verbose-eval . #f)
+                                    ,@options))))
+    (define names '("a" "b"))
+    (define named (quantile-dmatrix steps #:labels (map step-label steps) #:feature-names names))
+    (define named-without-2
+      (quantile-dmatrix steps-without-2
+                        #:labels (map step-label steps-without-2)
+                        #:feature-names names))
+    (refused read train [missing-edge "feature: \"b\""]
+             (train named #:params quiet #:evals `(("mine" . ,named-without-2)))))
+
+  (test-case "training on a plain matrix may refuse an evaluation set in a later round"
+    (define plain-steps (dmatrix steps #:labels (map step-label steps)))
+    (define (rounds-with-it n)
+      (fit plain-steps #:params stump #:rounds n #:evals `(("mine" . ,without-2))))
+    (check-equal? (booster-boosted-rounds (rounds-with-it 1)) 1)
+    (refused read train [split-inside-bin] (rounds-with-it 2)))
+
+  (test-case "an evaluation set with every edge between the bins of the training data is taken"
+    (define (typed-bins data)
+      (quantile-dmatrix data
+                        #:labels (map step-label data)
+                        #:max-bin 16
+                        #:feature-types '("q" "c")))
+    (define (map-cells f data)
+      (for/list ([row (in-list data)]) (map f row)))
+    (define from-1-down (map-cells (lambda (x) (- 1.0 x)) steps))
+    (define minus-zeros (map-cells (lambda (x) (if (zero? x) -0.0 x)) from-1-down))
+    (define two-categories (filter (lambda (row) (< (second row) 2.0)) steps))
+    (define more-levels (append '((0.5 1.5) (7.0 9.0)) steps))
+    (define no-rows (csr->quantile-dmatrix (u64vector 0) (u32vector) (f32vector) 2 #:labels '()))
+    (define sets
+      `(("with #:ref" ,on-steps ,steps-without-2 ,(step-bins steps-without-2 #:ref on-steps))
+        ("the same rows" ,on-steps ,steps ,(step-bins steps #:max-bin 16))
+        ("more levels" ,on-steps ,more-levels ,(step-bins more-levels #:max-bin 16))
+        ("without the last categories"
+         ,(typed-bins steps)
+         ,two-categories
+         ,(typed-bins two-categories))
+        ("-0.0 for 0.0"
+         ,(step-bins from-1-down #:max-bin 16)
+         ,minus-zeros
+         ,(step-bins minus-zeros #:max-bin 16))
+        ("no rows" ,on-steps () ,no-rows)))
+    (define (fit-with training deval)
+      (fit training #:params stump #:rounds 8 #:evals `(("mine" . ,deval))))
+    (for ([(what set) (in-dict sets)])
+      (match-define (list training data deval) set)
+      (with-check-info (['set what])
+        (define model (fit-with training deval))
+        (check-equal? (booster-boosted-rounds model) 8)
+        (unless (null? data)
+          (define feature-types (dmatrix-feature-types training))
+          (define by-value
+            (dmatrix data
+                     #:labels (map step-label data)
+                     #:feature-types (and (pair? feature-types) feature-types)))
+          (check-equal? (predict model deval) (predict model by-value))
+          (check-equal? (booster-eval-history model)
+                        (booster-eval-history (fit-with training by-value)))))))
+
+  ;; Another comparison would put the token of the training data back.
+  (test-case "the edges are compared once in a training"
+    (define twin (step-bins steps #:max-bin 16))
+    (define token (box "new"))
+    (define forget
+      (training-callback #:after-iteration
+                         (lambda (_model round _scores)
+                           (when (zero? round)
+                             (set-quantile-dmatrix-impl-cuts! twin token))
+                           #f)))
+    (train on-steps
+           #:params (append quiet stump)
+           #:rounds 4
+           #:evals `(("mine" . ,twin))
+           #:callbacks (list forget)
+           #:verbose-eval #f)
+    (check-eq? (quantile-dmatrix-impl-cuts twin) token))
+
+  (test-case "what a round adds may be inside a bin of a matrix that was right before it"
+    (define model (fit on-steps #:params stump #:rounds 1))
+    (define (score dm)
+      (booster-eval-one-iter model 0 `(("mine" . ,dm))))
+    (check-equal? (predict model without-2) (predict model steps-without-2))
+    (check-equal? (score without-2)
+                  (score (dmatrix steps-without-2 #:labels (map step-label steps-without-2))))
+    (booster-update-one-iter! model 1 on-steps)
+    (refused read predict [split-inside-bin] (predict model without-2))
+    (refused read booster-eval-one-iter [split-inside-bin "evaluation set: \"mine\""]
+             (score without-2)))
+
+  (test-case "a round on other bins without a check does not make them right"
+    (define b (fit dtrain))
+    (foreign:booster-update-one-iter! b 3 other)
+    (refused read predict [split-inside-bin] (predict b other)))
+
+  (test-case "a booster without rounds may become one of gblinear"
+    (define b (fit dtrain #:rounds 0))
+    (check-equal? (predict b dtrain) (predict b plain))
+    (booster-set-param! b "booster" "gblinear")
+    (refused read predict ["the booster gblinear cannot score a quantile DMatrix"]
+             (predict b dtrain)))
+
   (test-case "an evaluation set with bins of its own is scored if no split is inside of one"
     (define (history training deval)
       (booster-eval-history (fit training #:evals `(("mine" . ,deval)))))
@@ -239,9 +378,11 @@
     (define with-ref (quantile-dmatrix rows-other #:labels labels-other #:ref twin))
     (for ([train-on (in-list (list plain dtrain))])
       (check-equal? (history train-on twin) (history plain plain))
-      (check-equal? (history train-on with-ref) (history plain plain-other))
-      (refused read train [split-inside-bin "evaluation set: \"mine\"" "feature: " "split: "]
-               (history train-on other))))
+      (check-equal? (history train-on with-ref) (history plain plain-other)))
+    (refused read train [split-inside-bin "evaluation set: \"mine\"" "feature: " "split: "]
+             (history plain other))
+    (refused read train [missing-edge "evaluation set: \"mine\"" "feature: " "edge: "]
+             (history dtrain other)))
 
   (test-case "categories that the bins take for numbers are refused"
     (define codes (for/list ([i (in-range 90)]) (list (vector-ref #(0.0 2.0 5.0) (modulo i 3)))))
@@ -267,6 +408,7 @@
     (trained-on-known-bins! b dtrain)
     (check-false (split-in-bin 'test b dtrain))
     (check-false (split-in-bin 'test b (quantile-dmatrix rows-other #:ref dtrain)))
+    (check-not-exn (lambda () (check-known-bins 'test b dtrain)))
     (check-exn exn:fail? (lambda () (split-in-bin 'test b other))))
 
   (test-case "what a call found out is kept until the trees change"

@@ -6,7 +6,11 @@
          (only-in racket/flonum flsingle)
          (only-in racket/match match match-define)
          (only-in "../foreign.rkt" dmatrix-get-feature-info dmatrix-get-uint-info dmatrix-rows)
-         (only-in "../foreign/booster/bins.rkt" split-in-bin)
+         (only-in "../foreign/booster/bins.rkt"
+                  known-bins?
+                  missing-edge
+                  share-cuts!
+                  split-in-bin)
          (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-float-info-length dmatrix-label-length)
          (only-in "../foreign/structs.rkt" quantile-dmatrix-impl-max-bin quantile-dmatrix?)
          (only-in "booster.rkt"
@@ -19,7 +23,8 @@
                   trees)
          (only-in "input.rkt" counted refuse subject-who))
 
-(provide check-known-bins
+(provide check-evaluation-bins
+         check-known-bins
          check-label-width
          check-labels
          check-quantile-use
@@ -178,17 +183,37 @@
 (define split-inside-bin
   (string-append "a split of the model is inside a bin of the quantile DMatrix, which would give "
                  "some rows a wrong score; use a dmatrix of this data, or make its bins with "
-                 "#:ref, the quantile DMatrix that trained the model"))
+                 "#:ref, the quantile DMatrix that trained the model, if there is one"))
 
 (define split-by-categories
   (string-append "the model splits a feature by categories, and the quantile DMatrix has bins of "
                  "numbers for it, which may mix categories; use a dmatrix of this data, or give "
                  "the feature the type \"c\""))
 
+(define missing-edge-of-training
+  (string-append "a round could split the training data at an edge that the bins of the evaluation "
+                 "set do not have, which could give some of its rows a wrong score; make the set "
+                 "with #:ref, the training DMatrix, or with dmatrix"))
+
+(define (feature-name-or-index dm feature)
+  (define names (dmatrix-get-feature-info dm "feature_name"))
+  (if (pair? names) (list-ref names feature) feature))
+
+;; For before the first round: the check of a later one would lose the rounds before it.
+(define (check-evaluation-bins who name dtrain dm)
+  (share-cuts! dtrain dm)
+  (match (and (positive? (dmatrix-rows dm)) (missing-edge dtrain dm))
+    [#f (void)]
+    [(cons feature edge)
+     (raise-arguments-error who missing-edge-of-training
+                            "evaluation set" name
+                            "feature" (feature-name-or-index dm feature)
+                            "edge" edge)]))
+
 ;; Refuses a quantile DMatrix that the rounds of `b` would score wrongly. fields: what else
 ;; the error shows.
 (define (check-known-bins who b dm #:rounds [rounds '(0 . 0)] . fields)
-  (when (and (quantile-dmatrix? dm) (positive? (dmatrix-rows dm)))
+  (when (and (quantile-dmatrix? dm) (positive? (dmatrix-rows dm)) (not (known-bins? b dm)))
     (when (gblinear? b #:who who)
       (apply raise-arguments-error who
              "the booster gblinear cannot score a quantile DMatrix; use a dmatrix of this data"
@@ -196,9 +221,8 @@
     (match (split-in-bin who b dm #:rounds rounds)
       [#f (void)]
       [(cons feature split)
-       (define names (dmatrix-get-feature-info dm "feature_name"))
        (define problem
-         (append (list "feature" (if (pair? names) (list-ref names feature) feature))
+         (append (list "feature" (feature-name-or-index dm feature))
                  (if (eq? split 'categories) '() (list "split" split))))
        (apply raise-arguments-error who
               (if (eq? split 'categories) split-by-categories split-inside-bin)

@@ -8,7 +8,7 @@
 ;; `#:objective-fn` supplying gradient and Hessian — with callbacks around them.
 ;; The remaining procedures are thin per-step training calls.
 
-(require (only-in racket/dict dict-keys in-dict in-dict-values)
+(require (only-in racket/dict dict-keys in-dict)
          (only-in racket/match match match-define)
          (only-in threading ~>)
          (prefix-in foreign:
@@ -17,7 +17,6 @@
                                booster-reset!
                                booster-train-one-iter!
                                booster-update-one-iter!))
-         (only-in "../foreign/booster/bins.rkt" share-cuts!)
          (prefix-in foreign:
                     (only-in "../foreign/booster/core.rkt"
                              booster-reset!
@@ -42,6 +41,7 @@
          "input.rkt"
          (only-in "persist.rkt" read-booster)
          (only-in "query-limits.rkt"
+                  check-evaluation-bins
                   check-known-bins
                   check-label-width
                   check-labels
@@ -197,10 +197,11 @@
     (when (zero? round)
       (unless objective-fn
         (check-labels who b dtrain))
-      (check-queries who b dtrain #:own-objective? objective-fn)
-      (for ([dm (in-dict-values named-sets)])
-        (share-cuts! dtrain dm)))
+      (check-queries who b dtrain #:own-objective? objective-fn))
     (check-quantile-use who b dtrain)
+    (when (zero? round)
+      (for ([(name dm) (in-dict named-sets)])
+        (check-evaluation-bins who name dtrain dm)))
     (cond
       [objective-fn
        (define-values (preds _shape)

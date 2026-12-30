@@ -444,8 +444,14 @@ bins.
 A model can use this DMatrix to predict, evaluate or continue its training if each of its
 splits is between two bins. So it is for a model trained on the same bins, or with @racket["hist"]
 and the same @tt{max_bin} on a @racket[dmatrix] of the same rows and weights, also after it was
-saved and loaded. A split inside a bin is an error, even if no value of the data is near it: use
-a @racket[dmatrix], or make the bins with @racket[#:ref].
+saved and loaded. An older XGBoost had other bins for the same rows, so its models, as those of
+version 0.4 of this package, usually need a @racket[dmatrix]. A split inside a bin is an error,
+even if no value of the data is near it: use a @racket[dmatrix], or make the bins with
+@racket[#:ref].
+
+If @racket[train] gets a quantile DMatrix to train on, it refuses an evaluation set without an edge
+that is between two bins of the training data, before the first round. If it gets a
+@racket[dmatrix], the error may come in a later round, and the rounds before it are lost.
 
 The first use of a model with other bins than those it was trained on looks through its trees.
 In @racket[train], this happens in each round for an evaluation set with other bins than the

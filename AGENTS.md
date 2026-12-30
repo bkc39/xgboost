@@ -216,10 +216,12 @@ in sub-collection modules (target ≤ 500 lines/file).
   that is not a whole block of the collector's.
   XGBoost scores the rows of a quantile DMatrix wrongly, without an error, if a split of the
   model is inside a bin: what predicts or evaluates must call `check-known-bins` of
-  `core/query-limits.rkt`, and what trains `check-quantile-use`. `foreign/booster/bins.rkt`
+  `core/query-limits.rkt`, and what trains `check-quantile-use`, and `check-evaluation-bins`
+  for each evaluation set before the first round. `foreign/booster/bins.rkt`
   keeps, for each booster, the matrices that are known to be right, by their token `cuts`,
   which is `eq?` for matrices with the same bins; only for another one does the shim compare
-  the splits with the bins. All that changes the trees must call `forget-bins!`.
+  the splits with the bins. All that changes the trees, or the kind of booster, must call
+  `forget-bins!`.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost; the tables of the ranker and the forests change

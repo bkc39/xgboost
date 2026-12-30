@@ -8,7 +8,7 @@
            "../private/test-runtime.rkt" ;; noqa
            (only-in datasets/core dataset-missing dataset-table)
            (only-in racket/file file->bytes)
-           (only-in racket/list append* append-map argmax count)
+           (only-in racket/list append* append-map argmax count first second)
            (only-in racket/runtime-path define-runtime-path)
            rackunit
            (only-in threading ~>)
@@ -18,7 +18,8 @@
                                booster-load-model-from-bytes!
                                booster-unserialize-from-bytes!))
            "../main.rkt"
-           "python-fixture.rkt")
+           "python-fixture.rkt"
+           "refusal.rkt")
 
   ;; XGBoost warns of a snapshot from an older version.
   (xgboost-set-global-config! "{\"verbosity\": 0}")
@@ -99,6 +100,28 @@
       (check-false (python-difference "sorted"
                                       (append-map (lambda (row) (sort row <)) quantiles)
                                       (append* (predict-with model rows))))))
+
+  (test-case "a model with splits at the edges of 3.0.5 does not take the bins of its own rows"
+    (define rows
+      (for/list ([i (in-range 100)])
+        (list (/ (modulo (* i 7919) 1009) 8.0)
+              (- (/ (modulo (* i i 31) 997) 4.0) 60.5))))
+    (define ys (for/list ([row (in-list rows)]) (+ (first row) (* 0.5 (second row)))))
+    (define bins (quantile-dmatrix rows #:labels ys #:max-bin 8))
+    (define old (load-model (model-file "bins-0.4.json")))
+    (refused read predict
+             ["a split of the model is inside a bin" "that trained the model, if there is one"]
+             (predict old bins))
+    (refused read booster-eval-one-iter ["a split of the model is inside a bin"]
+             (booster-eval-one-iter old 0 `(("mine" . ,bins))))
+    (define predictions (fixture-ref predictions-of-0.4 'bins))
+    (for ([data (in-list (list rows (dmatrix rows)))])
+      (check-false (python-difference "0.4" predictions (predict old data))))
+    (define new
+      (train (dmatrix rows #:labels ys)
+             #:rounds 3
+             #:params '((max_bin . 8) (max_depth . 2) (verbosity . 0))))
+    (check-equal? (predict new bins) (predict new rows)))
 
   (test-case "a model with multi-output trees is refused by each way to read it"
     (define refusal #rx"multi-output trees of an older XGBoost.*train it again")

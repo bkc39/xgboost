@@ -255,12 +255,15 @@
             (forget-bins! b)))
   (call-as-uninterruptible replace))
 
-(define (change-params! b raw #:outputs? [outputs? #t])
+;; kind?: whether a booster without rounds may become one of gblinear, which takes no bins.
+(define (change-params! b raw #:outputs? [outputs? #t] #:kind? [kind? #t])
   (define (change)
     (set-booster-impl-params! b (add1 (booster-impl-params b)))
-    (cond
-      [outputs?
-       (forget-output-widths! b)
-       (change-config! b raw)]
-      [else (raw)]))
+    (begin0 (cond
+              [outputs?
+               (forget-output-widths! b)
+               (change-config! b raw)]
+              [else (raw)])
+            (when kind?
+              (forget-bins! b))))
   (call-as-uninterruptible change))
