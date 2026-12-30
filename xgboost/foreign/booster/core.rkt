@@ -39,7 +39,9 @@
               (create-booster cache (lambda () (xgb-booster-create/raw handles)))))
 
 (define (booster-reset! b #:who [who 'booster-reset!])
-  (xgb-check who (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
+  (xgb-check who (replace-model! b (lambda () (xgb-booster-reset/raw b))))
+  (set-booster-impl-scored! b (make-weak-hasheq))
+  (set-booster-impl-trained-on! b #f))
 
 (define (booster-slice b begin-layer end-layer [step 1])
   (define slice

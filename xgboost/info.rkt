@@ -69,6 +69,7 @@
     ("tests/kept-categories-test.rkt" 300)
     ("tests/kept-outputs-test.rkt" 300)
     ("tests/kept-predictions-test.rkt" 300)
+    ("tests/kept-rankings-test.rkt" 300)
     ("tests/keyword-test.rkt" 300)
     ("tests/label-rows-test.rkt" 300)
     ("tests/many-matrices-test.rkt" 300)

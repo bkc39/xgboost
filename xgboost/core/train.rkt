@@ -8,7 +8,7 @@
 ;; `#:objective-fn` supplying gradient and Hessian — with callbacks around them.
 ;; The remaining procedures are thin per-step training calls.
 
-(require (only-in racket/dict dict-keys in-dict)
+(require (only-in racket/dict dict-keys dict-values in-dict)
          (only-in racket/match match match-define)
          (only-in threading ~>)
          (prefix-in foreign:
@@ -50,7 +50,8 @@
                   check-query-weights
                   check-ruinous-params
                   check-scored-labels
-                  labeled?)
+                  labeled?
+                  note-scored!)
          (only-in "row-values.rkt" row-values->f32vector))
 
 (provide as-dmatrix
@@ -225,6 +226,7 @@
     (for ([(name dm) (in-dict named-sets)])
       (check-scored-labels (evals-subject who name) b dm)
       (check-known-bins who b dm "evaluation set" name))
+    (note-scored! who b (dict-values named-sets))
     (define built-in
       (~> b (foreign:booster-eval-one-iter round named-sets #:who who) (parse-scores names)))
     (define all (if metric-fn (add-scores who built-in (own-scores)) built-in))
@@ -380,4 +382,5 @@
     (check-evaluation-width s (booster-num-feature b #:who who) dm)
     (check-scored-labels s b dm)
     (check-known-bins who b dm "evaluation set" name))
+  (note-scored! who b (map cdr evals))
   (foreign:booster-eval-one-iter b iter evals))

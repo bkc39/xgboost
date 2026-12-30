@@ -183,6 +183,16 @@
        #rx"which must be above 0"]
       [(train by-query #:objective "multi:softprob" #:num-class 3)
        #rx"the objective takes a weight for each row"]
+      [(let ([ranked (dmatrix rows #:labels '(1 2 0 1) #:group '(2 2))])
+         (define ranker (train ranked #:objective "rank:ndcg" #:evals (list (cons "a" ranked))))
+         (dmatrix-set-group! ranked '(4))
+         (booster-eval-one-iter ranker 0 (list (cons "a" ranked))))
+       #rx"has other queries or labels"]
+      [(let ([ranker (train (dmatrix (take rows 2) #:labels '(1 0) #:group '(2))
+                            #:objective "rank:ndcg"
+                            #:params '((lambdarank_unbiased . 1)))])
+         (booster-update-one-iter! ranker 1 (dmatrix rows #:labels '(1 2 0 1) #:group '(2 2))))
+       #rx"has more rows"]
       [(xgb-regressor-fit rows '(1.0 2.0) #:learning-rate +inf.0) #rx"contract violation"]
       [(train data
               #:from (train data
@@ -215,7 +225,7 @@
     (call-with-xgboost-eval
      (lambda (ev)
        (prepare ev)
-       (ev '(require (only-in xgboost/foreign dmatrix-set-float-info!)))
+       (ev '(require (only-in racket/list take) (only-in xgboost/foreign dmatrix-set-float-info!)))
        (ev '(define by-query ;; noqa
               (dmatrix rows #:labels '(0 1 2 1) #:group '(2 2) #:weights '(1 2))))
        (ev '(define bounded (dmatrix rows)))

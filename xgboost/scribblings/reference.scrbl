@@ -611,14 +611,16 @@ thread but one that moves to another OS thread meanwhile, as XGBoost keeps what 
 predicts for each OS thread. So after a change, do not use the booster in a
 @racket[make-parallel-thread-pool] of more than one.
 
-A ranking objective or metric keeps what it computed from the labels, weights and
-groups of a DMatrix: to change these after the first use, make a new DMatrix.
+XGBoost keeps what a ranking objective or metric computed from the labels, weights and
+groups of a DMatrix, and the order of the labels for @racket["survival:cox"] and
+@racket["cox-nloglik"]. Where that is wrong for the new ones, the next round or score is an
+error: make a new DMatrix.
 }
 
 @defproc[(dmatrix-set-group! [dm dmatrix?] [sizes numbers/c]) void?]{
 Sets the number of rows of each query. The sizes must sum to the number of rows.
-@racket[dmatrix-group-ptr] returns their running sums. After the first use of
-@racket[dm], make a new DMatrix instead, as for labels and weights.
+@racket[dmatrix-group-ptr] returns their running sums. After a ranking objective or
+metric has used @racket[dm], make a new DMatrix instead, as for labels.
 }
 
 @deftogether[(@defproc[(dmatrix-set-feature-names! [dm dmatrix?] [names (listof string?)]) void?]
@@ -713,7 +715,9 @@ the data's feature names and categories. The keywords from @racket[#:labels] to
 @racket[#:unseen-category] are those of @racket[dmatrix], and an error for a DMatrix,
 which has its data already. Ranking data, bounds and margins need a DMatrix. Only a ranking
 objective trains with a weight for each query: another one needs a DMatrix without
-@racket[#:group] and @racket[#:qid], or without the weights.
+@racket[#:group] and @racket[#:qid], or without the weights. With
+@tt{lambdarank_unbiased}, no later round may have more rows than the first, or a longer query
+where @tt{lambdarank_pair_method} is @tt{mean}.
 
 An evaluation set in @racket[evals] is a name paired with a DMatrix. It may be a
 table or DataFrame when @racket[X] is one and @racket[labels] names its columns; it is

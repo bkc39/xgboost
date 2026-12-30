@@ -34,10 +34,17 @@
                   gblinear?
                   param-value->string
                   traits
+                  traits-metrics
                   traits-objective
+                  traits-outputs
                   traits-ruinous
                   trees)
-         (only-in "input.rkt" counted refuse subject-who))
+         (only-in "input.rkt" counted refuse subject subject-who)
+         (only-in "kept-rankings.rkt"
+                  check-kept-gradients
+                  check-kept-scores
+                  note-gradients!
+                  note-scores!))
 
 (provide check-evaluation-bins
          check-known-bins
@@ -52,6 +59,7 @@
          linear?
          matrix-labels-per-row
          needs-rows?
+         note-scored!
          no-empty-query
          no-query-weights)
 
@@ -107,7 +115,7 @@
   (define rows (dmatrix-rows dtrain))
   (define weights (dmatrix-weight-length dtrain))
   (when (and (weights-of-queries? dtrain) (not (= weights rows)))
-    (match-define (traits objective _ _ trees _) (booster-traits b #:who who))
+    (match-define (traits objective _ _ trees _ _) (booster-traits b #:who who))
     (unless trees
       (raise-arguments-error who no-query-weights "weights" weights "rows" rows))
     (unless (or own-objective? (takes-query-weights? objective))
@@ -167,8 +175,11 @@
 ;; labels of a set and the metrics. The labels are counted last, as a callback for the log
 ;; may run when the configuration is read.
 (define (check-scored-labels s b dm)
-  (match-define (traits _ outputs metrics _ _) (booster-traits b #:who (subject-who s)))
+  (define t (booster-traits b #:who (subject-who s)))
+  (define outputs (traits-outputs t))
+  (define metrics (traits-metrics t))
   (check-metric-weights s metrics dm)
+  (check-kept-scores s b dm metrics)
   (define labels (matrix-labels-per-row dm))
   (when (and labels (> (max labels outputs) 1))
     (check-labels-fit s labels outputs)
@@ -183,6 +194,12 @@
       [else
        (refuse s
                (format "has ~a labels for each row, and the metric ~a takes one" labels metric))])))
+
+;; For the scoring that comes next, once no set is refused.
+(define (note-scored! who b dms)
+  (define metrics (traits-metrics (booster-traits b #:who who)))
+  (for ([dm (in-list dms)])
+    (note-scores! b dm metrics)))
 
 ;; For some objectives, XGBoost would train trees without a split.
 (define (check-labels who b dtrain)
@@ -216,14 +233,17 @@
        (eq? (checked-own-objective? a) (checked-own-objective? b))))
 
 ;; This is the last check before each round, as a callback may change the objective and the
-;; data.
+;; data, and as it keeps what the round will use.
 (define (check-queries who b dtrain #:own-objective? [own-objective? #f])
   (define now (checked-now b dtrain (and own-objective? #t)))
   (unless (same-check? (booster-impl-checked b) now)
     (check-query-weights who b dtrain #:own-objective? own-objective?)
     (check-ruinous-params who b dtrain)
     (unless own-objective?
-      (check-empty-query who (traits-objective (booster-traits b #:who who)) dtrain))
+      (define t (booster-traits b #:who who))
+      (check-empty-query who (traits-objective t) dtrain)
+      (check-kept-gradients (subject who "the data" '()) b dtrain t)
+      (note-gradients! b dtrain t))
     (set-booster-impl-checked! b now)))
 
 (define hist-updaters '("grow_quantile_histmaker" "grow_gpu_hist"))
@@ -248,7 +268,7 @@
 
 (define (check-trains-on-bins who b dtrain)
   (match (booster-traits b #:who who)
-    [(traits _ _ _ (trees updaters max-bin sparse-threshold) _)
+    [(traits _ _ _ (trees updaters max-bin sparse-threshold) _ _)
      (check-updaters who updaters)
      (define bins (quantile-dmatrix-impl-max-bin dtrain))
      (unless (= max-bin bins)

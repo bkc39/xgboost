@@ -85,6 +85,11 @@ These calls raise an exception now:
        @racket["survival:aft"], and @tt{num_trees} for a model without rounds;}
  @item{a round with a weight for each query and an objective that does not rank. With
        @racket["multi:softprob"] it ended the process;}
+ @item{a round or a score of a ranking objective or metric, @racket["survival:cox"] or
+       @racket["cox-nloglik"] with a DMatrix whose queries or labels changed after its first use.
+       It ended the process, or went by the old ones. Make a new DMatrix;}
+ @item{a round with @tt{lambdarank_unbiased} and more rows than in the first. It ended the
+       process;}
  @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: give
        both to @racket[train], or set @tt{num_class} first on a new @racket[(booster)];}
  @item{@racket[booster-set-param!], @racket[booster-set-config!] or @racket[#:from] with

@@ -34,7 +34,8 @@
          (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!))
          (only-in "../foreign/booster/ruinous-params.rkt" ruinous-params))
 
-(provide (struct-out traits)
+(provide (struct-out debiasing)
+         (struct-out traits)
          (struct-out trees)
          booster-num-feature
          booster-boosted-rounds
@@ -53,6 +54,7 @@
          booster-objective
          booster-outputs
          booster-traits
+         exponential-gain?
          gblinear?
          multi-output-trees?
          param-key->string
@@ -219,6 +221,10 @@
     (~> b (booster-config #:who who) learner))
   (and (equal? device "cpu") (not (equal? kind "gblinear"))))
 
+;; Whether "ndcg" takes 2 to the power of a label, which is the default.
+(define (exponential-gain? b)
+  (not (regexp-match? #rx"\"ndcg_exp_gain\": *\"0\"" (booster-config b))))
+
 (define (config-objective config)
   (~> config learner (hash-ref 'objective) (hash-ref 'name)))
 
@@ -266,8 +272,24 @@
       (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))))
 
 ;; What each round depends on: the name of the objective, the number of outputs, the names of
-;; the metrics that score a DMatrix, a `trees`, or #f for gblinear, and the `ruinous-params`.
-(struct traits (objective outputs metrics trees ruinous))
+;; the metrics that score a DMatrix, a `trees`, or #f for gblinear, a `debiasing`, or #f, and
+;; the `ruinous-params`.
+(struct traits (objective outputs metrics trees debiasing ruinous))
+
+;; With lambdarank_unbiased, an objective learns how much the place of a row in its query
+;; counts. topk: the number of places, or #f if that depends on the queries.
+(struct debiasing (topk))
+
+(define (config-debiasing config)
+  (match (hash-ref (learner config) 'objective)
+    [(hash* ['lambdarank_param (hash* ['lambdarank_unbiased "1"]
+                                      ['lambdarank_pair_method method]
+                                      ['lambdarank_num_pair_per_sample pairs])])
+     (debiasing (and (equal? method "topk")
+                     (if (equal? pairs unset-pairs) 32 (string->number pairs))))]
+    [_ #f]))
+
+(define unset-pairs (number->string (sub1 (expt 2 32))))
 
 ;; The updaters that grow the trees, by name, and what they do with the values.
 (struct trees (updaters max-bin sparse-threshold))
@@ -288,6 +310,7 @@
             (config-outputs config)
             (config-metrics config)
             (config-trees config)
+            (config-debiasing config)
             (ruinous-params (learner config))))
   (define (rounds?)
     (positive? (booster-boosted-rounds b #:who who)))

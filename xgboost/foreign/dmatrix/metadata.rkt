@@ -3,21 +3,25 @@
 ;; DMatrix metadata: setting and getting float / uint / string-feature info
 ;; fields (label, weight, base_margin, group, feature_name, feature_type, …).
 
-(require "../array-interface.rkt"
+(require (only-in ffi/vector u32vector->list u32vector-length)
+         "../array-interface.rkt"
          "../error.rkt"
          "../pointer.rkt"
          "../raw/dmatrix.rkt"
          "../structs.rkt")
 
-(provide dmatrix-set-float-info!
+(provide (struct-out contents)
+         dmatrix-set-float-info!
          dmatrix-set-uint-info!
          dmatrix-set-info-from-interface!
          dmatrix-set-feature-info!
          dmatrix-get-float-info
          dmatrix-bounds-length
+         dmatrix-contents
          dmatrix-derived
          dmatrix-float-info-length
          dmatrix-label-length
+         dmatrix-state
          dmatrix-weight-length
          dmatrix-get-uint-info
          dmatrix-get-feature-info)
@@ -33,6 +37,9 @@
       [("label" "weight" "group" "qid") (set-dmatrix-impl-derived! h (make-hasheq))]
       [else (void)])
     ((current-pointer-window-hook)))
+  (define state (hash-ref (dmatrix-impl-derived h) 'state #f))
+  (when (and state (member field '("label" "weight" "group" "qid")))
+    (set-state-old! state (read-contents h)))
   (xgb-check who
              (begin
                (note-change!)
@@ -95,6 +102,29 @@
                (with-borrowed h ([(rc len _ptr) (xgb-dmatrix-get-uint-info/raw h "group_ptr")])
                  (values rc len))))
   (dmatrix-derived h 'bounds read))
+
+;; The running sums of the queries, of which data without them has one, the labels and the
+;; weights.
+(struct contents (bounds labels weights))
+
+(define (read-contents h)
+  (define bounds (dmatrix-get-uint-info h "group_ptr"))
+  (contents (if (zero? (u32vector-length bounds))
+                (list 0 (dmatrix-rows h))
+                (u32vector->list bounds))
+            (dmatrix-get-float-info h "label")
+            (dmatrix-get-float-info h "weight")))
+
+;; Stands for the contents of a DMatrix until one of them is set, and then has the old ones.
+;; They are read only for a state in use.
+(struct state ([old #:mutable]) #:authentic)
+
+(define (dmatrix-state h)
+  (dmatrix-derived h 'state (lambda () (state #f))))
+
+;; #f if they changed while the state was made.
+(define (dmatrix-contents h s)
+  (if (eq? s (dmatrix-state h)) (read-contents h) (state-old s)))
 
 (define (dmatrix-get-uint-info h field)
   (xgb-check 'dmatrix-get-uint-info

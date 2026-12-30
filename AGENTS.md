@@ -201,7 +201,7 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
   `row-values`, `input-contracts`, `query-contracts`, `query-limits`, `training-contracts`,
-  `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`,
+  `kept-rankings`, `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`,
   `constructor`, `dmatrix`, `quantile`, `quantile-contracts`,
   `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
   `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
@@ -222,9 +222,10 @@ in sub-collection modules (target ≤ 500 lines/file).
   which is `eq?` for matrices with the same bins; only for another one does the shim compare
   the splits with the bins. All that changes the trees, or the kind of booster, must call
   `forget-bins!`.
-  XGBoost ends the process for some data that its objectives take. So what trains calls
-  `check-queries` right before each round, as the last check, and what evaluates calls
-  `check-scored-labels` for each set.
+  XGBoost ends the process, or goes by old data, for some data that its objectives and
+  metrics take. So what trains calls `check-queries` right before each round, as the last check,
+  and what evaluates calls `check-scored-labels` for each set, and then `note-scored!`.
+  `core/kept-rankings.rkt` compares what a DMatrix is with what it was when XGBoost ranked it.
   `check-queries` skips a round whose data and parameters are those that it last checked, so
   what replaces a model or changes a parameter must go through `replace-model!` or
   `change-params!`.
