@@ -54,7 +54,7 @@
          booster-objective
          booster-outputs
          booster-traits
-         exponential-gain?
+         estimates-first-score?
          gblinear?
          multi-output-trees?
          param-key->string
@@ -221,10 +221,6 @@
     (~> b (booster-config #:who who) learner))
   (and (equal? device "cpu") (not (equal? kind "gblinear"))))
 
-;; Whether "ndcg" takes 2 to the power of a label, which is the default.
-(define (exponential-gain? b)
-  (not (regexp-match? #rx"\"ndcg_exp_gain\": *\"0\"" (booster-config b))))
-
 (define (config-objective config)
   (~> config learner (hash-ref 'objective) (hash-ref 'name)))
 
@@ -233,6 +229,13 @@
 
 (define (booster-outputs b #:who who)
   (config-outputs (booster-config b #:who who)))
+
+;; Whether the first score of a model comes from the gradient of its objective.
+(define (estimates-first-score? b #:who who)
+  (match-define (hash* ['objective (hash* ['name objective])]
+                       ['learner_train_param (hash* ['boost_from_average average])])
+    (~> b (booster-config #:who who) learner))
+  (not (or (equal? average "0") (member objective '("survival:aft" "survival:cox")))))
 
 ;; What XGBoost names the metric of an objective, but for a number after "@".
 (define default-metrics
@@ -259,22 +262,31 @@
         "survival:aft" "aft-nloglik"
         "survival:cox" "cox-nloglik"))
 
-;; XGBoost adds the default metric to the configuration when it first scores.
+;; XGBoost adds the default metric to the configuration when it first scores, and gives it the
+;; ranking parameters of the objective.
 (define (config-metrics config)
   (match-define (hash* ['metrics metrics]
-                       ['objective (hash* ['name objective])]
+                       ['objective (and objective (hash* ['name name]))]
                        ['learner_train_param (hash* ['disable_default_eval_metric disabled])])
     (learner config))
   (define default
-    (and (null? metrics) (equal? disabled "0") (hash-ref default-metrics objective #f)))
-  (if default
-      (list default)
-      (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))))
+    (and (null? metrics) (equal? disabled "0") (hash-ref default-metrics name #f)))
+  (if default (list (hash-set objective 'name default)) metrics))
+
+(define (config-ranking config)
+  (hash-ref (hash-ref (learner config) 'objective) 'lambdarank_param #f))
+
+;; "1", or "0" where a label is its own gain, of each metric "ndcg".
+(define (ndcg-gains metrics)
+  (for/list ([metric (in-list metrics)]
+             #:when (regexp-match? #rx"^ndcg" (hash-ref metric 'name)))
+    (match metric
+      [(hash* ['lambdarank_param (hash* ['ndcg_exp_gain gain])]) gain])))
 
 ;; What each round depends on: the name of the objective, the number of outputs, the names of
-;; the metrics that score a DMatrix, a `trees`, or #f for gblinear, a `debiasing`, or #f, and
-;; the `ruinous-params`.
-(struct traits (objective outputs metrics trees debiasing ruinous))
+;; the metrics that score a DMatrix, a `trees`, or #f for gblinear, a `debiasing`, or #f, the
+;; `ruinous-params`, the ranking parameters of the objective, or #f, and the `ndcg-gains`.
+(struct traits (objective outputs metrics trees debiasing ruinous ranking gains))
 
 ;; With lambdarank_unbiased, an objective learns how much the place of a row in its query
 ;; counts. topk: the number of places, or #f if that depends on the queries.
@@ -306,12 +318,15 @@
 (define (booster-traits b #:who who)
   (define (derive)
     (define config (booster-config b #:who who))
+    (define metrics (config-metrics config))
     (traits (config-objective config)
             (config-outputs config)
-            (config-metrics config)
+            (map (lambda (metric) (hash-ref metric 'name)) metrics)
             (config-trees config)
             (config-debiasing config)
-            (ruinous-params (learner config))))
+            (ruinous-params (learner config))
+            (config-ranking config)
+            (ndcg-gains metrics)))
   (define (rounds?)
     (positive? (booster-boosted-rounds b #:who who)))
   (foreign:booster-config-derived b derive #:rounds? rounds?))

@@ -15,11 +15,13 @@
          "../raw/booster.rkt"
          "../raw/global.rkt"
          "../structs.rkt"
-         (only-in "kept-predictions.rkt" change-params! has-model? rounds?)
+         (only-in "kept-predictions.rkt" change-params! forget-scored! has-model? rounds?)
          (only-in "output-widths.rkt" booster-save-json-config)
-         (only-in "ruinous-params.rkt" ruinous-params))
+         (only-in "ruinous-params.rkt" needs-margins? ruinous-params))
 
-(provide load-config!
+(provide copy-to-try
+         load-config!
+         quietly
          set-params!)
 
 (define (size? n)
@@ -133,12 +135,16 @@
   (define changed (config-of who copy))
   (check-changed who model changed (rounds? b))
   (define ruinous (and (not (ruinous-params model)) (ruinous-params changed)))
-  (when ruinous
+  (unless (or (not ruinous) (and (needs-margins? ruinous) (booster-impl-margins? b)))
     (apply raise-arguments-error who ruinous))
+  (define same-objective? (equal? (objective-name model) (objective-name changed)))
   (define (change)
-    (begin0 (quietly (lambda () (raw b #t)))
-            (when globals
-              (xgb-set-global-config/raw globals))))
+    (define status (quietly (lambda () (raw b #t))))
+    (when globals
+      (xgb-set-global-config/raw globals))
+    (when (and (eqv? status xgb-ok) (not same-objective?))
+      (set-booster-impl-trained-on! b '()))
+    status)
   (define first-score? (not (equal? (first-score model) (first-score changed))))
   (xgb-check who (change-params! b change #:first-score? first-score?)))
 
@@ -185,22 +191,67 @@
     (define new (config-of who blank))
     (check-outputs who model (or (objective-outputs new) (named-outputs new model)))))
 
+(define (config-version config)
+  (hash-ref (string->jsexpr config) 'version))
+
+;; XGBoost skips the configuration of another version, without an error.  Any other one makes
+;; the metrics again.
 (define (load-config! who b config)
+  (define (or-false get)
+    (with-handlers ([exn:fail? (lambda (_e) #f)])
+      (get config)))
+  (define same-version?
+    (equal? (or-false config-version) (config-version (booster-save-json-config b #:who who))))
   (define (raw booster [_quiet? #f])
-    (xgb-booster-load-json-config/raw booster config))
+    (define status (xgb-booster-load-json-config/raw booster config))
+    (when (and same-version? (eqv? status xgb-ok))
+      (forget-scored! booster))
+    status)
   (cond
     [(has-model? b)
      (define objective (objective-name (config-of who b)))
-     (define new-objective
-       (with-handlers ([exn:fail? (lambda (_e) #f)])
-         (objective-name (read-learner config))))
+     (define new-objective (or-false (lambda (config) (objective-name (read-learner config)))))
      (when (and new-objective (not (equal? new-objective objective)))
        (raise-arguments-error who
                               "the configuration is of another objective than the model"
                               "objective of the model" objective
                               "objective of the configuration" new-objective))
-     (change-model! who b raw)]
+     (define biases (and same-version? (or-false learned-biases)))
+     (when biases
+       (check-biases who b biases))
+     (change-model! who b raw)
+     (when (equal? biases '(0 . 0))
+       (forget-places! b))]
     [else (xgb-check who (change-params! b (lambda () (raw b))))]))
+
+;; How many places of a query lambdarank_unbiased has a bias for, of the rows with the higher
+;; label of a pair and of the others, or #f.
+(define (learned-biases config)
+  (match (hash-ref (read-learner config) 'objective)
+    [(hash* ['lambdarank_param (hash* ['lambdarank_unbiased "1"])]
+            ['ti+ (list higher ...)]
+            ['tj- (list lower ...)])
+     (cons (length higher) (length lower))]
+    [_ #f]))
+
+;; XGBoost would go past the end of the rest of what it learns the biases with, which is as long
+;; as it was made for the first round.
+(define (check-biases who b biases)
+  (match-define (cons higher lower) biases)
+  (define places (ormap trained-on-places (booster-impl-trained-on b)))
+  (when (and places (or (> higher (cdr places)) (< lower higher)))
+    (raise-arguments-error who
+                           (string-append "the configuration does not have the lambdarank_unbiased "
+                                          "biases of as many places of a query as the model learns")
+                           "places of the model" (cdr places)
+                           "places of the configuration" (min higher lower))))
+
+;; Without biases, XGBoost makes room again.
+(define (forget-places! b)
+  (set-booster-impl-trained-on! b
+                                (for/list ([last (in-list (booster-impl-trained-on b))])
+                                  (match-define (trained-on dm state params _) last)
+                                  (trained-on dm state params #f))))
 
 (define (objective-name learner)
   (hash-ref (hash-ref learner 'objective) 'name))

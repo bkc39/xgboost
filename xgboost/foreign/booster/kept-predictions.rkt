@@ -38,6 +38,7 @@
          count-version!
          create-booster
          follow-scores!
+         forget-scored!
          has-model?
          replace-model!
          rounds?
@@ -262,14 +263,23 @@
   (and (positive? (booster-impl-version b)) (initialized? b)))
 
 ;; These too return the status of `raw`.
-(define (replace-model! b raw)
+;; metrics?: whether XGBoost makes the metrics again, as it does the objective.
+(define (replace-model! b raw #:metrics? [metrics? #f])
   (define (replace)
     (count-version! b)
     (forget-output-widths! b)
     (set-booster-impl-checked! b #f)
-    (begin0 (change-info! b (lambda () (change-config! b raw)))
-            (forget-bins! b)))
+    (define status (change-info! b (lambda () (change-config! b raw))))
+    (forget-bins! b)
+    (when (eqv? status xgb-ok)
+      (set-booster-impl-trained-on! b '())
+      (when metrics?
+        (forget-scored! b)))
+    status)
   (call-as-uninterruptible replace))
+
+(define (forget-scored! b)
+  (set-booster-impl-scored! b (make-weak-hasheq)))
 
 ;; kind?: whether a booster without rounds may become one of gblinear, which takes no bins.
 ;; first-score?: whether the base score, or what an objective makes of it, may be another.

@@ -224,8 +224,11 @@ in sub-collection modules (target ≤ 500 lines/file).
   `forget-bins!`.
   XGBoost ends the process, or goes by old data, for some data that its objectives and
   metrics take. So what trains calls `check-queries` right before each round, as the last check,
-  and what evaluates calls `check-scored-labels` for each set, and then `note-scored!`.
+  and what evaluates calls `check-scored-labels` for each set. The native round or scoring
+  then goes through `train-checked!` or `score-checked`.
   `core/kept-rankings.rkt` compares what a DMatrix is with what it was when XGBoost ranked it.
+  It notes that right after the native call. For a call that failed,
+  `foreign/booster/failed-calls.rkt` tries a copy of the booster to see how far XGBoost got.
   `check-queries` skips a round whose data and parameters are those that it last checked, so
   what replaces a model or changes a parameter must go through `replace-model!` or
   `change-params!`.
@@ -244,7 +247,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
   `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
-  `booster/{core,bins,kept-predictions,kept-outputs,ruinous-params,output-widths,derived,predict,persist,inspect,slice-contract}`.
+  `booster/{core,bins,kept-predictions,kept-outputs,failed-calls,ruinous-params,output-widths,derived,predict,persist,inspect,slice-contract}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster,os-thread}.rkt` (`define-ffi-definer`
   bindings). A buffer of one block goes to the shim as the vector itself, never

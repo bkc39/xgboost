@@ -5,7 +5,7 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in racket/list remove-duplicates)
+           (only-in racket/list make-list remove-duplicates)
            (only-in racket/math infinite? nan?)
            rackunit
            (only-in "../core/booster.rkt" booster-set-params!)
@@ -191,6 +191,24 @@
       (check-pred booster? (train (with-margins) #:from b #:rounds 1 #:params params))
       (booster-set-param! b "base_score" 1)
       (check-true (finite? (predict b rows)))))
+
+  (test-case "a model of base margins takes a first score that has no logarithm"
+    (define (margins)
+      (data #:base-margin (make-list 24 0.5)))
+    (define (same-as-before b use!)
+      (define before (predict b (margins)))
+      (use!)
+      (check-equal? (predict b (margins)) before))
+    (define b (fit aft #:data (margins)))
+    (same-as-before b (lambda () (booster-set-param! b "base_score" 0)))
+    (define later (fit aft #:data (margins)))
+    (define more
+      (train (margins) #:from later #:rounds 1 #:params (list* aft '(base_score . 0) quiet)))
+    (check-equal? (booster-boosted-rounds more) 3)
+    (check-true (finite? (predict more (margins))))
+    (booster-update-one-iter! later 2 (data))
+    (check-refused 'read 'booster-set-param! (list logarithm-problem "base_score: 0")
+                   (lambda () (booster-set-param! later "base_score" 0))))
 
   (test-case "other objectives take the first scores that they took"
     (for ([objective (in-list '("reg:squarederror" "count:poisson" "reg:tweedie" "reg:normal"))]

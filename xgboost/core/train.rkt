@@ -10,7 +10,6 @@
 
 (require (only-in racket/dict dict-keys dict-values in-dict)
          (only-in racket/match match match-define)
-         (only-in threading ~>)
          (prefix-in foreign:
                     (except-in "../foreign.rkt"
                                booster-eval-one-iter
@@ -31,6 +30,7 @@
          (only-in "booster.rkt"
                   booster-num-feature
                   booster-set-params!
+                  estimates-first-score?
                   params->pairs)
          "callback.rkt"
          (only-in "categories.rkt" matrix-coding model-coding uncoded)
@@ -51,7 +51,9 @@
                   check-ruinous-params
                   check-scored-labels
                   labeled?
-                  note-scored!)
+                  note-margins!
+                  score-checked
+                  train-checked!)
          (only-in "row-values.rkt" row-values->f32vector))
 
 (provide as-dmatrix
@@ -192,6 +194,16 @@
        replacement]
       [_ model])))
 
+(define (update-checked! who b iter dtrain)
+  (define (train! after!)
+    (foreign:booster-update-one-iter! b iter dtrain #:who who #:after after!))
+  (train-checked! who b iter dtrain train!))
+
+(define (eval-checked who b iter named-sets)
+  (define (score! after!)
+    (foreign:booster-eval-one-iter b iter named-sets #:who who #:after after!))
+  (score-checked who b (map cdr named-sets) score!))
+
 (define (round-procedures who b dtrain named-sets
                           #:objective-fn objective-fn
                           #:metric-fn metric-fn
@@ -204,9 +216,9 @@
     (when (zero? round)
       (for ([(name dm) (in-dict named-sets)])
         (check-evaluation-bins who name dtrain dm)))
-    (check-queries who b dtrain #:own-objective? objective-fn)
     (cond
       [objective-fn
+       (check-queries who b dtrain #:own-objective? #t)
        (define-values (preds _shape)
          (foreign:booster-predict b dtrain #:output 'margin #:training? #t))
        (define-values (gradient hessian) (objective-fn preds dtrain))
@@ -214,7 +226,7 @@
                                         (derivatives who "the gradient" gradient)
                                         (derivatives who "the Hessian" hessian)
                                         #:who who)]
-      [else (foreign:booster-update-one-iter! b round dtrain #:who who)]))
+      [else (update-checked! who b round dtrain)]))
   (define output (if objective-fn 'margin 'value))
   (define (own-scores)
     (for/list ([(name dm) (in-dict named-sets)])
@@ -226,9 +238,7 @@
     (for ([(name dm) (in-dict named-sets)])
       (check-scored-labels (evals-subject who name) b dm)
       (check-known-bins who b dm "evaluation set" name))
-    (note-scored! who b (dict-values named-sets))
-    (define built-in
-      (~> b (foreign:booster-eval-one-iter round named-sets #:who who) (parse-scores names)))
+    (define built-in (parse-scores (eval-checked who b round named-sets) names))
     (define all (if metric-fn (add-scores who built-in (own-scores)) built-in))
     (when (and early-stopping-rounds (null? all))
       (raise-arguments-error who
@@ -328,6 +338,7 @@
                      #:num-class num-class
                      #:eval-metric eval-metric
                      #:verbosity verbosity))
+  (note-margins! b dtrain)
   (booster-set-params! b pairs #:who who)
   (define-values (update! scores)
     (round-procedures who b dtrain (map cons eval-names eval-sets)
@@ -351,7 +362,9 @@
              (not start)
              (zero? (booster-num-feature b #:who who))
              (labeled? dtrain))
-    (check-query-weights who b dtrain)
+    (check-query-weights who b dtrain
+                         #:own-objective? (and objective-fn
+                                               (not (estimates-first-score? b #:who who))))
     (check-ruinous-params who b dtrain)
     (foreign:booster-reset! b #:who who))
   trained)
@@ -361,8 +374,7 @@
   (adopt-features! (subject who "dtrain" '()) b dtrain)
   (check-labels who b dtrain)
   (check-quantile-use who b dtrain)
-  (check-queries who b dtrain)
-  (foreign:booster-update-one-iter! b iter dtrain))
+  (update-checked! who b iter dtrain))
 
 (define (booster-train-one-iter! b iter dtrain gradient hessian)
   (define who 'booster-train-one-iter!)
@@ -382,5 +394,4 @@
     (check-evaluation-width s (booster-num-feature b #:who who) dm)
     (check-scored-labels s b dm)
     (check-known-bins who b dm "evaluation set" name))
-  (note-scored! who b (map cdr evals))
-  (foreign:booster-eval-one-iter b iter evals))
+  (eval-checked who b iter evals))

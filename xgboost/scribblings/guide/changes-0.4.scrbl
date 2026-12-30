@@ -96,7 +96,7 @@ These calls raise an exception now:
        parameters that give a model with rounds another number of outputs, such as another
        @tt{num_class}, or another number of numbers in @tt{quantile_alpha};}
  @item{@racket[booster-set-config!] with the configuration of another objective than the
-       model's;}
+       model's, or with biases of @tt{lambdarank_unbiased} for more places of a query;}
  @item{a @tt{process_type} of @racket["update"] for a model with @tt{dart}'s weights, with
        another number of outputs in its first rounds, or with trees that have fewer features
        than the model;}

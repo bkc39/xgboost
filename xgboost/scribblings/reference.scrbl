@@ -1290,7 +1290,9 @@ XGBoost's wire format; treat it as opaque.
 
 @defproc[(booster-set-config! [booster booster?] [config string?]) void?]{
 Loads a JSON configuration produced by @racket[booster-config]. For a model that
-has trained or was loaded, one of another objective or another number of outputs is an error.
+has trained or was loaded, one of another objective or another number of outputs is an error,
+and so is one whose biases of @tt{lambdarank_unbiased} are for more places of a query than
+those that the model learns.
 After an error the model is as it was.
 }
 

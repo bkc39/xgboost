@@ -39,9 +39,7 @@
               (create-booster cache (lambda () (xgb-booster-create/raw handles)))))
 
 (define (booster-reset! b #:who [who 'booster-reset!])
-  (xgb-check who (replace-model! b (lambda () (xgb-booster-reset/raw b))))
-  (set-booster-impl-scored! b (make-weak-hasheq))
-  (set-booster-impl-trained-on! b #f))
+  (xgb-check who (replace-model! b (lambda () (xgb-booster-reset/raw b)) #:metrics? #t)))
 
 (define (booster-slice b begin-layer end-layer [step 1])
   (define slice
@@ -63,9 +61,14 @@
 (define (booster-set-params! h params #:who [who 'booster-set-params!])
   (set-params! who h params))
 
-(define (booster-update-one-iter! h iter dtrain #:who [who 'booster-update-one-iter!])
+;; after!: gets the status of the native call, right after it.
+(define (booster-update-one-iter! h iter dtrain
+                                  #:who [who 'booster-update-one-iter!]
+                                  #:after [after! void])
   (define (raw)
-    (train! h dtrain (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
+    (define status (train! h dtrain (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
+    (after! status)
+    status)
   (follow-scores! who h dtrain)
   (xgb-check who (use-predictions! h (list dtrain) raw)))
 

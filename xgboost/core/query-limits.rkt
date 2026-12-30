@@ -4,7 +4,7 @@
 
 (require (only-in ffi/vector u32vector-length u32vector-ref)
          (only-in racket/flonum flsingle)
-         (only-in racket/match match match-define)
+         (only-in racket/match match match-define struct*)
          (only-in racket/string string-prefix?)
          (only-in "../foreign.rkt" dmatrix-get-feature-info dmatrix-get-uint-info dmatrix-rows)
          (only-in "../foreign/booster/bins.rkt"
@@ -26,7 +26,8 @@
                   dmatrix-impl-margin-changes
                   quantile-dmatrix-impl-max-bin
                   quantile-dmatrix?
-                  set-booster-impl-checked!)
+                  set-booster-impl-checked!
+                  set-booster-impl-margins?!)
          (only-in "booster.rkt"
                   booster-objective
                   booster-outputs
@@ -43,8 +44,9 @@
          (only-in "kept-rankings.rkt"
                   check-kept-gradients
                   check-kept-scores
-                  note-gradients!
-                  note-scores!))
+                  keep-gradients!
+                  keep-scores!
+                  next-training))
 
 (provide check-evaluation-bins
          check-known-bins
@@ -59,9 +61,11 @@
          linear?
          matrix-labels-per-row
          needs-rows?
-         note-scored!
          no-empty-query
-         no-query-weights)
+         no-query-weights
+         note-margins!
+         score-checked
+         train-checked!)
 
 ;; The process would end.
 (define (needs-rows? objective)
@@ -115,7 +119,7 @@
   (define rows (dmatrix-rows dtrain))
   (define weights (dmatrix-weight-length dtrain))
   (when (and (weights-of-queries? dtrain) (not (= weights rows)))
-    (match-define (traits objective _ _ trees _ _) (booster-traits b #:who who))
+    (match-define (struct* traits ([objective objective] [trees trees])) (booster-traits b #:who who))
     (unless trees
       (raise-arguments-error who no-query-weights "weights" weights "rows" rows))
     (unless (or own-objective? (takes-query-weights? objective))
@@ -179,7 +183,7 @@
   (define outputs (traits-outputs t))
   (define metrics (traits-metrics t))
   (check-metric-weights s metrics dm)
-  (check-kept-scores s b dm metrics)
+  (check-kept-scores s b dm t)
   (define labels (matrix-labels-per-row dm))
   (when (and labels (> (max labels outputs) 1))
     (check-labels-fit s labels outputs)
@@ -195,11 +199,10 @@
        (refuse s
                (format "has ~a labels for each row, and the metric ~a takes one" labels metric))])))
 
-;; For the scoring that comes next, once no set is refused.
-(define (note-scored! who b dms)
-  (define metrics (traits-metrics (booster-traits b #:who who)))
-  (for ([dm (in-list dms)])
-    (note-scores! b dm metrics)))
+;; score!: scores `dms`, once `check-scored-labels` has refused none, and gives the status of
+;; the native call to its argument.
+(define (score-checked who b dms score!)
+  (keep-scores! who b dms (booster-traits b #:who who) score!))
 
 ;; For some objectives, XGBoost would train trees without a split.
 (define (check-labels who b dtrain)
@@ -211,19 +214,27 @@
 (define (check-ruinous-params who b dtrain)
   (define ruinous (traits-ruinous (booster-traits b #:who who)))
   (unless (or (not ruinous)
-              (and (needs-margins? ruinous)
-                   (positive? (dmatrix-float-info-length dtrain "base_margin"))))
+              (and (needs-margins? ruinous) (margins? dtrain)))
     (apply raise-arguments-error who ruinous)))
 
+(define (margins? dm)
+  (positive? (dmatrix-float-info-length dm "base_margin")))
+
+;; For the parameters that `b` gets later.
+(define (note-margins! b dtrain)
+  (set-booster-impl-margins?! b (margins? dtrain)))
+
 ;; What a round is checked by: the tables of the DMatrix, of which each change makes a new
-;; one, and the counts of the changes of its base margin and of the parameters.
-(struct checked (derived margin-changes params own-objective?) #:authentic)
+;; one, and the counts of the changes of its base margin and of the parameters. next: the
+;; `next-training` of the round.
+(struct checked (derived margin-changes params own-objective? [next #:mutable]) #:authentic)
 
 (define (checked-now b dtrain own-objective?)
   (checked (dmatrix-impl-derived dtrain)
            (dmatrix-impl-margin-changes dtrain)
            (booster-impl-params b)
-           own-objective?))
+           own-objective?
+           #f))
 
 (define (same-check? a b)
   (and a
@@ -233,18 +244,29 @@
        (eq? (checked-own-objective? a) (checked-own-objective? b))))
 
 ;; This is the last check before each round, as a callback may change the objective and the
-;; data, and as it keeps what the round will use.
+;; data.  -> the `next-training`, or #f for one's own objective.
 (define (check-queries who b dtrain #:own-objective? [own-objective? #f])
+  (define last (booster-impl-checked b))
   (define now (checked-now b dtrain (and own-objective? #t)))
-  (unless (same-check? (booster-impl-checked b) now)
-    (check-query-weights who b dtrain #:own-objective? own-objective?)
-    (check-ruinous-params who b dtrain)
-    (unless own-objective?
-      (define t (booster-traits b #:who who))
-      (check-empty-query who (traits-objective t) dtrain)
-      (check-kept-gradients (subject who "the data" '()) b dtrain t)
-      (note-gradients! b dtrain t))
-    (set-booster-impl-checked! b now)))
+  (cond
+    [(same-check? last now) (checked-next last)]
+    [else
+     (check-query-weights who b dtrain #:own-objective? own-objective?)
+     (check-ruinous-params who b dtrain)
+     (note-margins! b dtrain)
+     (unless own-objective?
+       (define t (booster-traits b #:who who))
+       (check-empty-query who (traits-objective t) dtrain)
+       (check-kept-gradients (subject who "the data" '()) b dtrain t)
+       (set-checked-next! now (next-training b dtrain t)))
+     (set-booster-impl-checked! b now)
+     (checked-next now)]))
+
+;; train!: trains round `iter` with the objective of `b`, and gives the status of the native
+;; call to its argument.
+(define (train-checked! who b iter dtrain train!)
+  (define next (check-queries who b dtrain))
+  (keep-gradients! who b iter dtrain next train!))
 
 (define hist-updaters '("grow_quantile_histmaker" "grow_gpu_hist"))
 
@@ -268,7 +290,7 @@
 
 (define (check-trains-on-bins who b dtrain)
   (match (booster-traits b #:who who)
-    [(traits _ _ _ (trees updaters max-bin sparse-threshold) _ _)
+    [(struct* traits ([trees (trees updaters max-bin sparse-threshold)]))
      (check-updaters who updaters)
      (define bins (quantile-dmatrix-impl-max-bin dtrain))
      (unless (= max-bin bins)

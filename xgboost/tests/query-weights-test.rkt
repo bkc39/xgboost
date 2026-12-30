@@ -246,6 +246,25 @@
     (check-refused 'read 'booster-update-one-iter! (row-weights-problem "multi:softprob")
                    (lambda () (booster-update-one-iter! b 3 dm))))
 
+  (test-case "without a round, an objective of one's own needs weights for the first score alone"
+    (define (first-scores objective dm . params)
+      (define b
+        (train dm
+               #:rounds 0
+               #:params (append params (params-of objective))
+               #:objective-fn (lambda (margins _dm) (values margins margins))))
+      (predict b rows))
+    (for ([objective (in-hash-keys objectives)])
+      (with-check-info (['objective objective])
+        (define dm (data objective by-query))
+        (define plain (data objective void))
+        (define given '(base_score . 0.5))
+        (check-equal? (first-scores objective dm given) (first-scores objective plain given))
+        (if (or (ranks? objective) (member objective '("survival:aft" "survival:cox")))
+            (check-equal? (first-scores objective dm) (first-scores objective plain))
+            (check-refused 'read 'train (row-weights-problem objective)
+                           (lambda () (first-scores objective dm)))))))
+
   (define (score b dm)
     (booster-eval-one-iter b 0 (list (cons "valid" dm))))
 
