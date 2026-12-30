@@ -54,7 +54,8 @@
   (test-case "Data"
     (call-with-chapter
      "data"
-     #:errors '(#rx"#:labels has a missing value" #rx"Guest")
+     #:errors '(#rx"#:labels has a missing value" #rx"Guest" #rx"is inside a bin"
+                #rx"cannot be sliced")
      (lambda (ev)
        (check-equal? (ev '(dataset-table-row-count air)) 153)
        (define by-list (ev '(dmatrix->list by-list)))
@@ -77,7 +78,11 @@
                      (ev '(dmatrix-label dtrain)))
        (check-equal? (ev '(dmatrix-feature-names two-labels)) '("month" "day"))
        (check-equal? (ev '(map first (dmatrix-label two-labels))) (map first by-list))
-       (check-equal? (ev '(map dmatrix-rows (list dtest dfit))) '(29 87)))))
+       (check-equal? (ev '(map dmatrix-rows (list dtest dfit))) '(29 87))
+       (check-equal? (ev '(predict by-bins dnew)) (ev '(predict by-bins new)))
+       (ev '(define rows-model
+              (train (dmatrix seen #:labels seen-temps) #:rounds 3 #:params '((max-bin . 16)))))
+       (check-equal? (ev '(booster-dump by-bins)) (ev '(booster-dump rows-model))))))
 
   (test-case "Training"
     (call-with-chapter

@@ -226,6 +226,30 @@ int xgb_booster_feature_score(xgb_booster_t handle, const char* config,
                               uint64_t score_capacity, float* out_scores,
                               uint64_t* out_n_scores);
 
+/* The kinds of split that xgb_booster_find_split_in_bin looks for. */
+enum {
+  XGB_SPLIT_NONE = 0,
+  XGB_SPLIT_OF_NUMBERS = 1,
+  XGB_SPLIT_OF_CATEGORIES = 2
+};
+
+/* Look for a split that sends the values of one bin of a quantile DMatrix two
+ * ways.  The DMatrix has no more than the lower edge of the bin for them, so
+ * XGBoost gives some of its rows a wrong score, without an error.
+ *
+ * That is a split of a feature of numbers at a value that is not an edge of its
+ * bins, or by categories.  The trees are those of the rounds from
+ * `iteration_begin` up to, not including, `iteration_end`; an end of 0 is the
+ * number of boosted rounds.  `*out_kind` is an XGB_SPLIT_* number, and for a
+ * split of numbers `*out_value` is where it is.
+ *
+ * This saves the model to memory and reads it. */
+int xgb_booster_find_split_in_bin(xgb_booster_t handle,
+                                  uint64_t iteration_begin,
+                                  uint64_t iteration_end, xgb_dmatrix_t dmat,
+                                  int* out_kind, uint64_t* out_feature,
+                                  float* out_value);
+
 /* Evaluate the booster on one or more DMatrices, returning the metric line
  * XGBoost would otherwise print after each round.  `names` are user-chosen
  * labels for each entry of `dmats` (e.g. "train", "test"); they appear in

@@ -7,7 +7,9 @@
 ;; function that errors are about; only the high-level API gives it.
 
 (require ffi/vector
-         (only-in "../array-interface.rkt" f32-column-table missing-config)
+         (only-in racket/future processor-count)
+         syntax/parse/define
+         (only-in "../array-interface.rkt" f32-column-table json-number missing-config)
          "../error.rkt"
          "../raw/dmatrix.rkt"
          "../structs.rkt")
@@ -19,7 +21,11 @@
          dmatrix-create-from-dense
          dmatrix-create-from-csr
          dmatrix-create-from-csc
-         dmatrix-create-from-columnar)
+         dmatrix-create-from-columnar
+         quantile-dmatrix-create-from-columns
+         quantile-dmatrix-create-from-csc
+         quantile-dmatrix-create-from-csr
+         quantile-dmatrix-create-from-mat)
 
 (define ((create-from-rows who) data nrow ncol [missing +nan.0])
   (define expected (* nrow ncol))
@@ -80,3 +86,57 @@
                                                     (length columns)
                                                     nrow
                                                     (missing-config missing)))))
+
+(define (quantile-config max-bin missing nthread)
+  (string-append "{\"missing\":" (json-number (real->double-flonum missing))
+                 ",\"max_bin\":" (number->string max-bin)
+                 ",\"nthread\":" (number->string (if nthread (min nthread (processor-count)) 0))
+                 "}"))
+
+;; Defines a function that creates a quantile DMatrix. `raw` takes the proxy, `ref` and,
+;; last, the configuration. `set-metadata!` gets a DMatrix without data: the weights and
+;; the groups shape the bins, so XGBoost needs them first.
+(define-syntax-parse-rule (define-quantile-create name:id (arg:id ...) ;; noqa
+                            #:rows nrow:expr
+                            #:columns ncol:expr
+                            (raw:id raw-arg:expr ...))
+  (define (name arg ... set-metadata! ;; noqa
+                #:who who
+                #:max-bin max-bin
+                #:missing missing
+                #:ref ref
+                #:nthread nthread)
+    (create-quantile who nrow ncol max-bin ref set-metadata!
+                     (lambda (proxy)
+                       (raw proxy ref raw-arg ... (quantile-config max-bin missing nthread))))))
+
+(define (create-quantile who nrow ncol max-bin ref set-metadata! create)
+  (define proxy (xgb-handle who (xgb-proxy-dmatrix-create/raw)))
+  (define (create-from-proxy)
+    (set-metadata! (dmatrix-impl proxy nrow ncol '() #f (box #f)))
+    (xgb-handle who (create proxy)))
+  (define h (dynamic-wind void create-from-proxy (lambda () (xgb-dmatrix-free/raw proxy))))
+  (define cuts (if ref (quantile-dmatrix-impl-cuts ref) (string->uninterned-symbol "cuts")))
+  (quantile-dmatrix-impl h nrow ncol '() #f (box #f) max-bin cuts))
+
+(define-quantile-create quantile-dmatrix-create-from-mat (values nrow ncol)
+  #:rows nrow
+  #:columns ncol
+  (xgb-quantile-dmatrix-create-from-dense/raw values nrow ncol))
+
+(define-quantile-create quantile-dmatrix-create-from-csr (indptr indices values ncol)
+  #:rows (sub1 (u64vector-length indptr))
+  #:columns ncol
+  (xgb-quantile-dmatrix-create-from-csr/raw indptr indices values ncol))
+
+(define-quantile-create quantile-dmatrix-create-from-csc (indptr indices values nrow)
+  #:rows nrow
+  #:columns (sub1 (u64vector-length indptr))
+  (xgb-quantile-dmatrix-create-from-csc/raw indptr indices values nrow))
+
+(define-quantile-create quantile-dmatrix-create-from-columns (columns)
+  #:rows (f32vector-length (car columns))
+  #:columns (length columns)
+  (xgb-quantile-dmatrix-create-from-columns/raw (f32-column-table columns)
+                                                (length columns)
+                                                (f32vector-length (car columns))))

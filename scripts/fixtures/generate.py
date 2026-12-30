@@ -298,6 +298,7 @@ CATEGORICAL_ROUNDS = 6
 COLORS = ["", "10", "9", "Zinc", "blue", "red", "é"]
 SHAPES = ["cone", "cube", "ring"]
 ZIPS = [-5, 10, 20, 100]
+SIZES = ["tiny", "small", "medium", "large", "huge"]
 
 
 @dataclass(frozen=True)
@@ -320,6 +321,65 @@ CATEGORICAL_CASES = [
     # Fewer categories than the limit are split one by one, others into two sets.
     CategoricalCase(
         "onehot", {**SQUARED_ERROR, "max_cat_to_onehot": 5}, {"color": COLORS, "shape": SHAPES}
+    ),
+]
+
+
+QUANTILE_TRAIN_ROWS = 200
+QUANTILE_ROWS = 40
+QUANTILE_ROUNDS = 6
+# More values than bins, so the cuts lie between them.
+FINE_LEVELS = np.arange(-64, 65) / 32
+
+
+@dataclass(frozen=True)
+class QuantileCase:
+    name: str
+    seed: int
+    params: dict
+    label: object
+    missing: float = 0.0
+    weighted: bool = False
+    ranking: bool = False
+    # Whether the first column is of text.
+    text: bool = False
+
+
+def quantile_grade(x, rng):
+    return np.digitize(2 * x[:, 0] + rng.normal(0, 0.5, len(x)), [-1, 0.5, 2])
+
+
+QUANTILE_CASES = [
+    QuantileCase(
+        "weighted",
+        seed=19,
+        params={**SQUARED_ERROR, "max_bin": 16},
+        label=regression_label,
+        missing=0.1,
+        weighted=True,
+    ),
+    QuantileCase(
+        "binary",
+        seed=1,
+        params={"objective": "binary:logistic", "max_bin": 64},
+        label=binary_label,
+        missing=0.1,
+    ),
+    QuantileCase(
+        "categorical",
+        seed=15,
+        params={**SQUARED_ERROR, "max_bin": 16},
+        label=regression_label,
+        missing=0.1,
+        text=True,
+    ),
+    QuantileCase(
+        "ranking",
+        seed=0,
+        params={"objective": "rank:ndcg", "eval_metric": "ndcg@5", "max_bin": 16},
+        label=quantile_grade,
+        weighted=True,
+        ranking=True,
     ),
 ]
 
@@ -1068,6 +1128,81 @@ def generate_categorical(case, version):
     ]
 
 
+def quantile_matrix(x, y, weight, max_bin, sizes=None, ref=None):
+    return xgb.QuantileDMatrix(
+        x,
+        label=y,
+        weight=weight,
+        group=sizes,
+        ref=ref,
+        max_bin=max_bin,
+        enable_categorical=True,
+        nthread=1,
+    )
+
+
+def generate_quantile(case, version):
+    rng = np.random.default_rng(case.seed)
+    max_bin = case.params["max_bin"]
+
+    def draw_set(rows):
+        x = rng.choice(FINE_LEVELS, (rows, COLUMNS))
+        y = case.label(x, rng)
+        x[rng.random(x.shape) < case.missing] = np.nan
+        sizes = [rows // 10] * 10 if case.ranking else None
+        weight = rng.choice(WEIGHTS, len(sizes or x)) if case.weighted else None
+        return x, y, weight, sizes
+
+    def columns(x):
+        """The text says in which fifth of the range the number is."""
+        numbers = {f"x{i}": x[:, i].tolist() for i in range(COLUMNS)}
+        fifths = [NAN if np.isnan(cell) else SIZES[int((cell + 2) / 0.81)] for cell in x[:, 0]]
+        return {**numbers, "x0": fifths}
+
+    def features(x):
+        return categorical_frame(columns(x), {"x0": sorted(SIZES)}) if case.text else x
+
+    def field(name, x, y, weight, sizes):
+        if not case.text:
+            return (*data(name, x, y, weight), *([("sizes", *sizes)] if sizes else []))
+        cells = [[name, *values] for name, values in columns(x).items()]
+        return (name, ("labels", *y.tolist()), ("columns", *cells))
+
+    train, test = draw_set(QUANTILE_TRAIN_ROWS), draw_set(QUANTILE_ROWS)
+    x, y, weight, sizes = train
+    dtrain = quantile_matrix(features(x), y, weight, max_bin, sizes)
+    x_test, y_test, weight_test, sizes_test = test
+    deval = quantile_matrix(features(x_test), y_test, weight_test, max_bin, sizes_test, dtrain)
+    params = {"max_depth": 3, "min_child_weight": 3.5, **case.params, "nthread": 1, "seed": 0}
+    make = partial(quantile_matrix, max_bin=max_bin, sizes=sizes)
+    refuse_fragile(params, features(x), y, weight, QUANTILE_ROUNDS, rng, make=make)
+    scores = {}
+    booster = xgb.train(
+        params,
+        dtrain,
+        QUANTILE_ROUNDS,
+        evals=[(dtrain, "train"), (deval, "eval")],
+        evals_result=scores,
+        verbose_eval=False,
+    )
+    starts, cuts = dtrain.get_quantile_cut()
+    return [
+        ("case", case.name),
+        ("xgboost", version),
+        param_field(params),
+        ("rounds", QUANTILE_ROUNDS),
+        field("train", *train),
+        field("eval", *test),
+        ("cuts", ("starts", *starts.tolist()), ("values", *cuts.tolist())),
+        ("scores", *history(scores)),
+        (
+            "predictions",
+            ("train", *booster.predict(dtrain).tolist()),
+            ("eval", *booster.predict(deval).tolist()),
+        ),
+    ]
+
+
 TREE_ROWS = 200
 TREE_ROUNDS = 3
 
@@ -1689,6 +1824,7 @@ def main():
         (fixtures, CASES, generate),
         (fixtures / "predictions", PREDICTION_CASES, generate_prediction),
         (fixtures / "categorical", CATEGORICAL_CASES, generate_categorical),
+        (fixtures / "quantile", QUANTILE_CASES, generate_quantile),
         (fixtures / "estimators", ESTIMATOR_CASES, generate_estimator),
         (fixtures / "trees", TREE_CASES, generate_trees),
     ]:

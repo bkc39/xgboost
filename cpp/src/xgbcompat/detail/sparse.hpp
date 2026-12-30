@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace xgbcompat {
 
@@ -27,5 +28,27 @@ struct SparseInterfaces {
 // argument `bound_name`.
 [[gnu::visibility("hidden")]] SparseInterfaces checked_interfaces(
     const SparseArrays& arrays, const char* bound_name, std::uint64_t bound);
+
+struct OwnedCsr {
+  std::vector<std::uint64_t> indptr;
+  std::vector<std::uint32_t> indices;
+  std::vector<float> values;
+
+  [[nodiscard]] SparseArrays arrays() const {
+    return {indptr.data(), indptr.size(), indices.data(), values.data(),
+            values.size()};
+  }
+};
+
+// These take arrays that `checked_interfaces` has accepted.
+//
+// Whether the columns of each row are in ascending order.  Refuses a column
+// that a row has twice.
+[[gnu::visibility("hidden")]] bool rows_in_order(const SparseArrays& csr);
+[[gnu::visibility("hidden")]] OwnedCsr with_rows_in_order(
+    const SparseArrays& csr);
+// The rows of the result are in order.
+[[gnu::visibility("hidden")]] OwnedCsr csc_to_csr(const SparseArrays& csc,
+                                                  std::uint64_t nrow);
 
 }  // namespace xgbcompat

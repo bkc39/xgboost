@@ -290,4 +290,46 @@ each feature begin in the second:
 (dmatrix-quantile-cut dfit)
 ]
 
+@section[#:tag "guide-quantile"]{Less memory}
+
+The tree method @racket["hist"] uses the bins, not the values. A @racket[quantile-dmatrix]
+keeps nothing else, and takes much less memory. Its number of bins must be that of the
+training. Evaluation data takes the bins from the training data, its @racket[#:ref]:
+
+@examples[#:eval ev #:label #f
+(define-values (seen new) (split-at (map list (column "wind") (column "month")) 100))
+(define-values (seen-temps new-temps) (split-at (column "temp") 100))
+
+(define dseen (quantile-dmatrix seen #:labels seen-temps #:max-bin 16))
+(define dnew (quantile-dmatrix new #:labels new-temps #:ref dseen))
+(define by-bins
+  (train dseen
+         #:rounds 3
+         #:params '((max-bin . 16))
+         #:evals (list (cons "new" dnew))))
+]
+
+The model is that of a @racket[dmatrix], and predicts the same from bins and from rows:
+
+@examples[#:eval ev #:label #f
+(equal? (predict by-bins dnew) (predict by-bins new))
+]
+
+Bins that were made without @racket[#:ref] may have a split of the model inside, which is an
+error. A @racket[dmatrix] always works:
+
+@examples[#:eval ev #:label #f
+(eval:error (predict by-bins (quantile-dmatrix new #:max-bin 16)))
+(equal? (predict by-bins (dmatrix new)) (predict by-bins new))
+]
+
+The values are gone. In their place are the lower edges of the bins, and some functions
+refuse such a DMatrix:
+
+@examples[#:eval ev #:label #f
+(take new 3)
+(take (dmatrix->list dnew) 3)
+(eval:error (dmatrix-slice dseen '(0 1)))
+]
+
 @(close-xgboost-eval ev)

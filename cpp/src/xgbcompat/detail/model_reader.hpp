@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -311,6 +312,23 @@ class UbjReader {
         },
         [&](char type, std::string_view bytes) {
           all = kIntegers.has(type) && append(type, bytes, out);
+        });
+    return all;
+  }
+
+  // Whether there is an array of 32-bit floats, which it adds to `out`.
+  bool floats(std::vector<float>& out) {
+    bool all = in_.peek() == '[';
+    each_element(
+        [&] {
+          all = false;
+          skip();
+        },
+        [&](char type, std::string_view bytes) {
+          all = type == 'd';
+          for (std::size_t i = 0; all && i < bytes.size(); i += sizeof(float))
+            out.push_back(std::bit_cast<float>(static_cast<std::uint32_t>(
+                big_endian(bytes.substr(i, sizeof(float))))));
         });
     return all;
   }

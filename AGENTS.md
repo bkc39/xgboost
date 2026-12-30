@@ -131,6 +131,8 @@ models and the rows of Python's `trees_to_dataframe` for each, with `#f` for a n
 `training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries,
 `estimator-defaults.rktd` has what the estimators give to `train` without arguments, and
 `multi-label.rktd` has a model with several labels for each row.
+`python/quantile/` holds what `QuantileDMatrix` gives: its bins, and what a model trained on
+them predicts, for `python-test.rkt`.
 No test or CI job needs Python. The files ship in the package, as every test does. To
 write them again, from the repository root on x86_64-linux:
 
@@ -177,6 +179,13 @@ raco test xgboost/examples/test/24-cuda-regression.rkt xgboost/tests/gpu-estimat
   that XGBoost would leave its memory on, and gives the booster its trees back. It looks only
   when `process_type` is given: a later change of `num_class`, `num_target` or
   `num_parallel_tree` during an update is not seen.
+- `cpp/src/xgbcompat/booster/splits.cpp` - finds the first split of a model that is inside a
+  bin of a quantile DMatrix: one whose value is not among the cuts of the feature. The cuts of
+  a feature of numbers start with -infinity, those of categories do not. A split of a pruned,
+  deleted node does not count.
+- `cpp/src/xgbcompat/dmatrix/quantile.cpp` - makes a quantile DMatrix from rows, columns, CSR or
+  CSC. XGBoost asks for its data several times, through the callbacks of
+  `detail/batch_source.cpp`: no exception may leave them, so one is kept until XGBoost returns.
 - `cpp/tests/xgbcompat/booster/damaged_models_test.cpp` - damages 300 models at random and uses
   each in a process of its own. After a change to the check, or a new XGBoost, run more:
   `XGBCOMPAT_DAMAGED_MODELS=3000 cpp/build/xgbcompat_tests --gtest_filter='*Damaged*'`.
@@ -192,7 +201,8 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
   `row-values`, `input-contracts`, `query-contracts`, `query-limits`, `training-contracts`,
-  `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`,
+  `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`,
+  `constructor`, `dmatrix`, `quantile`, `quantile-contracts`,
   `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
   `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
   `estimator-contracts`, `estimator`, `ranker`, `model-contracts`, `trees`. `cv` trains with
@@ -204,6 +214,14 @@ in sub-collection modules (target ≤ 500 lines/file).
   for the `xgb_*` functions that take JSON. Its `f32-column-table` holds the addresses of
   columns in memory that the collector updates, so columns are not copied, except a vector
   that is not a whole block of the collector's.
+  XGBoost scores the rows of a quantile DMatrix wrongly, without an error, if a split of the
+  model is inside a bin: what predicts or evaluates must call `check-known-bins` of
+  `core/query-limits.rkt`, and what trains `check-quantile-use`, and `check-evaluation-bins`
+  for each evaluation set before the first round. `foreign/booster/bins.rkt`
+  keeps, for each booster, the matrices that are known to be right, by their token `cuts`,
+  which is `eq?` for matrices with the same bins; only for another one does the shim compare
+  the splits with the bins. All that changes the trees, or the kind of booster, must call
+  `forget-bins!`.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost; the tables of the ranker and the forests change
@@ -216,7 +234,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
   `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
-  `booster/{core,kept-predictions,kept-outputs,output-widths,derived,predict,persist,inspect,slice-contract}`.
+  `booster/{core,bins,kept-predictions,kept-outputs,output-widths,derived,predict,persist,inspect,slice-contract}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster,os-thread}.rkt` (`define-ffi-definer`
   bindings). A buffer of one block goes to the shim as the vector itself, never

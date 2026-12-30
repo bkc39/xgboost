@@ -23,6 +23,8 @@
         @racket[train])
   (list "choose parameters, or the number of rounds, on little data"
         @elem{@racket[cv], then a fit or @racket[train]: see @secref["cross-validation"]})
+  (list "train on much data in less memory"
+        @elem{@racket[train] with a @racket[quantile-dmatrix]: see @secref["guide-quantile"]})
   (list "do something between two rounds" @elem{a loop of your own: see @secref["own-loop"]}))]
 
 A fit and @racket[train] give the same model for the same parameters. After early stopping a

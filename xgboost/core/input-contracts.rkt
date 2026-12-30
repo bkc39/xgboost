@@ -51,6 +51,7 @@
          row-values-problem
          row-values/c
          source-X
+         source-features
          source-names
          source-rows)
 
@@ -332,12 +333,14 @@
                  [(and rows n (positive? rows) (positive? n) (zero? (remainder n rows))) #f]
                  [else (row-values-problem src v #:optional? optional?)]))))
 
-;; used: the names of the columns that are not features.
+;; used: the names of the columns that are not features. -> a list, or #f without names.
+(define (source-features src used)
+  (and (source-names src)
+       (feature-names (source-X src) (source-selected src) used)))
+
 (define (feature-count src used)
-  (match-define (source X selected _rows width) src)
-  (if (source-names src)
-      (length (feature-names X selected used))
-      width))
+  (define features (source-features src used))
+  (if features (length features) (source-width src)))
 
 ;; Preconditions: #t, or a sentence about several arguments. The arguments that
 ;; may name a column, and those with an entry per feature, are by keyword.

@@ -26,6 +26,11 @@
          xgb-dmatrix-create-from-csc/raw
          xgb-dmatrix-create-from-columnar/raw
          xgb-dmatrix-create-from-columns/raw
+         xgb-proxy-dmatrix-create/raw
+         xgb-quantile-dmatrix-create-from-dense/raw
+         xgb-quantile-dmatrix-create-from-csr/raw
+         xgb-quantile-dmatrix-create-from-csc/raw
+         xgb-quantile-dmatrix-create-from-columns/raw
          xgb-dmatrix-slice/raw
          xgb-dmatrix-set-float-info/raw
          xgb-dmatrix-set-uint-info/raw
@@ -108,6 +113,65 @@
         (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_columns
+  #:wrap (allocator xgb-dmatrix-free/raw))
+
+;; XGBoost does not check that it is given a real proxy, so only one has this type.
+(define-cpointer-type _ProxyDMatrix _DMatrix)
+
+(define-xgb xgb-proxy-dmatrix-create/raw
+  (_fun -> _ProxyDMatrix/null)
+  #:c-id xgb_proxy_dmatrix_create
+  #:wrap (allocator xgb-dmatrix-free/raw))
+
+(define-xgb xgb-quantile-dmatrix-create-from-dense/raw
+  (_fun _ProxyDMatrix
+        (ref : _DMatrix/null)
+        (data : _f32vector)
+        (nrow : _uint64)
+        (ncol : _uint64)
+        (config : _string/utf-8)
+        -> _DMatrix/null)
+  #:c-id xgb_quantile_dmatrix_create_from_dense
+  #:wrap (allocator xgb-dmatrix-free/raw))
+
+(define-xgb xgb-quantile-dmatrix-create-from-csr/raw
+  (_fun _ProxyDMatrix
+        (ref : _DMatrix/null)
+        (indptr : _u64vector)
+        (_uint64 = (u64vector-length indptr))
+        (indices : _u32vector)
+        (data : _f32vector)
+        (_uint64 = (f32vector-length data))
+        (ncol : _uint64)
+        (config : _string/utf-8)
+        -> _DMatrix/null)
+  #:c-id xgb_quantile_dmatrix_create_from_csr
+  #:wrap (allocator xgb-dmatrix-free/raw))
+
+(define-xgb xgb-quantile-dmatrix-create-from-csc/raw
+  (_fun _ProxyDMatrix
+        (ref : _DMatrix/null)
+        (indptr : _u64vector)
+        (_uint64 = (u64vector-length indptr))
+        (indices : _u32vector)
+        (data : _f32vector)
+        (_uint64 = (f32vector-length data))
+        (nrow : _uint64)
+        (config : _string/utf-8)
+        -> _DMatrix/null)
+  #:c-id xgb_quantile_dmatrix_create_from_csc
+  #:wrap (allocator xgb-dmatrix-free/raw))
+
+;; `table` is from `f32-column-table`.
+(define-xgb xgb-quantile-dmatrix-create-from-columns/raw
+  (_fun _ProxyDMatrix
+        (ref : _DMatrix/null)
+        (table : _pointer)
+        (ncol : _uint64)
+        (nrow : _uint64)
+        (config : _string/utf-8)
+        -> _DMatrix/null)
+  #:c-id xgb_quantile_dmatrix_create_from_columns
   #:wrap (allocator xgb-dmatrix-free/raw))
 
 (define-xgb xgb-dmatrix-slice/raw

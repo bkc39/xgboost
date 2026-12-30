@@ -21,4 +21,5 @@
     ("34-classifier.rkt" 300)
     ("35-regressor.rkt" 300)
     ("36-ranker.rkt" 300)
-    ("37-random-forest.rkt" 300)))
+    ("37-random-forest.rkt" 300)
+    ("38-quantile-dmatrix.rkt" 300)))

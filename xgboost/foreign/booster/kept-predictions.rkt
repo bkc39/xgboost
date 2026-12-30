@@ -26,6 +26,7 @@
          (only-in "../raw/dmatrix.rkt" DMatrix?)
          "../raw/os-thread.rkt"
          "../structs.rkt"
+         (only-in "bins.rkt" forget-bins! known-bins? trained-on-known-bins!)
          (only-in "derived.rkt" change-config! change-info!)
          (only-in "output-widths.rkt"
                   booster-save-json-config
@@ -146,9 +147,14 @@
     (xgb-check who (use-predictions! b (list dm) raw))))
 
 ;; The status of a round.  Even one that failed may have changed the predictions.
-(define (train! b raw)
+(define (train! b dm raw)
   (count-version! b)
-  (raw))
+  (define known? (known-bins? b dm))
+  (define status (raw))
+  (if (and known? (eqv? status xgb-ok))
+      (trained-on-known-bins! b dm)
+      (forget-bins! b))
+  status)
 
 (define (find-complete b dm)
   (define e (find-entry b dm))
@@ -193,7 +199,7 @@
     (define-values (status _shape _dim) (predict-margins b dm #f))
     status)
   (define (train-now)
-    (train! b (lambda () (raw width))))
+    (train! b dm (lambda () (raw width))))
   (define (train)
     (cond
       [(and fits? (eq? found (find-complete b dm)) (= params (booster-impl-params b)))
@@ -245,15 +251,19 @@
   (define (replace)
     (count-version! b)
     (forget-output-widths! b)
-    (change-info! b (lambda () (change-config! b raw))))
+    (begin0 (change-info! b (lambda () (change-config! b raw)))
+            (forget-bins! b)))
   (call-as-uninterruptible replace))
 
-(define (change-params! b raw #:outputs? [outputs? #t])
+;; kind?: whether a booster without rounds may become one of gblinear, which takes no bins.
+(define (change-params! b raw #:outputs? [outputs? #t] #:kind? [kind? #t])
   (define (change)
     (set-booster-impl-params! b (add1 (booster-impl-params b)))
-    (cond
-      [outputs?
-       (forget-output-widths! b)
-       (change-config! b raw)]
-      [else (raw)]))
+    (begin0 (cond
+              [outputs?
+               (forget-output-widths! b)
+               (change-config! b raw)]
+              [else (raw)])
+            (when kind?
+              (forget-bins! b))))
   (call-as-uninterruptible change))

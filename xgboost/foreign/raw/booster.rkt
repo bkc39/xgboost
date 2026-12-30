@@ -49,6 +49,7 @@
          xgb-booster-dump-model/raw
          xgb-booster-dump-model-with-features/raw
          xgb-booster-feature-score/raw
+         xgb-booster-find-split-in-bin/raw
          xgb-booster-eval-one-iter/raw)
 
 (define-cpointer-type _Booster)
@@ -349,6 +350,18 @@
         -> (rc : _int)
         -> (values rc out-feature-len out-n-features out-dim out-n-scores))
   #:c-id xgb_booster_feature_score)
+
+(define _split-in-bin
+  (_enum '(none numbers categories)))
+
+(define-xgb xgb-booster-find-split-in-bin/raw
+  (_fun _Booster _uint64 _uint64 _DMatrix
+        (kind : (_ptr o _split-in-bin))
+        (feature : (_ptr o _uint64))
+        (value : (_ptr o _float))
+        -> (rc : _int)
+        -> (values rc kind feature value))
+  #:c-id xgb_booster_find_split_in_bin)
 
 ;; XGBoosterEvalOneIter takes parallel arrays of DMatrix handles + names.
 ;; The C shim copies the result into `buf`; rc=2 / out-len communicates

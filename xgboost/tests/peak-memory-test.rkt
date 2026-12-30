@@ -25,9 +25,11 @@
   (define (in-file path)
     `(file ,(path->string path)))
 
-  ;; "5" sets VmHWM, the peak, to the memory in use.
+  ;; "5" sets VmHWM, the peak, to the memory in use. Racket keeps the memory that a
+  ;; collection frees, and a copy would fit in it, so the program gives it back first.
   (define (program data action)
     `((require ffi/unsafe
+               ffi/unsafe/vm
                ffi/vector
                ,(in-file main)
                (prefix-in foreign: ,(in-file foreign))
@@ -47,6 +49,7 @@
                         #:labels (for/list ([r (in-range 20)]) r))
                #:rounds 2 #:params '((verbosity . 0))))
       (define input ,data)
+      (vm-eval '(heap-reserve-ratio 0.0))
       (for ([_ (in-range 3)]) (collect-garbage))
       (display-to-file 5 ,clear-refs #:exists 'append)
       (define memory (process-memory "VmRSS:"))
@@ -93,6 +96,21 @@
         (define peak (growth data action))
         (when (and from-rows peak)
           (check-below-half (- peak from-rows)))))
+
+    (test-case "columns->quantile-dmatrix takes no more memory than quantile-dmatrix"
+      (define rows-peak (growth rows `(quantile-dmatrix input #:ncol ,ncol)))
+      (define columns-peak (growth columns '(columns->quantile-dmatrix input)))
+      (when (and rows-peak columns-peak)
+        (check-below-half (- columns-peak rows-peak))))
+
+    (test-case "a quantile DMatrix and its training take less than half the memory of a dmatrix"
+      (define (training constructor)
+        `(let ([dm (,constructor input #:ncol ,ncol #:labels one-column)])
+           (list dm (train dm #:rounds 5 #:params '((verbosity . 0))))))
+      (define plain (growth rows (training 'dmatrix)))
+      (define quantile (growth rows (training 'quantile-dmatrix)))
+      (when (and plain quantile)
+        (check < quantile (/ plain 2))))
 
     (test-case "inplace-predict-columns does not copy the columns"
       (match (growth columns '(inplace-predict-columns model input #:as 'f32vector))

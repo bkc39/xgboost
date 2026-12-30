@@ -33,7 +33,9 @@
                     (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config))
          (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!)))
 
-(provide booster-num-feature
+(provide (struct-out traits)
+         (struct-out trees)
+         booster-num-feature
          booster-boosted-rounds
          booster-reset!
          booster-slice
@@ -49,7 +51,7 @@
          booster-kind
          booster-objective
          booster-outputs
-         booster-scoring
+         booster-traits
          gblinear?
          multi-output-trees?
          param-key->string
@@ -238,12 +240,26 @@
       (list default)
       (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))))
 
-;; -> the number of outputs, and the names of the metrics that score a DMatrix, as a pair.
+;; What each round depends on: the number of outputs, the names of the metrics that score
+;; a DMatrix, and a `trees`, or #f for gblinear.
+(struct traits (outputs metrics trees))
+
+;; The updaters that grow the trees, by name, and what they do with the values.
+(struct trees (updaters max-bin sparse-threshold))
+
+(define (config-trees config)
+  (define booster (gradient-booster config))
+  (match (hash-ref booster 'gbtree booster)
+    [(hash* ['updater (list (hash* ['name updaters]) ...)]
+            ['tree_train_param (hash* ['max_bin max-bin] ['sparse_threshold threshold])])
+     (trees updaters (string->number max-bin) (string->number threshold))]
+    [_ #f]))
+
 ;; The configuration is read once until it changes; the first round may change the outputs.
-(define (booster-scoring b #:who who)
+(define (booster-traits b #:who who)
   (define (derive)
     (define config (booster-config b #:who who))
-    (cons (config-outputs config) (config-metrics config)))
+    (traits (config-outputs config) (config-metrics config) (config-trees config)))
   (define (rounds?)
     (positive? (booster-boosted-rounds b #:who who)))
   (foreign:booster-config-derived b derive #:rounds? rounds?))

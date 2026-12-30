@@ -14,15 +14,28 @@
                     void/reference-sink)
            (only-in ffi/unsafe/vm vm-eval)
            ffi/vector
+           (only-in racket/list range)
+           (only-in racket/match match-lambda)
            rackunit
            syntax/parse/define
            "../foreign.rkt"
            (only-in "../foreign/array-interface.rkt" f32-column-table)
+           (only-in "../foreign/dmatrix/create.rkt"
+                    quantile-dmatrix-create-from-columns
+                    quantile-dmatrix-create-from-csc
+                    quantile-dmatrix-create-from-csr
+                    quantile-dmatrix-create-from-mat)
            (only-in "../foreign/pointer.rkt" current-pointer-window-hook)
            (only-in "../foreign/raw.rkt" xgb-dmatrix-get-data-as-csr/raw)
            (only-in "../foreign/raw/booster.rkt" _Booster)
            (only-in "../foreign/raw/library.rkt" define-xgb)
-           (only-in "../main.rkt" columns->dmatrix inplace-predict-columns)
+           (only-in "../main.rkt"
+                    columns->dmatrix
+                    columns->quantile-dmatrix
+                    csc->quantile-dmatrix
+                    csr->quantile-dmatrix
+                    inplace-predict-columns
+                    quantile-dmatrix)
            (only-in "fixtures.rkt" prediction-as))
 
   ;; A block of 2 MiB or more moves only at its first collection, which its own
@@ -64,7 +77,12 @@
     bs)
 
   (define (address v)
-    (cast (f32vector->cpointer v) _pointer _uintptr))
+    (define ->cpointer
+      (cond
+        [(f32vector? v) f32vector->cpointer]
+        [(u32vector? v) u32vector->cpointer]
+        [else u64vector->cpointer]))
+    (cast (->cpointer v) _pointer _uintptr))
 
   ;; The columns of a column-major matrix, in fresh vectors.
   (define (split-columns cells nrow)
@@ -82,6 +100,11 @@
     (define bs (make-bytes (* 4 n)))
     (memcpy bs (u32vector->cpointer indices) (bytes-length bs))
     (list (dmatrix-ncol dm) bs (f32-bytes data)))
+
+  ;; The bins and the entries, which are the lower edges of the bins.
+  (define (bins dm)
+    (define-values (starts cuts) (dmatrix-get-quantile-cut dm))
+    (list (contents dm) (f32-bytes cuts) (u64vector->list starts)))
 
   ;; At least `times` rounds, and more until a vector has moved.
   (define (check-everything #:rows nrow #:outputs outputs #:times times #:trip-bytes trip-bytes)
@@ -120,6 +143,13 @@
       (booster-update-one-iter! b 0 dm)
       (values b dm))
     (define-values (b _dm) (make-booster))
+    (define (make-bins create . arguments)
+      (define (set-labels! dm)
+        (dmatrix-set-float-info! dm "label" (copy-f32 labels)))
+      (bins (keyword-apply create
+                           '(#:max-bin #:missing #:nthread #:ref #:who)
+                           (list 64 +nan.0 #f #f 'test)
+                           (append arguments (list set-labels!)))))
     (define calls
       (hash
        "in-place dense"
@@ -158,6 +188,20 @@
        (lambda ()
          (contents (dmatrix-create-from-csc (copy-u64 column-starts) (copy-u32 row-of)
                                             (copy-f32 by-column) nrow)))
+       "a quantile DMatrix from rows"
+       (lambda ()
+         (make-bins quantile-dmatrix-create-from-mat (copy-f32 cells) nrow 2))
+       "a quantile DMatrix from CSR"
+       (lambda ()
+         (make-bins quantile-dmatrix-create-from-csr (copy-u64 row-starts) (copy-u32 column-of)
+                    (copy-f32 cells) 2))
+       "a quantile DMatrix from CSC"
+       (lambda ()
+         (make-bins quantile-dmatrix-create-from-csc (copy-u64 column-starts) (copy-u32 row-of)
+                    (copy-f32 by-column) nrow))
+       "a quantile DMatrix from columns"
+       (lambda ()
+         (make-bins quantile-dmatrix-create-from-columns (split-columns by-column nrow)))
        "custom gradients"
        (lambda ()
          (define-values (fresh dm) (make-booster))
@@ -330,28 +374,58 @@
            (check-true (ptr-equal? (ptr-ref table _gcpointer i) (f32vector->cpointer column))
                        (format "column ~a is a copy" i))))))
 
-    (for ([(name call result)
-           (in-parallel
-            '("columns->dmatrix" "inplace-predict-columns")
-            (list (lambda (columns) (contents (columns->dmatrix columns)))
-                  (lambda (columns)
-                    (f32-bytes (inplace-predict-columns b columns #:as 'f32vector))))
-            (list (contents dm) (car expected)))])
+    ;; `call` takes the vectors that `make` gives, in the forms of the public functions.
+    (define nonzero-starts (list->u64vector (range 0 (add1 (* 2 nrow)) 2)))
+    (define column-of (list->u32vector (for*/list ([_ (in-range nrow)] [c (in-range 2)]) c)))
+    (define row-of (list->u32vector (for*/list ([_ (in-range 2)] [r (in-range nrow)]) r)))
+    (define by-row (make-f32vector (* 2 nrow)))
+    (for* ([r (in-range nrow)] [c (in-range 2)])
+      (f32vector-set! by-row (+ (* 2 r) c) (f32vector-ref cells (+ (* c nrow) r))))
+    (define (make-columns)
+      (split-columns cells nrow))
+    (define expected-bins
+      (bins (columns->quantile-dmatrix (make-columns))))
+    (define (check-moved name make call result)
       (test-case (format "~a gives the same for ~a rows that move before the call" name nrow)
         (define moves 0)
         (call-with-trip-bytes
          trip-bytes/large
          (lambda ()
-           (define columns (split-columns cells nrow))
-           (define old-addresses (map address columns))
+           (define vectors (make))
+           (define old-addresses (map address vectors))
            (define (move!)
              (collect-garbage 'minor)
-             (unless (ormap = old-addresses (map address columns))
+             (unless (ormap = old-addresses (map address vectors))
                (set! moves (add1 moves))))
            (check-true (equal? (parameterize ([current-pointer-window-hook move!])
-                                 (call columns))
+                                 (call vectors))
                                result))))
-        (check-true (positive? moves) "no column moved"))))
+        (check-true (positive? moves) "no vector moved")))
+
+    (check-moved "columns->dmatrix" make-columns
+                 (lambda (columns) (contents (columns->dmatrix columns)))
+                 (contents dm))
+    (check-moved "inplace-predict-columns" make-columns
+                 (lambda (columns) (f32-bytes (inplace-predict-columns b columns #:as 'f32vector)))
+                 (car expected))
+    (check-moved "columns->quantile-dmatrix" make-columns
+                 (lambda (columns) (bins (columns->quantile-dmatrix columns)))
+                 expected-bins)
+    (check-moved "quantile-dmatrix"
+                 (lambda () (list (copy-f32 by-row)))
+                 (match-lambda [(list values) (bins (quantile-dmatrix values #:ncol 2))])
+                 expected-bins)
+    (check-moved "csr->quantile-dmatrix"
+                 (lambda () (list (copy-u64 nonzero-starts) (copy-u32 column-of) (copy-f32 by-row)))
+                 (match-lambda [(list indptr indices values)
+                                (bins (csr->quantile-dmatrix indptr indices values 2))])
+                 expected-bins)
+    (check-moved "csc->quantile-dmatrix"
+                 (lambda ()
+                   (list (u64vector 0 nrow (* 2 nrow)) (copy-u32 row-of) (copy-f32 cells)))
+                 (match-lambda [(list indptr indices values)
+                                (bins (csc->quantile-dmatrix indptr indices values nrow))])
+                 expected-bins))
 
   ;; C gives the address inside a block, and Racket a pointer with an offset.
   (define view-from-c

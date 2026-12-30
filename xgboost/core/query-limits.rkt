@@ -3,19 +3,31 @@
 ;; Data that XGBoost takes and cannot train on, or score.
 
 (require (only-in ffi/vector u32vector-length u32vector-ref)
-         (only-in racket/match match-define)
-         (only-in "../foreign.rkt" dmatrix-get-uint-info dmatrix-rows)
+         (only-in racket/flonum flsingle)
+         (only-in racket/match match match-define)
+         (only-in "../foreign.rkt" dmatrix-get-feature-info dmatrix-get-uint-info dmatrix-rows)
+         (only-in "../foreign/booster/bins.rkt"
+                  known-bins?
+                  missing-edge
+                  share-cuts!
+                  split-in-bin)
          (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-float-info-length dmatrix-label-length)
+         (only-in "../foreign/structs.rkt" quantile-dmatrix-impl-max-bin quantile-dmatrix?)
          (only-in "booster.rkt"
                   booster-objective
                   booster-outputs
-                  booster-scoring
+                  booster-traits
                   gblinear?
-                  param-value->string)
+                  param-value->string
+                  traits
+                  trees)
          (only-in "input.rkt" counted refuse subject-who))
 
-(provide check-label-width
+(provide check-evaluation-bins
+         check-known-bins
+         check-label-width
          check-labels
+         check-quantile-use
          check-queries
          check-scored-labels
          labeled?
@@ -92,7 +104,7 @@
 ;; labels of a set and the metrics. The labels are counted last, as a callback for the log
 ;; may run when the configuration is read.
 (define (check-scored-labels s b dm)
-  (match-define (cons outputs metrics) (booster-scoring b #:who (subject-who s)))
+  (match-define (traits outputs metrics _trees) (booster-traits b #:who (subject-who s)))
   (define labels (matrix-labels-per-row dm))
   (when (and labels (> (max labels outputs) 1))
     (check-labels-fit s labels outputs)
@@ -121,3 +133,97 @@
     (unless own-objective?
       (check-empty-query who b bounds))
     (check-query-weights who b dtrain)))
+
+(define hist-updaters '("grow_quantile_histmaker" "grow_gpu_hist"))
+
+(define default-sparse-threshold (flsingle 0.2))
+
+(define (updaters->tree-method updaters)
+  (match updaters
+    [(cons "grow_colmaker" _) "exact"]
+    [(or '("grow_histmaker") '("grow_gpu_approx")) "approx"]
+    [_ #f]))
+
+(define (check-updaters who updaters)
+  (define growing (remove* '("prune") updaters))
+  (unless (and (pair? growing)
+               (for/and ([updater (in-list growing)]) (member updater hist-updaters)))
+    (define tree-method (updaters->tree-method updaters))
+    (raise-arguments-error who
+                           "a quantile DMatrix can train only with the tree method \"hist\""
+                           (if tree-method "tree method" "updaters")
+                           (or tree-method updaters))))
+
+(define (check-trains-on-bins who b dtrain)
+  (match (booster-traits b #:who who)
+    [(traits _ _ (trees updaters max-bin sparse-threshold))
+     (check-updaters who updaters)
+     (define bins (quantile-dmatrix-impl-max-bin dtrain))
+     (unless (= max-bin bins)
+       (raise-arguments-error who
+                              (string-append "the bins of the data are not those of the parameter "
+                                             "max_bin; make both the same")
+                              "max_bin" max-bin
+                              "#:max-bin of the data" bins))
+     (unless (= (flsingle sparse-threshold) default-sparse-threshold)
+       (raise-arguments-error who
+                              "sparse_threshold cannot change with a quantile DMatrix"
+                              "sparse_threshold" sparse-threshold))]
+    [_
+     (raise-arguments-error who
+                            "the booster gblinear cannot train with a quantile DMatrix"
+                            "DMatrix" dtrain)]))
+
+;; Refuses what XGBoost cannot train on bins.
+(define (check-quantile-use who b dtrain)
+  (when (quantile-dmatrix? dtrain)
+    (check-trains-on-bins who b dtrain)
+    (check-known-bins who b dtrain)))
+
+(define split-inside-bin
+  (string-append "a split of the model is inside a bin of the quantile DMatrix, which would give "
+                 "some rows a wrong score; use a dmatrix of this data, or make its bins with "
+                 "#:ref, the quantile DMatrix that trained the model, if there is one"))
+
+(define split-by-categories
+  (string-append "the model splits a feature by categories, and the quantile DMatrix has bins of "
+                 "numbers for it, which may mix categories; use a dmatrix of this data, or give "
+                 "the feature the type \"c\""))
+
+(define missing-edge-of-training
+  (string-append "a round could split the training data at an edge that the bins of the evaluation "
+                 "set do not have, which could give some of its rows a wrong score; make the set "
+                 "with #:ref, the training DMatrix, or with dmatrix"))
+
+(define (feature-name-or-index dm feature)
+  (define names (dmatrix-get-feature-info dm "feature_name"))
+  (if (pair? names) (list-ref names feature) feature))
+
+;; For before the first round: the check of a later one would lose the rounds before it.
+(define (check-evaluation-bins who name dtrain dm)
+  (share-cuts! dtrain dm)
+  (match (and (positive? (dmatrix-rows dm)) (missing-edge dtrain dm))
+    [#f (void)]
+    [(cons feature edge)
+     (raise-arguments-error who missing-edge-of-training
+                            "evaluation set" name
+                            "feature" (feature-name-or-index dm feature)
+                            "edge" edge)]))
+
+;; Refuses a quantile DMatrix that the rounds of `b` would score wrongly. fields: what else
+;; the error shows.
+(define (check-known-bins who b dm #:rounds [rounds '(0 . 0)] . fields)
+  (when (and (quantile-dmatrix? dm) (positive? (dmatrix-rows dm)) (not (known-bins? b dm)))
+    (when (gblinear? b #:who who)
+      (apply raise-arguments-error who
+             "the booster gblinear cannot score a quantile DMatrix; use a dmatrix of this data"
+             fields))
+    (match (split-in-bin who b dm #:rounds rounds)
+      [#f (void)]
+      [(cons feature split)
+       (define problem
+         (append (list "feature" (feature-name-or-index dm feature))
+                 (if (eq? split 'categories) '() (list "split" split))))
+       (apply raise-arguments-error who
+              (if (eq? split 'categories) split-by-categories split-inside-bin)
+              (append fields problem))])))

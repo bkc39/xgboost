@@ -22,10 +22,12 @@
          logistic-loss
          prediction-fixture-names
          python-difference
+         quantile-fixture-names
          read-categorical-fixture
          read-estimator-fixture
          read-fixture
          read-prediction-fixture
+         read-quantile-fixture
          read-tree-fixture
          softmax-loss
          tree-fixture-names)
@@ -35,6 +37,7 @@
 (define prediction-fixtures (build-path fixtures "predictions"))
 (define categorical-fixtures (build-path fixtures "categorical"))
 (define estimator-fixtures (build-path fixtures "estimators"))
+(define quantile-fixtures (build-path fixtures "quantile"))
 (define tree-fixtures (build-path fixtures "trees"))
 
 (define (names-in directory)
@@ -49,12 +52,14 @@
 (define prediction-fixture-names (names-in prediction-fixtures))
 (define categorical-fixture-names (names-in categorical-fixtures))
 (define estimator-fixture-names (names-in estimator-fixtures))
+(define quantile-fixture-names (names-in quantile-fixtures))
 (define tree-fixture-names (names-in tree-fixtures))
 
 (define read-fixture (reader fixtures))
 (define read-prediction-fixture (reader prediction-fixtures))
 (define read-categorical-fixture (reader categorical-fixtures))
 (define read-estimator-fixture (reader estimator-fixtures))
+(define read-quantile-fixture (reader quantile-fixtures))
 (define read-tree-fixture (reader tree-fixtures))
 
 (define (fixture-ref fixture . path)

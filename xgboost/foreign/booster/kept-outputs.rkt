@@ -135,7 +135,8 @@
      (xgb-check who
                 (change-params! b
                                 (lambda () (raw b #f))
-                                #:outputs? (not (all? rate? params))))]
+                                #:outputs? (not (all? rate? params))
+                                #:kind? (not (all? harmless? params))))]
     [else
      (with-handlers ([exn:fail? (lambda (e)
                                   (explain-error who b params)

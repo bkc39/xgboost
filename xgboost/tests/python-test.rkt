@@ -17,6 +17,7 @@
                     training-callback-after-training
                     training-callback-before-training)
            "../main.rkt"
+           (only-in "categorical-table.rkt" columns->table)
            "python-fixture.rkt")
 
   ;; XGBoost warns that the boosters gblinear and dart are deprecated.
@@ -327,6 +328,42 @@
     (check-true (for*/and ([name (in-list '("regression" "binary"))]
                            [set (in-list '(train eval))])
                   (missing? (read-fixture name) set))))
+
+  ;; The fields of a set that has none for `key` are `default`.
+  (define (set-ref fixture set key [default #f])
+    (dict-ref (fixture-ref fixture set) key default))
+
+  (define (fixture->bins fixture set #:ref [ref #f])
+    (define columns (set-ref fixture set 'columns))
+    (quantile-dmatrix (if columns (columns->table columns) (fixture-ref fixture set 'rows))
+                      #:labels (fixture-ref fixture set 'labels)
+                      #:weights (fixture-weights fixture set)
+                      #:group (set-ref fixture set 'sizes)
+                      #:categorical (and columns (not ref) #t)
+                      #:max-bin (dict-ref (fixture-params fixture) "max_bin")
+                      #:ref ref))
+
+  (test-case "quantile DMatrices have Python's bins, and give its scores and predictions"
+    (check-equal? quantile-fixture-names '("binary" "categorical" "ranking" "weighted"))
+    (for ([name (in-list quantile-fixture-names)])
+      (define fixture (read-quantile-fixture name))
+      (define dtrain (fixture->bins fixture 'train))
+      (define deval (fixture->bins fixture 'eval #:ref dtrain))
+      (define-values (starts cuts) (dmatrix-quantile-cut dtrain))
+      (check-equal? starts (fixture-ref fixture 'cuts 'starts))
+      (check-false (python-difference (string-append name " cuts")
+                                      (fixture-ref fixture 'cuts 'values)
+                                      (f32vector->list cuts)
+                                      #:position "cut"))
+      (define booster
+        (fit fixture (list (cons "train" dtrain) (cons "eval" deval))
+             (fixture-value fixture 'rounds)))
+      (check-scores name (~> fixture (fixture-ref 'scores) rows->table) (score-table booster))
+      (for ([set (in-list '(train eval))]
+            [dm (in-list (list dtrain deval))])
+        (check-false (python-difference (format "~a ~a" name set)
+                                        (fixture-ref fixture 'predictions set)
+                                        (predict booster dm))))))
 
   (test-case "scores without the weights of either set are not Python's"
     (define fixture (read-fixture "binary"))

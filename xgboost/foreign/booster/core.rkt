@@ -63,7 +63,7 @@
 
 (define (booster-update-one-iter! h iter dtrain #:who [who 'booster-update-one-iter!])
   (define (raw)
-    (train! h (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
+    (train! h dtrain (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
   (follow-margin! who h dtrain)
   (xgb-check who (use-predictions! h (list dtrain) raw)))
 

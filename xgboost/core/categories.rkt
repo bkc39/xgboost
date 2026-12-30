@@ -6,8 +6,8 @@
 (require ffi/vector
          (only-in json jsexpr->string)
          (only-in polars series->vector series?)
-         (only-in racket/dict in-dict)
-         (only-in racket/flonum ->fl fl=)
+         (only-in racket/dict dict-ref in-dict)
+         (only-in racket/flonum ->fl fl->exact-integer fl=)
          (only-in racket/list check-duplicates filter-not indexes-of take)
          (only-in racket/match match match* match-define)
          (only-in racket/math nan?)
@@ -27,6 +27,7 @@
          check-column-codes
          check-csc-codes
          check-csr-codes
+         check-dense-codes
          check-matrix-codes
          dmatrix-categories
          entry-name
@@ -264,52 +265,69 @@
       data
       (struct-copy dense data [types (codes->types code-features (dense-ncol data))])))
 
-(define (valid-code? x marker)
-  (or (code? x) (nan? x) (fl= x marker)))
+;; `most` has, for a feature that is given its bins, the last code with a bin: XGBoost
+;; would take a later one for that.
+(define (check-code s feature j row x marker most [categories #f])
+  (cond
+    [(or (nan? x) (fl= x marker)) (void)]
+    [(not (code? x))
+     (refuse s "has a code that is not an integer from 0 to 16777215"
+             "feature" feature
+             "row" row
+             "code" x)]
+    [(<= x (hash-ref most j +inf.0)) (void)]
+    [else
+     (define-values (field value)
+       (if categories
+           (values "category" (list-ref categories (fl->exact-integer x)))
+           (values "code" x)))
+     (refuse s "has a category that the rows of #:ref do not have; use a dmatrix for this data"
+             "feature" feature
+             "row" row
+             field value)]))
 
-(define (refuse-code s feature row x)
-  (refuse s "has a code that is not an integer from 0 to 16777215"
-          "feature" feature
-          "row" row
-          "code" x))
+(define no-limits (hasheqv))
 
-(define (check-dense-codes s data codes)
+(define (check-dense-codes s data codes #:most [most no-limits])
   (match-define (dense values nrow ncol names _types categories marker) data)
   (for* ([j (in-list codes)]
-         #:unless (assv j categories)
+         [own (in-value (dict-ref categories j #f))]
+         #:unless (and own (not (hash-has-key? most j)))
          [row (in-range nrow)])
-    (define x (f32vector-ref values (+ (* row ncol) j)))
-    (unless (valid-code? x marker)
-      (refuse-code s (if names (list-ref names j) j) row x))))
+    (check-code s (if names (list-ref names j) j) j row
+                (f32vector-ref values (+ (* row ncol) j)) marker most own)))
 
-(define (check-column-codes s columns codes missing)
+(define (check-column-codes s columns codes missing #:most [most no-limits])
   (define marker (missing->flonum missing))
   (for* ([j (in-list codes)]
          [column (in-value (list-ref columns j))]
          [row (in-range (f32vector-length column))])
-    (define x (f32vector-ref column row))
-    (unless (valid-code? x marker)
-      (refuse-code s j row x))))
+    (check-code s j j row (f32vector-ref column row) marker most)))
 
-;; These two read `indptr` as it is, so XGBoost must have accepted it before.
-(define (check-csr-codes s indptr indices values codes missing)
+;; What XGBoost refuses is left to it.
+(define (sound-offsets? indptr n)
+  (define last (sub1 (u64vector-length indptr)))
+  (and (zero? (u64vector-ref indptr 0))
+       (= (u64vector-ref indptr last) n)
+       (for/and ([i (in-range last)])
+         (<= (u64vector-ref indptr i) (u64vector-ref indptr (add1 i))))))
+
+(define (check-csr-codes s indptr indices values codes missing #:most [most no-limits])
   (define marker (missing->flonum missing))
   (define code-features (list->seteqv codes))
-  (unless (null? codes)
+  (when (and (pair? codes) (sound-offsets? indptr (f32vector-length values)))
     (for* ([row (in-range (sub1 (u64vector-length indptr)))]
            [k (in-range (u64vector-ref indptr row) (u64vector-ref indptr (add1 row)))])
       (define j (u32vector-ref indices k))
-      (define x (f32vector-ref values k))
-      (unless (or (valid-code? x marker) (not (set-member? code-features j)))
-        (refuse-code s j row x)))))
+      (when (set-member? code-features j)
+        (check-code s j j row (f32vector-ref values k) marker most)))))
 
-(define (check-csc-codes s indptr indices values codes missing)
+(define (check-csc-codes s indptr indices values codes missing #:most [most no-limits])
   (define marker (missing->flonum missing))
-  (for* ([j (in-list codes)]
-         [k (in-range (u64vector-ref indptr j) (u64vector-ref indptr (add1 j)))])
-    (define x (f32vector-ref values k))
-    (unless (valid-code? x marker)
-      (refuse-code s j (u32vector-ref indices k) x))))
+  (when (and (pair? codes) (sound-offsets? indptr (f32vector-length values)))
+    (for* ([j (in-list codes)]
+           [k (in-range (u64vector-ref indptr j) (u64vector-ref indptr (add1 j)))])
+      (check-code s j j (u32vector-ref indices k) (f32vector-ref values k) marker most))))
 
 (define (check-matrix-codes s dm codes)
   (unless (null? codes)

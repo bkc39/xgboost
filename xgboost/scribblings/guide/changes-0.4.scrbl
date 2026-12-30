@@ -106,6 +106,11 @@ the keyword @racket[#:multi-strategy] of the fits of estimators, @racket['contri
 @racket["multi_output_tree"], and @racket[#:base-margin] with the booster @racket["dart"] in
 @racket[inplace-predict].
 
+@racket[quantile-dmatrix] is new: a DMatrix that needs much less memory for training. It is an
+error to use it with a model that has a split inside one of its bins, where XGBoost would give
+wrong scores. XGBoost 3.0.5 had other bins for the same rows, so a model of 0.4 usually needs a
+@racket[dmatrix]. See @secref["guide-quantile"].
+
 @section[#:tag "changed-packages-0.4"]{Packages}
 
 Linux needs glibc 2.28 or later. The native packages are version 0.5, and a library of your own, for
