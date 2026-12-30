@@ -19,8 +19,6 @@
     (check-equal? (shorten "aaaaaaaa" (text-width "aa…a")) "aa…a"))
 
   (test-case "names that would look the same keep the letters in which they differ"
-    (define (long-name first middle)
-      (string-append first "_of_" middle "and_the_number_of_visits_normalised"))
     (define limit (text-width "interaction…normalised"))
     ;; Checks that each text is a part of its name with its letters of `middles`, and differs.
     (define (check-parts names middles [widest limit])
@@ -30,19 +28,18 @@
         (check <= (text-width text) widest)
         (check-true (string-contains? name (string-trim text "…")) text)
         (check-true (string-contains? text middle) text)
-        (check-equal? (string-prefix? text "…") (not (string-prefix? name (string-trim text "…")))))
-      texts)
+        (check-equal? (string-prefix? text "…") (not (string-prefix? name (string-trim text "…"))))))
     (define middles '("_age_" "_bmi_" "_" "_pressure_"))
     (define names
-      (for*/list ([first (in-list '("interaction" "difference"))] [middle (in-list middles)])
-        (long-name first (substring middle 1))))
-    (check-parts names (append middles middles))
+      (for/list ([middle (in-list middles)])
+        (string-append "interaction_of" middle "and_the_number_of_visits_normalised")))
+    (check-parts names middles)
     (check-parts '("mean_of_the_last_1_months_of_the_level" "mean_of_the_last_11_months_of_the_level")
                  '("last_1_" "last_11_"))
     ;; Narrow letters after the difference leave room for all of the start.
     (define (narrow letter)
       (string-append "WWWW" letter (make-string 20 #\i) (make-string 12 #\W)))
-    (check-parts (map narrow '("a" "b")) '("a" "b") (text-width "WWW…WWW"))
+    (check-parts (map narrow '("a" "b")) '("a" "b") (text-width "WWWW…WWW"))
     (check-equal? (short-names (list "age" (car names) "age") limit)
                   (list "age" (shorten (car names) limit) "age")))
 

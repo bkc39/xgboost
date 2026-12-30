@@ -1351,8 +1351,9 @@ A name wider than two fifths of the picture is shortened in the middle. Names th
 the same are shortened at the start and end instead. A larger @racket[width] shows more.
 
 A linear model has only @racket["weight"], its coefficients, and is an error if it has several
-outputs. So is a model without scores, as one without splits. @racket[out-file] also writes
-the picture to a file.
+outputs. A model without scores, such as one without splits, is an error too.
+
+@racket[out-file] also writes the picture to a file.
 }
 
 @defproc[(importance-renderers [model model/c]
