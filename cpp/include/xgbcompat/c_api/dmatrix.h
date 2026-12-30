@@ -52,6 +52,13 @@ xgb_dmatrix_t xgb_dmatrix_create_from_csc(const uint64_t* indptr,
                                           const float* values, uint64_t nnz,
                                           uint64_t nrow, const char* config);
 
+/* As xgb_dmatrix_create_from_columnar, without JSON: `ncol` columns, at least
+ * one, of `nrow` floats each.  A column may be NULL when `nrow` is 0.  The
+ * message for a refused argument starts with "invalid argument: ". */
+xgb_dmatrix_t xgb_dmatrix_create_from_columns(const float* const* columns,
+                                              uint64_t ncol, uint64_t nrow,
+                                              const char* config);
+
 /* Create a new DMatrix by selecting row indices from an existing DMatrix.
  * Returns NULL, with `xgb_last_error()` set, when any index is outside
  * [0, nrow). */

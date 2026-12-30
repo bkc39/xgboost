@@ -19,4 +19,8 @@ namespace xgbcompat {
     const char* name, const std::uint64_t* data,
     std::initializer_list<std::uint64_t> shape);
 
+// The JSON list of the array interfaces of `ncol` columns of `nrow` floats.
+[[gnu::visibility("hidden")]] std::string column_interfaces(
+    const float* const* columns, std::uint64_t ncol, std::uint64_t nrow);
+
 }  // namespace xgbcompat

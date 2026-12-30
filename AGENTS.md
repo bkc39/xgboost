@@ -127,7 +127,7 @@ with the default `colsample_bynode` has no fixture. `python/other/` holds result
 `stopping.rktd` has scripted scores, and where Python's early stopping ends them, for
 `training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries,
 `estimator-defaults.rktd` has what the estimators give to `train` without arguments, and
-`multi-label.rktd` has a model that is no classifier here.
+`multi-label.rktd` has a model with several labels for each row.
 No test or CI job needs Python. The files ship in the package, as every test does. To
 write them again, from the repository root on x86_64-linux:
 
@@ -188,16 +188,18 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/info.rkt` - package metadata and native-library pre-install hook.
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
-  `input-contracts`, `query-contracts`, `query-limits`, `training-contracts`,
+  `row-values`, `input-contracts`, `query-contracts`, `query-limits`, `training-contracts`,
   `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`,
   `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
   `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
   `estimator-contracts`, `estimator`, `ranker`. `cv` trains with the loop of `train.rkt`.
   Every input to `dmatrix`, `train`, `cv`, `predict` and the setters goes through
-  `core/input.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
+  `core/input.rkt`, the labels, weights and margins of its rows through `core/row-values.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
   DMatrix struct and in the model's attribute `xgboost-rkt:categories`. The input never
   makes array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
-  for columns and for the `xgb_*` functions that take JSON.
+  for the `xgb_*` functions that take JSON. Its `f32-column-table` holds the addresses of
+  columns in memory that the collector updates, so columns are not copied, except a vector
+  that is not a whole block of the collector's.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost; the tables of the ranker and the forests change
@@ -210,7 +212,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
   `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
-  `booster/{core,kept-predictions,output-widths,derived,predict,persist,inspect,slice-contract}`.
+  `booster/{core,kept-predictions,kept-outputs,output-widths,derived,predict,persist,inspect,slice-contract}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster,os-thread}.rkt` (`define-ffi-definer`
   bindings). A buffer of one block goes to the shim as the vector itself, never
@@ -220,7 +222,9 @@ in sub-collection modules (target ≤ 500 lines/file).
   `racket/src/cs/rumble/foreign.ss` adds `__collect_safe` for those two options
   only, and `make-ftype-scheme-object-pointer` is described in
   `racket/src/ChezScheme/csug/foreign.stex`.
-  `tests/foreign-collection-test.rkt` moves the vectors.
+  `tests/foreign-collection-test.rkt` moves the vectors and checks that the table
+  of columns has the columns themselves; `tests/peak-memory-test.rkt` measures that
+  the native code does not copy them.
 - `xgboost/tests/*.rkt` - cross-cutting integration tests; module-local unit
   tests live in `module+ test` submodules.
 - `xgboost/private/native-location.rkt` - finds the native library, in the order

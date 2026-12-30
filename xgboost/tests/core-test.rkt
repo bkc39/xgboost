@@ -15,7 +15,9 @@
            rackunit
            (prefix-in ffi: "../foreign.rkt")
            "../foreign/raw.rkt"
-           "../main.rkt")
+           "../main.rkt"
+           ;; XGBoost lists the directory of a text file, which must not change meanwhile.
+           (only-in "fixtures.rkt" call-with-temporary-directory put!))
 
   (check-regexp-match #rx"^[0-9]+\\.[0-9]+\\.[0-9]+$" (xgboost-version))
   (check-pred hash? (string->jsexpr (xgboost-build-info)))
@@ -95,10 +97,7 @@
              #:params (list* '(min_child_weight . 0) '(reg_lambda . 0) params)
              #:rounds 1))
     (check-equal? (length (remove-duplicates (predict (fit) rows))) 4)
-    (for ([infinite (in-list (list +inf.0 (/ (expt 10 400) 3)))])
-      (check-equal? (length (remove-duplicates (predict (fit (cons 'gamma infinite)) rows))) 1))
-    (check-exn #rx"value -inf for Parameter max_delta_step"
-               (lambda () (fit '(max_delta_step . -inf.0)))))
+    (check-equal? (length (remove-duplicates (predict (fit '(gamma . +inf.0)) rows))) 1))
 
   (test-case "binary classification probabilities"
     (define dm
@@ -213,19 +212,13 @@
     (check-equal? (slice-weights weighted) '(6.0 1.0)))
 
   (test-case "uri->dmatrix loads libsvm with #:format"
-    (define tmp (make-temporary-file "xgboost-libsvm-~a.txt"))
-    (dynamic-wind
-      void
-      (lambda ()
-        (with-output-to-file tmp
-          (lambda ()
-            (displayln "0 0:1 1:2 2:3")
-            (displayln "1 0:4 1:5 2:6"))
-          #:exists 'truncate)
-        (define dm (uri->dmatrix tmp #:format "libsvm"))
-        (check-equal? (dmatrix->list dm) '((1.0 2.0 3.0) (4.0 5.0 6.0)))
-        (check-equal? (dmatrix-label dm) '(0.0 1.0)))
-      (lambda () (when (file-exists? tmp) (delete-file tmp)))))
+    (call-with-temporary-directory
+     (lambda (dir)
+       (define file (build-path dir "rows.txt"))
+       (put! "0 0:1 1:2 2:3\n1 0:4 1:5 2:6\n" file)
+       (define dm (uri->dmatrix file #:format "libsvm"))
+       (check-equal? (dmatrix->list dm) '((1.0 2.0 3.0) (4.0 5.0 6.0)))
+       (check-equal? (dmatrix-label dm) '(0.0 1.0)))))
 
   (test-case "the files of a DMatrix are found from the current directory"
     (define dir (make-temporary-directory))

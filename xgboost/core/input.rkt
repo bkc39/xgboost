@@ -32,9 +32,9 @@
                   flvector-ref
                   flvector?
                   in-flvector)
+         (only-in racket/list append-map)
          (only-in racket/match match)
          (only-in racket/math infinite? nan?)
-         (only-in racket/performance-hint define-inline)
          (only-in racket/symbol symbol->immutable-string)
          (only-in "../foreign/scan.rkt" f32vector-infinity-index))
 
@@ -42,6 +42,7 @@
          (struct-out dense)
          (struct-out subject)
          ->category
+         cell->flonum
          cells->list
          check-columns
          check-values
@@ -55,25 +56,29 @@
          data-names
          data-rows
          data->dense
-         dataframe-column->f32vector
          feature-names
          first-row
+         f32-overflow
          flat?
-         integer-cells
-         margins->f32vector
+         for-each-cell
+         for-each-cell-of-rows
+         infinite-single
+         integer-dtypes
          missing->flonum
          missing?
          name-problem
+         named-column
          named-data?
+         named-label-columns
+         not-real
          numbers-length
          numbers?
+         numeric-cells
+         numeric-series->f64vector
          refuse
          row-length
-         row-values->f32vector
-         row-values->u32vector
          row?
          rows?
-         series->f32vector
          used-columns)
 
 ;; values: a row-major f32vector, in which NaN and `missing` are missing; names,
@@ -139,6 +144,14 @@
 (define (column-name->string name)
   (if (symbol? name) (symbol->string name) name))
 
+(define (named-column v)
+  (if (column-name? v) (list (column-name->string v)) '()))
+
+(define (named-label-columns v)
+  (if (and (pair? v) (list? v) (andmap column-name? v))
+      (map column-name->string v)
+      (named-column v)))
+
 ;; Why XGBoost cannot have a feature of this name, or #f.
 (define (name-problem name)
   (cond
@@ -167,8 +180,8 @@
         name)))
 
 ;; The columns that these arguments name, which are not features.
-(define (used-columns . arguments)
-  (map column-name->string (filter column-name? arguments)))
+(define (used-columns #:labels [labels #f] . arguments)
+  (append (named-label-columns labels) (append-map named-column arguments)))
 
 ;; A table's column is a vector of cells, a DataFrame's a series.
 (define (column-cells X name)
@@ -402,96 +415,3 @@
          [at (in-range j (* nrow ncol) ncol)])
     (when (fl= (f32vector-ref values at) marker)
       (f32vector-set! values at +nan.0))))
-
-(define (float-cells s v X)
-  (define cells (if (column-name? v) (column-cells X v) v))
-  (if (series? cells) (numeric-series->f64vector s cells) cells))
-
-;; accept: 'finite, 'nonnegative (and finite), 'bound (not missing), or 'any.
-(define (row-values->f32vector s v X accept)
-  (define cells (float-cells s v X))
-  (if (and (eq? accept 'any) (f32vector? cells))
-      cells
-      (cells->f32vector s cells accept)))
-
-;; Why the number of a cell, or #f where it has none, is not accepted, or #f.
-(define-inline (number-problem x accept)
-  (cond
-    [(not x) not-real]
-    [(and (nan? x) (not (eq? accept 'any))) "has a missing value"]
-    [(and (memq accept '(finite nonnegative)) (not (fl< (flabs x) f32-overflow))) infinite-single]
-    [(and (eq? accept 'nonnegative) (fl< x 0.0)) "has a negative element"]
-    [else #f]))
-
-(define (cells->f32vector s cells accept)
-  (define out (if (f32vector? cells) cells (make-f32vector (cells-length cells))))
-  (for-each-cell
-   (lambda (i cell)
-     (define x (cell->flonum cell))
-     (define problem (number-problem x accept))
-     (cond
-       [problem (refuse s problem "row" i "element" cell)]
-       [(eq? out cells) (void)]
-       [else (f32vector-set! out i x)]))
-   cells)
-  out)
-
-;; Base margins: a number per row, all of them row by row, or rows of them.
-(define (margins->f32vector s v X)
-  (cond
-    [(rows? v)
-     (define outputs (row-length (first-row v)))
-     (define out (make-f32vector (* (row-length v) outputs)))
-     (define (write! at row output cell)
-       (define x (cell->flonum cell))
-       (define problem (number-problem x 'finite))
-       (when problem
-         (refuse s problem "row" row "output" output "element" cell))
-       (f32vector-set! out at x))
-     (for-each-cell-of-rows write! s v outputs)
-     out]
-    [else (row-values->f32vector s v X 'finite)]))
-
-(define (cells-length cells)
-  (if (f64vector? cells) (f64vector-length cells) (numbers-length cells)))
-
-;; The cells of a query id or group size, or #f for a series of another type.
-(define (integer-cells v X)
-  (define cells (if (column-name? v) (column-cells X v) v))
-  (cond
-    [(not (series? cells)) cells]
-    [(memq (dtype cells) integer-dtypes) (series->vector cells)]
-    [else #f]))
-
-(define (row-values->u32vector s v X #:nondecreasing? [nondecreasing? #f])
-  (define cells
-    (or (integer-cells v X)
-        (refuse s "is not a series of integers")))
-  (define out (make-u32vector (numbers-length cells)))
-  (for-each-cell
-   (lambda (i cell)
-     (cond
-       [(missing? cell) (refuse s "has a missing value" "row" i)]
-       [(not (and (exact-nonnegative-integer? cell) (< cell (expt 2 32))))
-        (refuse s "has an element that is not an integer from 0 to 4294967295"
-                "row" i "element" cell)]
-       [(and nondecreasing? (positive? i) (< cell (u32vector-ref out (sub1 i))))
-        (refuse s "decreases, but the rows of a query must be together and the ids ascend"
-                "row" i "element" cell "previous" (u32vector-ref out (sub1 i)))]
-       [else (u32vector-set! out i cell)]))
-   cells)
-  out)
-
-(define (series->single s series)
-  (define cells (numeric-series->f64vector s series))
-  (define out (make-f32vector (f64vector-length cells)))
-  (for-each-cell (lambda (i x) (f32vector-set! out i x)) cells)
-  out)
-
-(define (series->f32vector series)
-  (series->single (subject 'series->f32vector "the series" '()) series))
-
-(define (dataframe-column->f32vector df column)
-  (define name (if (string? column) column (list-ref (column-names df) column)))
-  (series->single (subject 'dataframe-column->f32vector "the column" (list "column" name))
-                  (ref df name)))

@@ -31,7 +31,7 @@
          xgb-booster-predict/raw
          xgb-booster-predict-from-dense/raw
          xgb-booster-predict-from-csr/raw
-         xgb-booster-predict-from-columnar/raw
+         xgb-booster-predict-from-columns/raw
          xgb-booster-save-model/raw
          xgb-booster-load-model/raw
          xgb-booster-save-model-to-buffer/raw
@@ -170,8 +170,10 @@
   (margin : _f32vector/null)
   (_uint64 = (length/null margin)))
 
-(define-predict xgb-booster-predict-from-columnar/raw xgb_booster_predict_from_columnar
-  (columns-json : _string/utf-8)
+;; `table` is from `f32-column-table`.
+(define-predict xgb-booster-predict-from-columns/raw xgb_booster_predict_from_columns
+  (table : _pointer)
+  (ncol : _uint64)
   (nrow : _uint64)
   (missing : _real)
   (margin : _f32vector/null)

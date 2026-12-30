@@ -340,24 +340,27 @@ int xgb_booster_predict_from_csr(
       });
 }
 
-int xgb_booster_predict_from_columnar(
+int xgb_booster_predict_from_columns(
     xgb_booster_t handle, int output, uint64_t iteration_begin,
-    uint64_t iteration_end, const char* values, uint64_t nrow, float missing,
-    const float* base_margin, uint64_t n_base_margin, uint64_t buffer_capacity,
-    float* out_buffer, uint64_t* out_shape, uint64_t* out_dim) {
-  const char* const where = "xgb_booster_predict_from_columnar";
-  if (!handle || !values) {
+    uint64_t iteration_end, const float* const* columns, uint64_t ncol,
+    uint64_t nrow, float missing, const float* base_margin,
+    uint64_t n_base_margin, uint64_t buffer_capacity, float* out_buffer,
+    uint64_t* out_shape, uint64_t* out_dim) {
+  const char* const where = "xgb_booster_predict_from_columns";
+  if (!handle) {
     return invalid(where);
   }
   return predict_into(
       where, {buffer_capacity, out_buffer, out_shape, out_dim},
       [&, booster = static_cast<BoosterHandle>(handle)](Prediction& out) {
+        const std::string arrays =
+            xgbcompat::column_interfaces(columns, ncol, nrow);
         const std::string config = inplace_config(
             booster, output, {iteration_begin, iteration_end}, missing);
         const auto proxy = margin_proxy({base_margin, n_base_margin}, nrow);
         xgbcompat::check(XGBoosterPredictFromColumnar(
-                             booster, values, config.c_str(), proxy.get(),
-                             &out.shape, &out.dim, &out.values),
+                             booster, arrays.c_str(), config.c_str(),
+                             proxy.get(), &out.shape, &out.dim, &out.values),
                          "XGBoosterPredictFromColumnar");
       });
 }

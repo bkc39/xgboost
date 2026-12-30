@@ -14,22 +14,28 @@
          dmatrix-set-info-from-interface!
          dmatrix-set-feature-info!
          dmatrix-get-float-info
+         dmatrix-float-info-length
+         dmatrix-label-length
          dmatrix-get-uint-info
          dmatrix-get-feature-info)
 
 ;; Other threads may use `h` at any time.  After the first count one may still find
-;; the old margin, and before the second one may already find the new.
+;; the old margin, and before the second one may already find the new.  So, too, the
+;; number of labels is forgotten twice.
 (define (set-info! who h field raw data)
-  (define (count!)
-    (when (equal? field "base_margin")
-      (set-dmatrix-impl-margin-changes! h (add1 (dmatrix-impl-margin-changes h))))
+  (define (note-change!)
+    (case field
+      [("base_margin")
+       (set-dmatrix-impl-margin-changes! h (add1 (dmatrix-impl-margin-changes h)))]
+      [("label") (set-dmatrix-impl-label-length! h (box #f))]
+      [else (void)])
     ((current-pointer-window-hook)))
   (xgb-check who
              (begin
-               (count!)
+               (note-change!)
                (begin0 (raw h field data)
                        ((current-pointer-window-hook))
-                       (count!)))))
+                       (note-change!)))))
 
 (define (dmatrix-set-float-info! h field vals)
   (set-info! 'dmatrix-set-float-info! h field xgb-dmatrix-set-float-info/raw vals))
@@ -57,6 +63,22 @@
   (xgb-check 'dmatrix-get-float-info
              (with-borrowed h ([(rc len ptr) (xgb-dmatrix-get-float-info/raw h field)])
                (values rc (and (= rc xgb-ok) (cblock->f32vector ptr len))))))
+
+(define (dmatrix-float-info-length h field)
+  (xgb-check 'dmatrix-get-float-info
+             (with-borrowed h ([(rc len _ptr) (xgb-dmatrix-get-float-info/raw h field)])
+               (values rc len))))
+
+;; Kept until the labels are set again.  A change while they are counted leaves the count in
+;; a box that no later call looks into.
+(define (dmatrix-label-length h)
+  (define kept (dmatrix-impl-label-length h))
+  (cond
+    [(unbox kept)]
+    [else
+     (define len (dmatrix-float-info-length h "label"))
+     (set-box! kept len)
+     len]))
 
 (define (dmatrix-get-uint-info h field)
   (xgb-check 'dmatrix-get-uint-info

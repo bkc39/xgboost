@@ -5,6 +5,14 @@
   (labels 0 1 2 0 1 2)
   (sent ("objective" "multi:softprob") ("num_class" 3))
   (rounds 100))
+ (classifier-two-labels
+  (labels (0 1) (1 0) (0 0) (1 1) (0 1) (1 0))
+  (sent ("objective" "binary:logistic"))
+  (rounds 100))
+ (regressor-two-targets
+  (labels (0 1) (1 2) (2 3) (3 4) (4 5) (5 6))
+  (sent ("objective" "reg:squarederror"))
+  (rounds 100))
  (ranker (labels 0 1 2 0 1 2) (sent ("objective" "rank:ndcg")) (rounds 100))
  (forest-regressor
   (labels 0 1 2 3 4 5)

@@ -1,14 +1,20 @@
 #lang scribble/manual
 
-@(require (for-label (only-in datasets/core dataset-missing dataset-table dataset-table-column dataset-table?
+@(require scribble/example
+          "utils.rkt"
+          (for-label (only-in datasets/core dataset-missing dataset-table dataset-table-column dataset-table?
                               load-dataset-table)
                      ffi/vector
                      racket/base
                      racket/contract
                      racket/dict
+                     (only-in racket/list flatten make-list)
                      (only-in racket/flonum flvector flvector?)
                      (only-in polars dataframe? series?)
                      "../main.rkt"))
+
+@(define ev (make-xgboost-eval))
+@(ev '(require xgboost))
 
 @title[#:tag "reference"]{API Reference}
 
@@ -52,7 +58,14 @@ there, as in Python:
  @item{A @racket["gblinear"] booster reads past the end of weights that are one for each
   query, so the model is wrong and differs from run to run.}
  @item{An evaluation set with fewer features than the model is scored as if they were
-  missing.}]
+  missing.}
+ @item{The metrics @tt{ams@"@"} and @racket["cox-nloglik"] read past the end of the labels
+  of a set with several for each row, and give a wrong score. The second is the default
+  metric of @racket["survival:cox"].}
+ @item{The metric @racket["mphe"] ends the process for a set with more labels for each row
+  than the model has outputs.}
+ @item{These three metrics give a wrong score for a set with one label for each row and a
+  model with several outputs.}]
 
 @section{Example}
 
@@ -98,12 +111,19 @@ read the same data. The contracts of this chapter use these names, which
  @item{@racketidfont{row-values/c}: @racket[#f]; a @racketidfont{numbers/c} with one
   entry per row; or, for a table or DataFrame, the name of a column, as a string or
   symbol.}
+ @item{@racketidfont{labels/c}: a @racketidfont{row-values/c}; or, for several labels
+  per row, a list or vector of rows of numbers of one length, a table or DataFrame of
+  labels, or, if the data is a table or DataFrame, a list of its column names.}
  @item{@racketidfont{base-margin/c}: a @racketidfont{row-values/c}; or, with a number
   for each output of a model, a list or vector of rows of numbers, or a
   @racketidfont{numbers/c} of all of them, row by row.}
  @item{@racketidfont{categorical/c}: @racket[#f]; or, for a table or DataFrame,
   @racket[#t] or a list whose elements are names of columns, or pairs of such a name
-  and the list of its categories: see @secref["reference-categories"].}]
+  and the list of its categories: see @secref["reference-categories"].}
+ @item{@racketidfont{param-value/c}: the value of a parameter of XGBoost: a string,
+  symbol, keyword, boolean, real number except NaN, or list of two or more real numbers.
+  A number must have a finite float. Only @tt{gamma}, @tt{lambda}, @tt{alpha} and
+  @tt{min_child_weight}, by any of their names, can be @racket[+inf.0].}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
@@ -226,7 +246,7 @@ categories.
                   [#:missing missing real? +nan.0]
                   [#:categorical categorical categorical/c #f]
                   [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
-                  [#:labels labels row-values/c #f]
+                  [#:labels labels labels/c #f]
                   [#:weights weights row-values/c #f]
                   [#:base-margin base-margin base-margin/c #f]
                   [#:group group (or/c #f numbers/c) #f]
@@ -239,8 +259,9 @@ categories.
          dmatrix?]{
 Creates a DMatrix from @racket[X], read as @secref["reference-input"] says.
 
-Per-row arguments are sequences or, for a table or DataFrame, column names. A
-named column is not a feature; @racket[columns] selects and orders the features.
+Per-row arguments are sequences or, for a table or DataFrame, column names.
+@racket[columns] selects and orders the features. Columns named by @racket[labels] or
+another argument are not features.
 @racket[categorical] says which of them are categorical, instead of
 @racket[types]; see @secref["reference-categories"].
 
@@ -260,6 +281,13 @@ prediction of another model.
 (dmatrix (map list wind) #:feature-names '("wind"))
 (dmatrix (list->f32vector (map real->double-flonum wind)) #:ncol 1)]
 
+A row may have several labels, each of which a model predicts:
+
+@examples[#:eval ev #:label #f
+(define two (dmatrix '((1 2) (3 4)) #:labels '((0 1) (1 0))))
+(dmatrix-label two)
+]
+
 Racket's garbage collector frees a DMatrix that is unreachable; to free one
 earlier, require @racket[(submod xgboost/foreign unsafe)].
 
@@ -273,7 +301,7 @@ being copied.
                        [values f32vector?]
                        [ncol exact-positive-integer?]
                        [#:missing missing real? +nan.0]
-                       [#:labels labels row-values/c #f]
+                       [#:labels labels labels/c #f]
                        [#:weights weights row-values/c #f]
                        [#:base-margin base-margin base-margin/c #f]
                        [#:group group (or/c #f numbers/c) #f]
@@ -307,7 +335,7 @@ empty, and @racket[(u64vector 0)] describes a matrix without rows.
                        [values f32vector?]
                        [nrow exact-nonnegative-integer?]
                        [#:missing missing real? +nan.0]
-                       [#:labels labels row-values/c #f]
+                       [#:labels labels labels/c #f]
                        [#:weights weights row-values/c #f]
                        [#:base-margin base-margin base-margin/c #f]
                        [#:group group (or/c #f numbers/c) #f]
@@ -324,7 +352,7 @@ the row of each entry in @racket[indices], below @racket[nrow].
 
 @defproc[(columns->dmatrix [columns (non-empty-listof f32vector?)]
                            [#:missing missing real? +nan.0]
-                           [#:labels labels row-values/c #f]
+                           [#:labels labels labels/c #f]
                            [#:weights weights row-values/c #f]
                            [#:base-margin base-margin base-margin/c #f]
                            [#:group group (or/c #f numbers/c) #f]
@@ -409,15 +437,16 @@ Reload with @racket[uri->dmatrix].
 @section{DMatrix Metadata}
 
 The setters do what the keywords of @racket[dmatrix] do, for a DMatrix that
-exists. They take a sequence, not a column name.
+exists. They take values, not a column name.
 
-@deftogether[(@defproc[(dmatrix-set-label! [dm dmatrix?] [xs numbers/c]) void?]
+@deftogether[(@defproc[(dmatrix-set-label! [dm dmatrix?] [xs labels/c]) void?]
               @defproc[(dmatrix-set-weight! [dm dmatrix?] [xs numbers/c]) void?]
               @defproc[(dmatrix-set-base-margin! [dm dmatrix?] [xs numbers/c]) void?]
               @defproc[(dmatrix-set-label-lower-bound! [dm dmatrix?] [xs numbers/c]) void?]
               @defproc[(dmatrix-set-label-upper-bound! [dm dmatrix?] [xs numbers/c]) void?])]{
 Set one value per row, except that the weights of ranking data are one per
-query, and that a margin may have several values per row, in rows or row by row.
+query, and that labels and margins may have several per row, in rows; a margin also row
+by row. New labels may be more or fewer per row than the old.
 Labels, weights and margins must be finite, weights not negative, and bounds not NaN.
 
 A booster that has used @racket[dm] follows a change of the margin, in every
@@ -444,9 +473,15 @@ of a feature that becomes @racket["c"] must be codes; in a DMatrix with categori
 the features of this type cannot change.
 }
 
-@deftogether[(@defproc[(dmatrix-label [dm dmatrix?]) (listof real?)]
-              @defproc[(dmatrix-weight [dm dmatrix?]) (listof real?)]
-              @defproc[(dmatrix-base-margin [dm dmatrix?]) (listof real?)]
+@deftogether[(@defproc[(dmatrix-label [dm dmatrix?])
+                       (or/c (listof real?) (listof (listof real?)))]
+              @defproc[(dmatrix-base-margin [dm dmatrix?])
+                       (or/c (listof real?) (listof (listof real?)))])]{
+Return the labels or the margin: a number for each row, or a list of them if each row has
+several.
+}
+
+@deftogether[(@defproc[(dmatrix-weight [dm dmatrix?]) (listof real?)]
               @defproc[(dmatrix-group-ptr [dm dmatrix?])
                        (listof exact-nonnegative-integer?)]
               @defproc[(dmatrix-feature-names [dm dmatrix?])
@@ -477,7 +512,7 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
 }
 
 @defproc[(train [X (or/c dmatrix? data/c)]
-                [#:labels labels row-values/c #f]
+                [#:labels labels labels/c #f]
                 [#:weights weights row-values/c #f]
                 [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
                 [#:ncol ncol (or/c #f exact-positive-integer?) #f]
@@ -491,7 +526,7 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
                 [#:objective-fn objective-fn
                                 (or/c #f (-> f32vector? dmatrix? (values numbers/c numbers/c)))
                                 #f]
-                [#:eta eta (or/c #f any/c) #f]
+                [#:eta eta (or/c #f param-value/c) #f]
                 [#:max-depth max-depth (or/c #f any/c) #f]
                 [#:num-class num-class (or/c #f any/c) #f]
                 [#:eval-metric eval-metric
@@ -522,9 +557,11 @@ the data's feature names and categories. The keywords from @racket[#:labels] to
 which has its data already. Ranking data, bounds and margins need a DMatrix.
 
 An evaluation set in @racket[evals] is a name paired with a DMatrix. It may be a
-table or DataFrame when @racket[X] is one and @racket[labels] names a column; it is
-then read as @racket[X] is. It needs labels, or for a survival metric the bounds,
-even with @racket[#:verbose-eval #f].
+table or DataFrame when @racket[X] is one and @racket[labels] names its columns; it is
+then read as @racket[X] is. It needs labels, as many per row as the training data has, or
+for a survival metric the bounds, even with @racket[#:verbose-eval #f]. The metrics
+@tt{ams@"@"} and @racket["cox-nloglik"] take one label per row and a model with one output,
+and @racket["mphe"] a label for each output.
 
 @racketblock[
 (train (load-dataset-table 'mtcars) #:labels "mpg" #:columns '("wt" "hp"))
@@ -532,16 +569,50 @@ even with @racket[#:verbose-eval #f].
 
 @racket[params] is a hash, or an association list, where a parameter may be
 repeated. A name is a string, symbol or keyword; the last two have underscores for
-hyphens. A value is a string, symbol, keyword, real number or boolean; write a
-parameter that is a list as XGBoost's string.
+hyphens. A value is a @racketidfont{param-value/c}. A list of numbers is for
+@tt{expectile_alpha}, @tt{quantile_alpha}, @tt{base_score} and @tt{monotone_constraints}:
+@racket['(expectile_alpha 0.1 0.9)] is @racket[(cons 'expectile_alpha '(0.1 0.9))]. Write
+any other list as XGBoost's string.
 
 @racketblock[
 (train dtrain
        #:params '((eta . 0.1)
                   (eval_metric . "rmse")
                   (eval_metric . "mae")
-                  (monotone_constraints . "(1,0,-1)")
-                  (interaction_constraints . "[[0,1],[2]]")))]
+                  (monotone_constraints 1 0 -1)
+                  (interaction_constraints . "[[0,1],[2]]")))
+(train dtrain
+       #:objective "reg:expectileerror"
+       #:params '((expectile_alpha 0.1 0.5 0.9)))]
+
+Some objectives give each row several numbers, or have a metric of their own, which early
+stopping minimizes:
+
+@tabular[#:style 'boxed
+         #:column-properties '(left left left left)
+         #:row-properties '(bottom-border ())
+(list
+ (list "Objective" "Parameter" "Value for each row" "Metric")
+ (list @racket["reg:quantileerror"]
+       @elem{@tt{quantile_alpha}, required, increasing, in [0, 1]}
+       "a quantile for each"
+       @tt{quantile})
+ (list @racket["reg:expectileerror"]
+       @elem{@tt{expectile_alpha}, required, increasing, in [0, 1]; if @tt{base_score} is a
+             list, increasing too, or XGBoost replaces the later ones}
+       @elem{an expectile for each, never crossing; @racket['margin] is before that step}
+       @tt{expectile})
+ (list @racket["reg:normal"]
+       "none"
+       "the mean and the logarithm of the variance"
+       @tt{normal-nloglik})
+ (list @racket["reg:squaredlog1perror"]
+       "none; labels > -1"
+       "one number for each label"
+       @tt{rmsle}))]
+
+The first three take one label for each row. A string of several alphas needs its brackets:
+@racket["0.1,0.5"] trains one output for the first, as in Python.
 
 Keyword conveniences such as @racket[#:objective] and @racket[#:max-depth] are
 merged after @racket[params], so they override entries with the same XGBoost
@@ -584,6 +655,19 @@ predicts its first score, which comes from the labels and the objective, for eve
 the objective and its parameters to @racket[train]: the score stays when
 @racket[booster-set-param!] sets another objective.
 
+With @math{K} outputs, the vectors of @racket[objective-fn] and @racket[metric-fn] have
+@math{K} numbers for each row, row by row. @racket[flatten] puts several labels per row
+in the same order:
+
+@examples[#:eval ev #:label #f
+(require ffi/vector racket/list)
+
+(define (squared-error margins dm)
+  (define errors (map - (f32vector->list margins) (flatten (dmatrix-label dm))))
+  (values errors (make-list (length errors) 1)))
+(define own (train two #:objective-fn squared-error))
+]
+
 A @racket[metric-fn] is called after each round for each evaluation set, with the
 predictions and the DMatrix, and returns a name and a number, or a list of them:
 
@@ -596,7 +680,7 @@ predictions and the DMatrix, and returns a name and a number, or a list of them:
        #:metric-fn mean-bias)]
 
 The predictions are those of @racket[predict] as an @racket[f32vector], one row after
-another for several classes; with an @racket[objective-fn] they are margins. The scores come after
+another for several outputs; with an @racket[objective-fn] they are margins. The scores come after
 XGBoost's own, so the last of them decides early stopping. Give @racket[maximize?]
 then: @racket['auto] minimizes a metric named @racket["accuracy"]. The names must be
 the same after every round, and differ from those of XGBoost's metrics. Scores are
@@ -622,9 +706,10 @@ another result too with sampled rows or columns, dropped trees, the @tt{random}
 
 A booster brings its parameters, which @racket[params] and the keywords change, and
 its metrics, before those of @racket[eval-metric]. A file or bytes have only the
-trees, the kind of booster and the objective: give the other parameters again. Another
-@tt{booster} than the model's is an error; Python drops the earlier rounds without
-saying so. The data must have the model's feature names and number of features, and for
+trees, the kind of booster and the objective: give the other parameters again. Among them
+is @tt{multi_strategy}: without it, the new rounds of a @racket["multi_output_tree"] model
+have one tree for each output. Another @tt{booster} than the model's is an error; Python
+drops the earlier rounds without saying so. The data must have the model's feature names and number of features, and for
 the model of an estimator the missing marker of its fit, or a ranker's queries; see
 @secref["reference-estimators-save"]. Rounds are counted from 0 in callbacks
 and printed scores, and @racket[booster-eval-history] has those of this call.
@@ -702,12 +787,26 @@ after it. The range must be of rounds that the model has. The result is independ
 evaluation history.
 }
 
-@defproc[(booster-set-param! [booster booster?] [key any/c] [value any/c])
+@defproc[(booster-set-param! [booster booster?]
+                             [key any/c]
+                             [value param-value/c])
          void?]{
 Sets a single XGBoost parameter. Keys and values are coerced through the
 same rules as @racket[train]'s @racket[#:params]. XGBoost checks each parameter when it is
-set: set @tt{num_class} before an objective for classes, and @tt{quantile_alpha} before
-@racket["reg:quantileerror"]. The number of outputs cannot change after the first round.
+set: set @tt{num_class} before an objective for classes. Give
+@racket["reg:quantileerror"] and @racket["reg:expectileerror"] to @racket[train], with their
+alphas: XGBoost forgets the alphas that are set before the objective.
+
+After an error the model is as it was: it predicts the same and saves as the same bytes. A
+parameter that does not fit a model with rounds is an error, here and in @racket[train] with
+@racket[#:from]:
+
+@itemlist[
+ @item{another number of classes, labels or alphas, though not other alphas of the same
+       number;}
+ @item{an objective with other outputs, such as @racket["reg:squarederror"] for a model of
+       three classes or of @racket["reg:normal"];}
+ @item{another kind of booster.}]
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]
@@ -732,7 +831,7 @@ rows. A round that is refused for the gradient gives a new booster no first scor
 @subsection[#:tag "reference-cv"]{Cross-Validation}
 
 @defproc[(cv [X (or/c dmatrix? data/c)]
-             [#:labels labels row-values/c #f]
+             [#:labels labels labels/c #f]
              [#:weights weights row-values/c #f]
              [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
              [#:ncol ncol (or/c #f exact-positive-integer?) #f]
@@ -762,7 +861,7 @@ rows. A round that is refused for the gradient gives a new booster no first scor
                                           (non-empty-listof (cons/c string? real?)))))
                           #f]
              [#:callbacks callbacks (listof training-callback?) '()]
-             [#:eta eta (or/c #f any/c) #f]
+             [#:eta eta (or/c #f param-value/c) #f]
              [#:max-depth max-depth (or/c #f any/c) #f]
              [#:num-class num-class (or/c #f any/c) #f]
              [#:eval-metric eval-metric
@@ -779,8 +878,8 @@ With a number of @racket[folds], from 2 to the number of rows, the rows are shuf
 divided into parts whose sizes differ by at most one, the larger first. The same
 @racket[random-state] draws the same folds. With @racket[stratified?], each class has
 its share in each fold, by scikit-learn's rule; the labels must be the numbers of
-classes. Without @racket[shuffle?], the rows are taken in order. Python's random numbers are
-others, so the same seed gives other folds there.
+classes, one for each row. Without @racket[shuffle?], the rows are taken in order.
+Python's random numbers are others, so the same seed gives other folds there.
 
 Or give the folds. Each @racketidfont{fold/c} is a list or vector of the rows to test,
 where the others are trained on, or a pair of two: the rows to train on, and those to
@@ -1008,7 +1107,9 @@ XGBoost's wire format; treat it as opaque.
 }
 
 @defproc[(booster-set-config! [booster booster?] [config string?]) void?]{
-Loads a JSON configuration produced by @racket[booster-config].
+Loads a JSON configuration produced by @racket[booster-config]. For a model that
+has trained or was loaded, one of another objective or another number of outputs is an error.
+After an error the model is as it was.
 }
 
 @defproc[(booster-dump [booster booster?]
@@ -1080,8 +1181,8 @@ their shape.
 (predictions-shape (predict model X #:as 'predictions #:output 'contribs))]
 
 The shape is that of the array Python returns, for @math{n} rows, @math{F}
-features, @math{T} trees and @math{K} outputs, which are the classes, labels or
-quantiles of the model:
+features, @math{T} trees and @math{K} outputs, which are the classes, labels, quantiles or
+expectiles of the model, or the mean and the logarithm of the variance:
 
 @tabular[#:style 'boxed #:column-properties '(left left left) #:row-properties '(bottom-border ())
 (list
@@ -1187,7 +1288,8 @@ a model that has the categories takes only with @racket[#:validate-features? #f]
                                 [evals (listof (cons/c string? dmatrix?))])
          string?]{
 Evaluates @racket[booster] at @racket[iter] for the named DMatrices in
-@racket[evals], returning XGBoost's metric line. The sets are as in @racket[train].
+@racket[evals], returning XGBoost's metric line. The sets are as in @racket[train], with
+one label per row or as many as the model has outputs.
 }
 
 @defproc[(parse-eval-line [line string?]) (hash/c string? real?)]{
@@ -1309,3 +1411,5 @@ The queue is process-global: capture assumes one place calls XGBoost at a
 time, and a line logged by another place's call may be delivered with this
 one's.
 }
+
+@(close-xgboost-eval ev)

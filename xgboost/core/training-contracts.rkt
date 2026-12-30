@@ -13,21 +13,37 @@
                   non-empty-listof
                   or/c
                   rename-contract)
-         (only-in racket/format ~a ~s)
+         (only-in racket/format ~a ~e ~s)
          (only-in racket/list check-duplicates)
          (only-in racket/match match match-lambda)
+         (only-in racket/math infinite? nan?)
          (only-in "../foreign.rkt" booster? dmatrix?)
-         (only-in "booster.rkt" params->pairs)
-         (only-in "input-contracts.rkt" agrees data-source explained given input-agrees)
-         (only-in "input.rkt" column-name->string column-name? data-names named-data? numbers?))
+         (only-in "booster.rkt" param-key->string params->pairs)
+         (only-in "input-contracts.rkt"
+                  agrees
+                  data-source
+                  explained
+                  given
+                  input-agrees
+                  labels-per-row)
+         (only-in "input.rkt"
+                  column-name->string
+                  counted
+                  data-names
+                  named-data?
+                  named-label-columns
+                  numbers?
+                  used-columns))
 
 (provide checkpoint-name/c
+         eta/c
          eval-history/c
          eval-metric/c
          evals/c
          hook/c
          metric-fn/c
          needs-evals
+         param-value/c
          params-problem
          params/c
          rates/c
@@ -41,11 +57,12 @@
       "#:labels is missing: raw data needs it, or an #:objective-fn"))
 
 (define (evals/c X labels weights columns)
-  (define used (filter column-name? (map given (list labels weights))))
+  (define used (used-columns #:labels labels weights))
+  (define width (labels-per-row X (given labels)))
   (define (named-set-problem set)
     (cond
       [(not (named-data? X)) "can be a table or a DataFrame only when X is one; make it a DMatrix"]
-      [(not (column-name? (given labels)))
+      [(null? (named-label-columns labels))
        "needs #:labels to name a column; or make it a DMatrix, with its labels"]
       [(numbers? (given weights))
        "needs #:weights to name a column; or make it a DMatrix, with its weights"]
@@ -54,10 +71,15 @@
        (for/first ([column (in-list (append used (or (given columns) '())))]
                    #:unless (member (column-name->string column) names))
          (~a "has no column named " (~s column)))]))
+  (define (width-problem own)
+    (and own
+         width
+         (not (= own width))
+         (~a "has " (counted own "label" "labels") " for each row, the training data " width)))
   (define (set-problem name set)
     (define problem
       (cond
-        [(dmatrix? set) #f]
+        [(dmatrix? set) (width-problem (labels-per-row set #f))]
         [(named-data? set) (named-set-problem set)]
         [else "has nowhere to carry labels; make it a DMatrix"]))
     (and problem (~a "evaluation set " (~s name) " " problem)))
@@ -129,13 +151,48 @@
   (flat-named-contract 'eval-history/c
                        (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
 
+;; A list of one is the slip (list key value) for (cons key value).
+(define param-value?
+  (or/c string? symbol? keyword? boolean? real? (cons/c real? (non-empty-listof real?))))
+
+;; They limit or shrink a tree, so with infinity it has no splits, or its leaves are 0.
+;; XGBoost takes it for others too, as eta, and then predicts NaN.
+(define unlimited
+  '("gamma" "min_split_loss" "lambda" "reg_lambda" "alpha" "reg_alpha" "min_child_weight"))
+
+(define (too-large? v)
+  (and (rational? v) (infinite? (real->double-flonum v))))
+
+(define (number-problem key v)
+  (cond
+    [(nan? v) "a parameter cannot be NaN"]
+    [(too-large? v) "the number has no finite float"]
+    [(rational? v) #f]
+    [(and (positive? v) (member key unlimited)) #f]
+    [else "this parameter cannot be infinite"]))
+
+(define (value-problem key value)
+  (match value
+    [(? real?) (number-problem key value)]
+    [(? pair? (? param-value?)) (and (ormap too-large? value) "a number has no finite float")]
+    [(? param-value?) #f]
+    [(list (? param-value? only)) (~a (~s value) " is a list; write " (~s only))]
+    [_ "expected a string, symbol, keyword, number, boolean or list of two or more numbers"]))
+
+(define (param-value/c key)
+  (explained 'param-value/c (lambda (value) (value-problem (param-key->string key) value))))
+
+(define eta/c
+  (explained '(or/c #f param-value/c) (lambda (value) (and value (value-problem "eta" value)))))
+
 (define (param-problem entry)
   (match entry
-    [(cons (or (? string?) (? symbol?) (? keyword?))
-           (or (? string?) (? symbol?) (? keyword?) (? real?) (? boolean?)))
-     #f]
+    [(cons (? (or/c string? symbol? keyword?) key) (? param-value? value))
+     (define problem (value-problem (param-key->string key) value))
+     (and problem (~a (~e entry) ": " problem))]
     [(list key value) (~a (~s entry) " is a list; write " (~s (cons key value)))]
-    [_ (~a (~s entry) " is not a name paired with a string, symbol, number or boolean")]))
+    [_ (~a (~s entry) " is not a name paired with a string, symbol, number, boolean or list of "
+           "two or more numbers")]))
 
 (define (params-problem params)
   (if (or (not params) (hash? params) (list? params))
@@ -150,7 +207,7 @@
        (hash-has-key? params 'n-estimators)
        (or (hash-has-key? params 'n-jobs)
            (ormap (lambda (key) (not (hash-ref params key #t)))
-                  '(device learning-rate reg-alpha reg-lambda)))
+                  '(device learning-rate multi-strategy reg-alpha reg-lambda)))
        "this is for a fit, as xgb-regressor-fit; leave out n-estimators and each #f"))
 
 (define params/c

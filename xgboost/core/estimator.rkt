@@ -17,7 +17,12 @@
                   gblinear?
                   predicts-in-place?)
          (only-in "categories.rkt" matrix-coding)
-         (only-in "classes.rkt" label-cells labels->classes labels->codes)
+         (only-in "classes.rkt"
+                  evaluation-text?
+                  label-cells
+                  label-places
+                  labels->classes
+                  labels->codes)
          (only-in "dmatrix.rkt" dmatrix)
          (only-in "estimator-attribute.rkt"
                   booster-estimator
@@ -41,8 +46,6 @@
                   flat?
                   named-data?
                   refuse
-                  row-values->f32vector
-                  row-values->u32vector
                   subject
                   used-columns)
          (only-in "parameter-table.rkt"
@@ -50,6 +53,11 @@
                   define-with-parameters
                   hyperparameters->params)
          (only-in "predict.rkt" inplace-predict predict)
+         (only-in "row-values.rkt"
+                  label-columns
+                  labels->f32vector
+                  row-values->f32vector
+                  row-values->u32vector)
          (only-in "train.rkt" evals-subject train))
 
 (provide (rename-out [estimator-result-booster xgb-classifier-result-booster]
@@ -154,24 +162,33 @@
              #:eval-metric eval-metric
              #:early-stopping-rounds early-stopping-rounds
              #:verbose-eval verbose-eval)
+  (define classifier? (eq? kind 'classifier))
   (define classes
-    (and (eq? kind 'classifier)
+    (and classifier?
          (labels->classes (label-cells y X))))
-  (define (read-target s target data)
+  (define (read-target s target data #:text? text?)
     (if classes
-        (labels->codes s (label-cells target data) classes)
-        (row-values->f32vector s target data 'finite)))
+        (labels->codes s
+                       (label-cells target data #:text? text?)
+                       classes
+                       #:places (label-places target data #:text? text?))
+        (labels->f32vector s target data)))
   (define (read-weights s weights data)
     (and weights (row-values->f32vector s weights data 'nonnegative)))
   (define dtrain
     (dmatrix X
              #:ncol ncol
-             #:columns (and (named-data? X)
-                            (feature-names X columns (used-columns y sample-weight qid)))
+             #:columns
+             (and (named-data? X)
+                  (feature-names X
+                                 columns
+                                 (used-columns #:labels (label-columns y X #:text? classifier?)
+                                               sample-weight
+                                               qid)))
              #:missing missing
              #:categorical categorical
              #:unseen-category unseen-category
-             #:labels (read-target (subject who "y" '()) y X)
+             #:labels (read-target (subject who "y" '()) y X #:text? #t)
              #:group group
              #:qid qid
              #:weights (read-weights (subject who "#:sample-weight" '()) sample-weight X)
@@ -187,7 +204,7 @@
                #:missing missing
                #:unseen-category unseen-category
                #:features (matrix-coding dtrain)
-               #:labels (read-target s target data)
+               #:labels (read-target s target data #:text? (evaluation-text? y X))
                #:group (and sizes (row-values->u32vector (argument "#:eval-group") sizes data))
                #:qid (and ids
                           (row-values->u32vector (argument "#:eval-qid") ids data
@@ -300,6 +317,10 @@
          [probability (list (- 1.0 probability) probability)])
        (predict-with result X unseen-category #:who who)))
 
+(define (several-labels? who b)
+  (and (equal? (booster-objective b #:who who) "binary:logistic")
+       (> (booster-outputs b #:who who) 1)))
+
 (define (xgb-regressor-predict result X #:unseen-category [unseen-category 'error])
   (predict-with result X unseen-category #:who 'xgb-regressor-predict))
 
@@ -307,11 +328,16 @@
   (predict-probabilities result X unseen-category #:who 'xgb-classifier-predict-proba))
 
 (define (xgb-classifier-predict result X #:unseen-category [unseen-category 'error])
+  (define who 'xgb-classifier-predict)
   (define classes (xgb-classifier-result-classes result))
-  (for/list ([row (in-list
-                   (predict-probabilities result X unseen-category #:who 'xgb-classifier-predict))])
+  (define (most-probable row)
     (match-define (cons class _) (argmax cdr (map cons classes row)))
-    class))
+    class)
+  (define (each-label row)
+    (for/list ([probability (in-list row)])
+      (most-probable (list (- 1.0 probability) probability))))
+  (map (if (several-labels? who (estimator-result-booster result)) each-label most-probable)
+       (predict-probabilities result X unseen-category #:who who)))
 
 ;; As Python's `feature_importances_`: a share of the total for each feature, or for a
 ;; gblinear model of several classes a list of them. The scores leave out features without
@@ -361,9 +387,9 @@
   (define objective (booster-objective b #:who who))
   (define outputs (booster-outputs b #:who who))
   (match* (objective outputs)
-    [("binary:logistic" 1) 2]
+    [("binary:logistic" _) 2]
     [("multi:softprob" (? (lambda (count) (> count 1)))) outputs]
-    [((or "binary:logistic" "multi:softprob") _)
+    [("multi:softprob" _)
      (raise-arguments-error who
                             "the model does not choose one of several classes for each row"
                             "objective" objective

@@ -23,4 +23,7 @@
   ("AUC" auto 1 0 (0.5 0.75 0.625) 2 0 0.5)
   ("my-auc" auto 1 0 (0.5 0.75 0.625) 2 0 0.5)
   ("ams@0.15" auto 1 0 (0.5 0.75 0.625) 3 1 0.75)
-  ("interval-regression-accuracy" auto 1 0 (0.5 0.75 0.625) 3 1 0.75)))
+  ("interval-regression-accuracy" auto 1 0 (0.5 0.75 0.625) 3 1 0.75)
+  ("expectile" auto 1 0 (0.75 0.5 0.625) 3 1 0.5)
+  ("normal-nloglik" auto 1 0 (0.75 0.5 0.625) 3 1 0.5)
+  ("rmsle" auto 1 0 (0.75 0.5 0.625) 3 1 0.5)))

@@ -25,7 +25,8 @@
                   read-data)
          "dmatrix.rkt"
          "features.rkt"
-         "input.rkt")
+         "input.rkt"
+         (only-in "row-values.rkt" margins->f32vector nested))
 
 (provide (struct-out predictions)
          inplace-predict
@@ -34,16 +35,6 @@
          predict)
 
 (struct predictions (vector shape) #:transparent)
-
-(define (nested vector shape [start 0])
-  (match shape
-    [(list n)
-     (for/list ([i (in-range start (+ start n))])
-       (f32vector-ref vector i))]
-    [(cons n row-shape)
-     (define size (apply * row-shape))
-     (for/list ([i (in-range n)])
-       (nested vector row-shape (+ start (* i size))))]))
 
 (define (present vector shape as)
   (case as
