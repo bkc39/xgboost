@@ -26,8 +26,10 @@
 ;;             `entries` has what XGBoost may keep predictions for, and `uses` the
 ;;             same by DMatrix, which it keeps weakly, and OS thread; `version`
 ;;             counts what ends complete predictions, and `params` the changes of
-;;             parameters.  `derived` is for booster/derived.rkt: a box of what was
-;;             worked out from the attributes and feature info, or #f.
+;;             parameters.  `derived` and `config-derived` are for
+;;             booster/derived.rkt: a box of what was worked out from the attributes
+;;             and feature info, and one from the configuration, each with #f for
+;;             nothing.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -102,7 +104,8 @@
                              [entries #:mutable]
                              [version #:mutable]
                              [params #:mutable]
-                             [derived #:mutable])
+                             [derived #:mutable]
+                             [config-derived #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -116,7 +119,7 @@
 (define booster-cache booster-impl-cache)
 
 (define (wrap-booster h cache)
-  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 (box #f)))
+  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 (box #f) (box #f)))
 
 (define (booster-free! b)
   (define h (booster-handle b))

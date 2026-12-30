@@ -6,7 +6,7 @@
 
 (require (only-in json read-json string->jsexpr)
          (only-in racket/dict in-dict)
-         (only-in racket/match match)
+         (only-in racket/match match match-define)
          (only-in racket/math infinite? nan?)
          (only-in racket/string string-replace)
          (only-in threading ~>)
@@ -25,6 +25,7 @@
                              booster-set-param!
                              booster-set-params!))
          (only-in "../foreign/booster/inspect.rkt" string->score)
+         (prefix-in foreign: (only-in "../foreign/booster/derived.rkt" booster-config-derived))
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-feature-score))
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
          (prefix-in foreign:
@@ -44,9 +45,9 @@
          booster-best-score
          booster-set-best!
          booster-kind
-         booster-metrics
          booster-objective
          booster-outputs
+         booster-scoring
          gblinear?
          multi-output-trees?
          param-key->string
@@ -208,18 +209,34 @@
 (define (booster-objective b #:who who)
   (~> b (booster-config #:who who) learner (hash-ref 'objective) (hash-ref 'name)))
 
-;; The names of the metrics that score a DMatrix.
-(define (booster-metrics b #:who who)
-  (match (~> b (booster-config #:who who) learner)
-    [(hash* ['metrics '()]
-            ['objective (hash* ['name "survival:cox"])]
-            ['learner_train_param (hash* ['disable_default_eval_metric "0"])])
-     '("cox-nloglik")]
-    [(hash* ['metrics metrics])
-     (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))]))
-
 (define (booster-outputs b #:who who)
   (config-outputs (booster-config b #:who who)))
+
+;; The default metrics that query-limits.rkt may refuse, by objective.
+(define default-metrics
+  (hash "reg:pseudohubererror" "mphe" "survival:cox" "cox-nloglik"))
+
+;; XGBoost adds the default metric to the configuration when it first scores.
+(define (config-metrics config)
+  (match-define (hash* ['metrics metrics]
+                       ['objective (hash* ['name objective])]
+                       ['learner_train_param (hash* ['disable_default_eval_metric disabled])])
+    (learner config))
+  (define default
+    (and (null? metrics) (equal? disabled "0") (hash-ref default-metrics objective #f)))
+  (if default
+      (list default)
+      (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))))
+
+;; -> the number of outputs, and the names of the metrics that score a DMatrix, as a pair.
+;; The configuration is read once until it changes; the first round may change the outputs.
+(define (booster-scoring b #:who who)
+  (define (derive)
+    (define config (booster-config b #:who who))
+    (cons (config-outputs config) (config-metrics config)))
+  (define (rounds?)
+    (positive? (booster-boosted-rounds b #:who who)))
+  (foreign:booster-config-derived b derive #:rounds? rounds?))
 
 ;; XGBoost saves a model without its multi_strategy, so the trees are counted: a
 ;; round has one for each output, times those of its forest, unless a tree gives

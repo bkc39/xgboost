@@ -63,7 +63,9 @@ there, as in Python:
   of a set with several for each row, and give a wrong score. The second is the default
   metric of @racket["survival:cox"].}
  @item{The metric @racket["mphe"] ends the process for a set with more labels for each row
-  than the model has outputs.}]
+  than the model has outputs.}
+ @item{These three metrics give a wrong score for a set with one label for each row and a
+  model with several outputs.}]
 
 @section{Example}
 
@@ -554,7 +556,8 @@ An evaluation set in @racket[evals] is a name paired with a DMatrix. It may be a
 table or DataFrame when @racket[X] is one and @racket[labels] names its columns; it is
 then read as @racket[X] is. It needs labels, as many per row as the training data has, or
 for a survival metric the bounds, even with @racket[#:verbose-eval #f]. The metrics
-@tt{ams@"@"} and @racket["cox-nloglik"] take one label per row.
+@tt{ams@"@"} and @racket["cox-nloglik"] take one label per row and a model with one output,
+and @racket["mphe"] a label for each output.
 
 @racketblock[
 (train (load-dataset-table 'mtcars) #:labels "mpg" #:columns '("wt" "hp"))

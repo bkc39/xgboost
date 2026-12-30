@@ -176,6 +176,12 @@
        #rx"does not match"]
       [(train data #:evals (list (cons "two" (dmatrix rows #:labels rows))))
        #rx"has 2 labels for each row, the training data 1"]
+      [(train data
+              #:objective "reg:quantileerror"
+              #:params '((quantile_alpha . "[0.2, 0.8]"))
+              #:eval-metric "mphe"
+              #:evals (list (cons "same" data)))
+       #rx"has 1 label for each row, the model 2 outputs, and the metric mphe"]
       [(predict model data #:output 'approx-interactions) #rx"predict: contract violation"]))
 
   (test-case "calls that are errors since 0.4, and what works instead"

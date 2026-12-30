@@ -6,12 +6,19 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in compiler/find-exe find-exe)
+           (only-in racket/dict keyword-apply/dict)
+           (only-in racket/list append* flatten)
+           (only-in racket/math sqr)
            racket/runtime-path
+           (only-in racket/string string-replace)
            (only-in racket/system system*)
            rackunit
+           (only-in threading ~>)
+           (prefix-in foreign: "../foreign.rkt")
            "../main.rkt"
            (only-in "fixtures.rkt" call-with-temporary-directory write-program!)
-           "refusal.rkt")
+           "refusal.rkt"
+           (only-in "used-matrices.rkt" native-calls))
 
   (define-runtime-path main-file "../main.rkt")
 
@@ -80,7 +87,7 @@
                (cv two #:rounds 1 #:params quiet #:eval-metric metric))))
 
   (test-case "a metric for one label scores one"
-    (for ([metric (in-list '("ams@0.5" "cox-nloglik"))])
+    (for ([metric (in-list '("ams@0.5" "cox-nloglik" "mphe"))])
       (define one (dmatrix rows #:labels (map car (labels-of 1))))
       (define b
         (train one #:rounds 1 #:params quiet #:eval-metric metric #:evals (list (cons "same" one))
@@ -97,6 +104,160 @@
     (check-equal? (booster-eval-one-iter b 1 two-again) "[1]")
     (refused read booster-eval-one-iter ((one-label-problem "evals" "cox-nloglik"))
              (booster-eval-one-iter b-with-metric 1 two-again)))
+
+  (define (score b set)
+    (booster-eval-one-iter b 1 (list (cons "valid" set))))
+
+  (define (mixed-up-problem argument metric)
+    (string-append argument
+                   " has 1 label for each row, the model 2 outputs, and the metric "
+                   metric
+                   " mixes them up"))
+
+  (test-case "a survival:cox model with a metric of its own scores two labels"
+    (define b (fit #:eval-metric "rmse"))
+    (booster-set-param! b "objective" "survival:cox")
+    (define errors (map - (flatten (predict b two)) (append* (labels-of 2))))
+    (define rmse (~> (map sqr errors) (apply + _) (/ (length errors)) sqrt))
+    (define scores (~> (score b two) parse-eval-line))
+    (check-equal? (hash-keys scores) '("valid-rmse"))
+    (check-= (hash-ref scores "valid-rmse") rmse 1e-6))
+
+  (test-case "a metric that would mix up the outputs of rows refuses one label for several"
+    (define one (data 1))
+    (define alphas '((objective . "reg:quantileerror") (quantile_alpha . "[0.2, 0.8]")))
+    (for ([metric (in-list '("mphe" "ams@0.5" "cox-nloglik"))])
+      (define (check-problem who argument set thunk)
+        (check-refused 'read who
+                       (list (mixed-up-problem argument metric) (format "evaluation set: ~s" set))
+                       thunk))
+      (for* ([rounds (in-list '(0 1))]
+             [params (in-list '(() ((multi_strategy . "multi_output_tree"))))])
+        (define b (train two #:rounds rounds #:params (append params quiet)))
+        (booster-set-param! b "eval_metric" "rmse")
+        (booster-set-param! b "eval_metric" metric)
+        (check-problem 'booster-eval-one-iter "evals" "valid" (lambda () (score b one))))
+      (check-problem 'train "#:evals" "same"
+                     (lambda ()
+                       (train one
+                              #:rounds 1
+                              #:params (append alphas quiet)
+                              #:eval-metric metric
+                              #:evals (list (cons "same" one))
+                              #:verbose-eval #f)))
+      (check-problem 'cv "X" "train"
+                     (lambda ()
+                       (cv one #:rounds 1 #:params (append alphas quiet) #:eval-metric metric)))))
+
+  (test-case "the default metric of reg:pseudohubererror needs a label for each output"
+    (define b (fit #:params '((objective . "reg:pseudohubererror"))))
+    (for ([model (in-list (list b (model-bytes->booster (booster->model-bytes b))))])
+      (refused read booster-eval-one-iter ((mixed-up-problem "evals" "mphe")) (score model (data 1)))
+      (check-regexp-match #rx"valid-mphe" (score model two))))
+
+  (test-case "other metrics take one label for several outputs, or XGBoost refuses them"
+    (define (score-one metric)
+      (score (with-metric metric) (data 1)))
+    (check-regexp-match #rx"valid-merror" (score-one "merror"))
+    (check-exn #rx"label and prediction size not match" (lambda () (score-one "rmse"))))
+
+  (define (calls-to-score b sets)
+    (native-calls (lambda () (booster-eval-one-iter b 1 sets))))
+
+  ;; What is read is kept for a booster that has rounds.
+  (define (calls-to-read b)
+    (native-calls (lambda ()
+                    (booster-boosted-rounds b)
+                    (booster-config b))))
+
+  (define (named-sets k n)
+    (for/list ([i (in-range n)]) (cons (format "set ~a" i) (data k))))
+
+  (test-case "the configuration is read once for all sets, until it changes"
+    (for* ([k (in-list '(1 2))]
+           [n (in-list '(1 3))])
+      (define dtrain (data k))
+      (define b (train dtrain #:rounds 2 #:params quiet))
+      (define sets (named-sets k n))
+      (define first-calls (calls-to-score b sets))
+      (define later-calls (calls-to-score b sets))
+      (define (calls-after change!)
+        (change!)
+        (calls-to-score b sets))
+      (check-equal? (- first-calls later-calls) (calls-to-read b))
+      (check-equal? (calls-after (lambda () (booster-update-one-iter! b 2 dtrain))) later-calls)
+      (check-equal? (calls-after (lambda () (booster-set-param! b "eta" 0.1))) later-calls)
+      (check-equal? (calls-after (lambda () (booster-set-param! b "lambda" 2))) first-calls)))
+
+  (test-case "before the first round, which may change the outputs, it is read every time"
+    (define b (train two #:rounds 0 #:params quiet))
+    (define (later-calls)
+      (score b two)
+      (calls-to-score b two-again))
+    (define calls-without-rounds (later-calls))
+    (booster-update-one-iter! b 0 two)
+    (check < (later-calls) calls-without-rounds))
+
+  (test-case "a round of training reads it once if a parameter changed, or else not at all"
+    (define (calls k rounds parameter)
+      (define dtrain (data k))
+      (define sets (named-sets k 2))
+      (define change
+        (training-callback
+         #:before-iteration (lambda (b round _scores)
+                              (booster-set-param! b parameter (/ 1 (+ 2 round))))))
+      (native-calls (lambda ()
+                      (train dtrain #:rounds rounds #:params quiet #:evals sets #:verbose-eval #f
+                             #:callbacks (list change)))))
+    (define (calls-of-ten-rounds k parameter)
+      (- (calls k 12 parameter) (calls k 2 parameter)))
+    (for ([k (in-list '(1 2))])
+      (check-equal? (- (calls-of-ten-rounds k "gamma") (calls-of-ten-rounds k "eta"))
+                    (* 10 (calls-to-read (with-metric "rmse"))))))
+
+  (test-case "a metric that a scored model gets later is refused, however it comes"
+    (define cox (with-metric "cox-nloglik"))
+    (define snapshot (foreign:booster-serialize-to-bytes cox))
+    (define changes
+      (list (lambda (b) (booster-set-param! b "eval_metric" "cox-nloglik"))
+            (lambda (b) (foreign:booster-set-param! b "eval_metric" "cox-nloglik"))
+            (lambda (b)
+              (foreign:booster-set-params! b '(("eta" . "0.1") ("eval_metric" . "cox-nloglik"))))
+            (lambda (b)
+              (define config (booster-config b))
+              (booster-set-config! b (string-replace config "\"rmse\"" "\"cox-nloglik\"")))
+            (lambda (b) (foreign:booster-unserialize-from-bytes! b snapshot))))
+    (define problem (one-label-problem "evals" "cox-nloglik"))
+    (for ([change! (in-list changes)]
+          [i (in-naturals)])
+      (with-check-info (['change i])
+        (define b (fit #:eval-metric "rmse"))
+        (check-pred string? (score b two))
+        (change! b)
+        (refused read booster-eval-one-iter (problem) (score b two)))))
+
+  (test-case "a metric that an objective or a metric gives the model after a round is refused"
+    (define numbers (append* (labels-of 2)))
+    (for ([keyword (in-list '(#:objective-fn #:metric-fn))]
+          [result (in-list (list (lambda () (values numbers numbers)) (lambda () '("zero" . 0))))])
+      (define model #f)
+      (define calls 0)
+      (define (change-later _predictions _dm)
+        (set! calls (add1 calls))
+        (when (= calls 2)
+          (booster-set-param! model "eval_metric" "cox-nloglik"))
+        (result))
+      (check-refused 'read 'train (list (one-label-problem "#:evals" "cox-nloglik"))
+                     (lambda ()
+                       (keyword-apply/dict train (hash keyword change-later) (list two)
+                                           #:callbacks (list (training-callback
+                                                              #:before-training
+                                                              (lambda (b) (set! model b))))
+                                           #:rounds 3
+                                           #:params quiet
+                                           #:evals two-again
+                                           #:verbose-eval #f)))
+      (check-equal? calls 2)))
 
   ;; With the metric "mphe", XGBoost would end the process.
   (define prelude
