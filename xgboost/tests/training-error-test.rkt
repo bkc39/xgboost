@@ -189,7 +189,7 @@
     (define kinds '("gbtree" "dart" "gblinear"))
     (define (saved-kind booster)
       (if (equal? booster "gblinear") "gblinear" "gbtree"))
-    (define dropped "#:from has rounds of another kind of booster, which would be dropped")
+    (define dropped "the rounds of the model are of another kind of booster")
     (call-with-temporary-directory
      (lambda (dir)
        (for ([kind (in-list kinds)])
@@ -204,9 +204,8 @@
                (check-equal? (booster-boosted-rounds (attempt)) 3)
                (check-refused 'read 'train
                               (list dropped
-                                    (format "of #:from: ~s" (saved-kind kind))
-                                    (format "of the parameters: ~s" (saved-kind new-kind))
-                                    "rounds of #:from: 2")
+                                    (format "of the model: ~s" (saved-kind kind))
+                                    (format "of the parameters: ~s" (saved-kind new-kind)))
                               attempt))))))
     (define unboosted (train dm #:rounds 0 #:verbosity 0))
     (check-equal? (booster-boosted-rounds

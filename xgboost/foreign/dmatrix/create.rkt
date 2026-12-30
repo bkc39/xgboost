@@ -27,7 +27,7 @@
     (raise-argument-error who (format "f32vector of length ~a (nrow*ncol)" expected) data))
   ;; Trust the user-supplied dimensions; avoids a redundant C round-trip.
   (dmatrix-impl (xgb-handle who (xgb-dmatrix-create-from-mat/raw data nrow ncol missing))
-                nrow ncol '() #f))
+                nrow ncol '() #f (box #f)))
 
 (define dmatrix-create-from-mat (create-from-rows 'dmatrix-create-from-mat))
 (define dmatrix-create-from-dense (create-from-rows 'dmatrix-create-from-dense))

@@ -70,7 +70,7 @@
       (check-= x y (* tolerance (max 1 (abs y))))))
 
   (test-case "every kind of model has a fixture of the XGBoost under test"
-    (check-equal? (length models) 10)
+    (check-equal? (length models) 13)
     (for-each-model
      (lambda (t)
        (check-equal? (fixture-value (trained-fixture t) 'xgboost) (xgboost-version)))))
@@ -177,7 +177,7 @@
                                   (dmatrix rows #:base-margin form)
                                   (csr->dmatrix indptr indices entries (length (car rows))
                                                 #:base-margin form)))])
-           (check-equal? (dmatrix-base-margin dm) (f32vector->list flat))
+           (check-equal? (dmatrix-base-margin dm) margin)
            (check-equal? (predict b dm) (predict b (dmatrix rows #:base-margin flat))))))))
 
   (define check-nothing
@@ -258,6 +258,13 @@
       (~> learner (hash-ref 'learner_model_param) (hash-ref 'base_score) string->jsexpr))
     (match (dict-ref (fixture-ref (trained-fixture t) 'params) "objective")
       ['("binary:logistic") (for/list ([p (in-list scores)]) (log (/ p (- 1 p))))]
+      ['("reg:squaredlog1perror") (for/list ([score (in-list scores)]) (log (+ 1 score)))]
+      ;; Margins: the first score, then the inverse of softplus of each step.
+      ['("reg:expectileerror")
+       (match-define (cons first-score later) scores)
+       (cons first-score
+             (for/list ([score (in-list scores)] [next (in-list later)])
+               (log (- (exp (- next score 1e-6)) 1))))]
       [_ scores]))
 
   (test-case "two ranges that meet add up to the whole and a base score"

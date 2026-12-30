@@ -43,7 +43,7 @@ it must not rise, and 0 for no constraint:
          #:params params))
 
 (define free (train-on '("wt" "hp")))
-(define constrained (train-on '("wt" "hp") '(monotone_constraints . "(-1,-1)")))]
+(define constrained (train-on '("wt" "hp") '(monotone_constraints -1 -1)))]
 
 These are the largest rises of the prediction as a car of 150 horsepower gets heavier. With
 the constraint there is none:

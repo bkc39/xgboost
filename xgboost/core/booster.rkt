@@ -6,14 +6,15 @@
 
 (require (only-in json read-json string->jsexpr)
          (only-in racket/dict in-dict)
-         (only-in racket/match match)
+         (only-in racket/match match match-define)
          (only-in racket/math infinite? nan?)
-         (only-in racket/string string-replace)
+         (only-in racket/string string-join string-replace)
          (only-in threading ~>)
          (prefix-in foreign:
                     (except-in "../foreign.rkt"
                                booster-boosted-rounds
                                booster-feature-score
+                               booster-load-json-config!
                                booster-num-feature
                                booster-save-json-config
                                booster-set-param!
@@ -24,11 +25,13 @@
                              booster-num-feature
                              booster-set-param!
                              booster-set-params!))
+         (prefix-in foreign: (only-in "../foreign/booster/derived.rkt" booster-config-derived))
          (only-in "../foreign/booster/inspect.rkt" string->score)
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-feature-score))
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
          (prefix-in foreign:
-                    (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config)))
+                    (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config))
+         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!)))
 
 (provide booster-num-feature
          booster-boosted-rounds
@@ -46,6 +49,7 @@
          booster-kind
          booster-objective
          booster-outputs
+         booster-scoring
          gblinear?
          multi-output-trees?
          param-key->string
@@ -94,15 +98,23 @@
     [(symbol? v) (symbol->string v)]
     [(keyword? v) (keyword->string v)]
     [(boolean? v) (if v "true" "false")]
-    [(exact-integer? v) (number->string v)]
-    [(real? v)
-     (define x (real->double-flonum v))
-     (if (infinite? x) (infinity->string x) (number->string x))]
+    [(int64? v) (number->string v)]
+    [(real? v) (real->param-string (real->double-flonum v))]
+    [(and (list? v) (andmap real? v))
+     (string-join (map param-value->string v) "," #:before-first "(" #:after-last ")")]
     [else (format "~a" v)]))
 
-;; As Python and C++ print them.
-(define (infinity->string x)
-  (if (positive? x) "inf" "-inf"))
+;; XGBoost misreads the digits of a larger one, but not a float.
+(define (int64? v)
+  (and (exact-integer? v) (<= (- (expt 2 63)) v (sub1 (expt 2 63)))))
+
+;; XGBoost reads some parameters as JSON, where these are its names for what JSON does not
+;; have, and takes "-inf" for a number.
+(define (real->param-string x)
+  (cond
+    [(nan? x) "NaN"]
+    [(infinite? x) (if (positive? x) "Infinity" "-Infinity")]
+    [else (number->string x)]))
 
 (define (booster-set-param! b key value #:who [who 'booster-set-param!])
   (foreign:booster-set-param! b
@@ -166,7 +178,7 @@
 (define (score->string score finite->string)
   (cond
     [(nan? score) "nan"]
-    [(infinite? score) (infinity->string score)]
+    [(infinite? score) (if (positive? score) "inf" "-inf")]
     [else (finite->string score)]))
 
 (define (booster-set-feature-names! b names)
@@ -199,16 +211,42 @@
 
 ;; Python predicts with the others from a DMatrix; for a model on a GPU, after a warning.
 (define (predicts-in-place? b #:who who)
-  (match (~> b (booster-config #:who who) learner)
-    [(hash* ['gradient_booster (hash* ['name kind])]
-            ['generic_param (hash* ['device device])])
-     (and (equal? device "cpu") (not (equal? kind "gblinear")))]))
+  (match-define (hash* ['gradient_booster (hash* ['name kind])]
+                       ['generic_param (hash* ['device device])])
+    (~> b (booster-config #:who who) learner))
+  (and (equal? device "cpu") (not (equal? kind "gblinear"))))
 
 (define (booster-objective b #:who who)
   (~> b (booster-config #:who who) learner (hash-ref 'objective) (hash-ref 'name)))
 
 (define (booster-outputs b #:who who)
   (config-outputs (booster-config b #:who who)))
+
+;; The default metrics that query-limits.rkt may refuse, by objective.
+(define default-metrics
+  (hash "reg:pseudohubererror" "mphe" "survival:cox" "cox-nloglik"))
+
+;; XGBoost adds the default metric to the configuration when it first scores.
+(define (config-metrics config)
+  (match-define (hash* ['metrics metrics]
+                       ['objective (hash* ['name objective])]
+                       ['learner_train_param (hash* ['disable_default_eval_metric disabled])])
+    (learner config))
+  (define default
+    (and (null? metrics) (equal? disabled "0") (hash-ref default-metrics objective #f)))
+  (if default
+      (list default)
+      (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))))
+
+;; -> the number of outputs, and the names of the metrics that score a DMatrix, as a pair.
+;; The configuration is read once until it changes; the first round may change the outputs.
+(define (booster-scoring b #:who who)
+  (define (derive)
+    (define config (booster-config b #:who who))
+    (cons (config-outputs config) (config-metrics config)))
+  (define (rounds?)
+    (positive? (booster-boosted-rounds b #:who who)))
+  (foreign:booster-config-derived b derive #:rounds? rounds?))
 
 ;; XGBoost saves a model without its multi_strategy, so the trees are counted: a
 ;; round has one for each output, times those of its forest, unless a tree gives
@@ -223,7 +261,7 @@
     [_ #f]))
 
 (define (booster-set-config! b cfg)
-  (foreign:booster-load-json-config! b cfg))
+  (foreign:booster-load-json-config! b cfg #:who 'booster-set-config!))
 
 (define (booster-dump b
                      #:format [fmt "text"]
