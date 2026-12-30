@@ -70,7 +70,7 @@
               (putenv "OMP_NUM_THREADS" "2")
               (check-true (system* (find-exe) file) (format "~s" action))))))))
     (match-define (list peak swapped) (read (open-input-string output)))
-    (and (<= swapped 0) peak))
+    (and (zero? swapped) peak))
 
   (define rows `(repeated ,ncol))
   (define columns `(for/list ([_ (in-range ,ncol)]) (repeated 1)))

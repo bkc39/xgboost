@@ -9,8 +9,9 @@
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in ffi/unsafe
                     -> _?
-                    _float _fun _int _pointer _size _uint32 _uint64 _uintptr
-                    cast get-ffi-obj make-ctype malloc memcpy ptr-add void/reference-sink)
+                    _float _fun _gcpointer _int _pointer _size _uint32 _uint64 _uintptr
+                    cast get-ffi-obj make-ctype malloc memcpy ptr-add ptr-equal? ptr-ref
+                    void/reference-sink)
            (only-in ffi/unsafe/vm vm-eval)
            ffi/vector
            rackunit
@@ -317,6 +318,17 @@
       (check-true moved?)
       (check-false (ormap = old-addresses (map address columns)))
       (check-true (equal? (f32-bytes out) (car expected))))
+
+    (test-case (format "the table of columns of ~a rows has the columns themselves" nrow)
+      ;; No collection may come between the reads of the two addresses.
+      (call-with-trip-bytes
+       trip-bytes/large
+       (lambda ()
+         (define columns (split-columns cells nrow))
+         (define table (f32-column-table columns))
+         (for ([(column i) (in-indexed columns)])
+           (check-true (ptr-equal? (ptr-ref table _gcpointer i) (f32vector->cpointer column))
+                       (format "column ~a is a copy" i))))))
 
     (for ([(name call result)
            (in-parallel

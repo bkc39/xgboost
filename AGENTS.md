@@ -207,8 +207,9 @@ in sub-collection modules (target ≤ 500 lines/file).
   `racket/src/cs/rumble/foreign.ss` adds `__collect_safe` for those two options
   only, and `make-ftype-scheme-object-pointer` is described in
   `racket/src/ChezScheme/csug/foreign.stex`.
-  `tests/foreign-collection-test.rkt` moves the vectors, and
-  `tests/peak-memory-test.rkt` measures that they are not copied.
+  `tests/foreign-collection-test.rkt` moves the vectors and checks that the table
+  of columns has the columns themselves; `tests/peak-memory-test.rkt` measures that
+  the native code does not copy them.
 - `xgboost/tests/*.rkt` - cross-cutting integration tests; module-local unit
   tests live in `module+ test` submodules.
 - `xgboost/private/native-location.rkt` - finds the native library, in the order

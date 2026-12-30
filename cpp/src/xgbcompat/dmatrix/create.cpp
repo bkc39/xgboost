@@ -178,13 +178,11 @@ xgb_dmatrix_t xgb_dmatrix_create_from_columnar(const char* data,
 xgb_dmatrix_t xgb_dmatrix_create_from_columns(const float* const* columns,
                                               uint64_t ncol, uint64_t nrow,
                                               const char* config) {
-  if (!config) {
-    xgbcompat::g_last_error =
-        "xgb_dmatrix_create_from_columns: invalid argument";
-    return nullptr;
-  }
   DMatrixHandle handle = nullptr;
   try {
+    if (!config) {
+      xgbcompat::refuse("config is null");
+    }
     const std::string arrays =
         xgbcompat::column_interfaces(columns, ncol, nrow);
     xgbcompat::check(

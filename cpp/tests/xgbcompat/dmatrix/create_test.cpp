@@ -259,7 +259,7 @@ TEST(XgbDMatrixTest, CreateFromColumnsRefusesNullAndOverflow) {
                "invalid argument: columns is null");
   const float* const column = &one;
   expect_error(xgb_dmatrix_create_from_columns(&column, 1, 1, nullptr),
-               "xgb_dmatrix_create_from_columns: invalid argument");
+               "invalid argument: config is null");
 }
 
 TEST(XgbDMatrixTest, CreateFromUriLibsvm) {
