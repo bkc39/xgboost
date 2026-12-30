@@ -36,7 +36,7 @@
 ;; plot draws a text several times, a pixel apart, for its outline.
 (define (same-label? a b)
   (define (near? coordinate)
-    (<= (abs (- (coordinate a) (coordinate b))) 2))
+    (< (abs (- (coordinate a) (coordinate b))) 3))
   (and (equal? (label-text a) (label-text b)) (near? label-x) (near? label-y)))
 
 (define drawn-label
@@ -50,3 +50,13 @@
 ;; The corners of each.
 (define (drawn-polygons picture)
   (map car (drawn picture 'draw-polygon)))
+
+(module+ test
+  (require (only-in pict dc)
+           rackunit)
+
+  ;; The doubles 2.9 and 4.9 are more than 2 apart.
+  (define (draw-twice dc _x _y)
+    (for ([left (in-list '(2.9 4.9))])
+      (send dc draw-text "a" left 0 #f 0 0)))
+  (check-equal? (drawn-labels (dc draw-twice 20 20)) (list (label "a" 2.9 0))))

@@ -7,10 +7,13 @@
          (only-in racket/class send)
          (only-in racket/draw the-font-list)
          (only-in racket/format ~r)
+         (only-in racket/list group-by remove-duplicates take-common-prefix)
+         (only-in racket/match match)
          (only-in racket/math exact-round order-of-magnitude))
 
 (provide four-digits
          line-height
+         short-names
          shorten
          text-width)
 
@@ -46,7 +49,8 @@
 (define (line-height)
   (pict-height (plot-text "Ag")))
 
-;; The name, or as much of its start and end as is no wider than `limit`.
+;; The name, or as much of its start and end as is no wider than `limit`, but at least a letter
+;; of each.
 (define (shorten name limit)
   (define (kept letters)
     (define end (quotient letters 2))
@@ -54,9 +58,48 @@
                    "…"
                    (substring name (- (string-length name) end))))
   (cond
-    [(<= (text-width name) limit) name]
+    [(or (< (string-length name) 3) (<= (text-width name) limit)) name]
     [else
      (for*/last ([letters (in-range 2 (string-length name))]
                  [short (in-value (kept letters))]
                  #:break (and (> letters 2) (> (text-width short) limit)))
        short)]))
+
+;; How many letters all the names start with, given as lists of letters.
+(define (shared-letters names)
+  (length (for/fold ([shared (car names)]) ([name (in-list (cdr names))])
+            (take-common-prefix shared name))))
+
+;; The letters of the name from `start` to `end`, and as many around them as are no wider than
+;; `limit`.
+(define (middle name start end limit)
+  (define all (string-length name))
+  (define (part around)
+    (define from (max 0 (- start around)))
+    (define to (min all (+ end around)))
+    (string-append (if (zero? from) "" "…") (substring name from to) (if (= to all) "" "…")))
+  (for*/last ([around (in-range all)]
+              [text (in-value (part around))]
+              #:break (and (positive? around) (> (text-width text) limit)))
+    text))
+
+;; Different names that would look the same, shortened at the start and end that they share.
+(define (shorten-twins names limit)
+  (define letters (map string->list names))
+  (define start (shared-letters letters))
+  (define rest (- (apply min (map length letters)) start))
+  (define end (min rest (shared-letters (map reverse letters))))
+  (for/list ([name (in-list names)])
+    (shorten (middle name start (- (string-length name) end) limit) limit)))
+
+;; A text for each name, no wider than `limit`.
+(define (short-names names limit)
+  (define (own twins)
+    (match twins
+      [(list name) (list (shorten name limit))]
+      [_ (shorten-twins twins limit)]))
+  (define alike (group-by (lambda (name) (shorten name limit)) (remove-duplicates names)))
+  (define texts
+    (for*/hash ([twins (in-list alike)] [(name text) (in-parallel twins (own twins))])
+      (values name text)))
+  (for/list ([name (in-list names)]) (hash-ref texts name)))

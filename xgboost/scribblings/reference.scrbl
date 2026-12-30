@@ -11,7 +11,7 @@
                      (only-in racket/list flatten make-list)
                      (only-in racket/flonum flvector flvector?)
                      (only-in pict pict?)
-                     (only-in plot plot-height plot-pict plot-width)
+                     (only-in plot no-ticks plot-height plot-pict plot-width plot-y-ticks vrule)
                      (only-in plot/utils renderer2d?)
                      (only-in polars dataframe? series?)
                      "../main.rkt"
@@ -1326,7 +1326,8 @@ A linear model has no trees, and is an error.
 @defmodule[xgboost/plot]
 
 @racketmodname[xgboost] does not export these, so that it does not load the plot library. Each
-picture is a @racket[pict?]. On Linux they need the libraries cairo and pango, but no display.
+picture is a @racket[pict?]. On Linux they need the libraries cairo and pango, and a font, but
+no display.
 
 @defproc[(plot-importance [model model/c]
            [#:importance-type importance-type
@@ -1343,9 +1344,15 @@ picture is a @racket[pict?]. On Linux they need the libraries cairo and pango, b
 Draws a bar for each feature that has a score in @racket[booster-feature-score], the largest
 on top, or only the @racket[max-num-features] largest. @racket[values-format] writes the
 number beside a bar, by default with four significant digits. A @racket[height] of
-@racket[#f] is @racket[(plot-height)], or more if the names need it. A name wider than two
-fifths of the picture is shortened in the middle. A linear model has only
-@racket["weight"], its coefficients. @racket[out-file] also writes the picture to a file.
+@racket[#f] is @racket[(plot-height)], or more if the names need it, up to 32,767 pixels:
+a PNG file cannot be larger.
+
+A name wider than two fifths of the picture is shortened in the middle. Names that would look
+the same are shortened at the start and end instead. A larger @racket[width] shows more.
+
+A linear model has only @racket["weight"], its coefficients, and is an error if it has several
+outputs. So is a model without scores, as one without splits. @racket[out-file] also writes
+the picture to a file.
 }
 
 @defproc[(importance-renderers [model model/c]
@@ -1357,7 +1364,12 @@ fifths of the picture is shortened in the middle. A linear model has only
          (listof renderer2d?)]{
 Returns the renderers of @racket[plot-importance], without the labels of the axes, for
 @racket[plot-pict] and to combine with others. They are for a picture as wide as
-@racket[(plot-width)].
+@racket[(plot-width)]. With others, turn off the numbers of the y axis, which would mix with
+the names:
+
+@racketblock[
+(parameterize ([plot-y-ticks no-ticks])
+  (plot-pict (list (importance-renderers model) (vrule 10))))]
 }
 
 @defthing[image-path/c flat-contract?]{
