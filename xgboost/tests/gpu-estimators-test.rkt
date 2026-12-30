@@ -2,9 +2,11 @@
 
 (module+ test
   (require datasets/core
-           (only-in racket/list flatten make-list)
+           (only-in racket/list first flatten make-list)
+           (only-in racket/match match-define)
            rackunit
-           xgboost)
+           xgboost
+           (only-in "python-fixture.rkt" python-difference))
 
   (define diabetes (load-dataset-table 'diabetes))
   (define cancer
@@ -40,7 +42,30 @@
     (check-devices-agree (xgb-classifier-result-booster fit)
                          (lambda () (xgb-classifier-predict-proba fit table))))
 
+  ;; The CPU makes the bins for both.
+  (define (check-same-model fit-on)
+    (define fits (map fit-on '("cpu" "cuda")))
+    (for ([fit (in-list fits)] [device (in-list '("cpu" "cuda"))])
+      (define b (xgb-regressor-result-booster fit))
+      (check-regexp-match (string-append "\"device\":\"" device) (booster-config b))
+      (check-pred quantile-dmatrix? (first (booster-cache b))))
+    (match-define (list on-cpu on-gpu) (map (lambda (fit) (xgb-regressor-predict fit diabetes)) fits))
+    (check-false (python-difference "CPU and GPU" on-cpu on-gpu)))
+
   (when (cuda-available?)
+    (test-case "a GPU trains the model of the CPU"
+      (check-same-model
+       (lambda (device)
+         (xgb-regressor-fit diabetes "response" #:n-estimators 30 #:device device)))
+      (check-same-model
+       (lambda (device)
+         (xgb-regressor-fit diabetes
+                            "response"
+                            #:n-estimators 30
+                            #:sample-weight (for/list ([i (in-range 442)]) (add1 (modulo i 3)))
+                            #:params '((max_bin . 32))
+                            #:device device))))
+
     (test-case "a regressor"
       (check-regressor (xgb-regressor-fit diabetes "response" #:n-estimators 30 #:device "cuda")))
 

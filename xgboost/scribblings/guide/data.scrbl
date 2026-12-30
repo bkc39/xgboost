@@ -332,4 +332,12 @@ refuse such a DMatrix:
 (eval:error (dmatrix-slice dseen '(0 1)))
 ]
 
+A fit makes such a DMatrix itself, where it can:
+
+@examples[#:eval ev #:label #f
+(define fit (xgb-regressor-fit seen seen-temps #:n-estimators 3 #:params '((max-bin . 16))))
+(booster-cache (xgb-regressor-result-booster fit))
+(equal? (xgb-regressor-predict fit new) (predict by-bins new))
+]
+
 @(close-xgboost-eval ev)

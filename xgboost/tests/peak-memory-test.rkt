@@ -112,6 +112,17 @@
       (when (and plain quantile)
         (check < quantile (/ plain 2))))
 
+    (test-case "a fit takes less than half the memory of one on the values"
+      (define (fit params)
+        `(xgb-regressor-fit input one-column
+                            #:ncol ,ncol
+                            #:n-estimators 5
+                            #:params '((verbosity . 0) ,@params)))
+      (define on-bins (growth rows (fit '())))
+      (define on-values (growth rows (fit '((sparse_threshold . 0.2)))))
+      (when (and on-bins on-values)
+        (check < on-bins (/ on-values 2))))
+
     (test-case "inplace-predict-columns does not copy the columns"
       (match (growth columns '(inplace-predict-columns model input #:as 'f32vector))
         [#f (void)]

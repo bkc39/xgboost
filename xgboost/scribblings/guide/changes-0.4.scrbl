@@ -111,6 +111,10 @@ error to use it with a model that has a split inside one of its bins, where XGBo
 wrong scores. XGBoost 3.0.5 had other bins for the same rows, so a model of 0.4 usually needs a
 @racket[dmatrix]. See @secref["guide-quantile"].
 
+The fits of estimators, such as @racket[xgb-regressor-fit], use one by themselves and need much
+less memory. Their models and scores do not change by it, except on a GPU, where the CPU makes
+the bins now: the model has other numbers, those of a fit on the CPU.
+
 @section[#:tag "changed-packages-0.4"]{Packages}
 
 Linux needs glibc 2.28 or later. The native packages are version 0.5, and a library of your own, for
