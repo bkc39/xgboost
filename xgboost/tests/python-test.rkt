@@ -3,7 +3,7 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in ffi/vector f32vector->list)
+           (only-in ffi/vector f32vector->list f32vector-ref)
            (only-in racket/dict dict-keys dict-ref in-dict)
            (only-in racket/list first flatten last make-list remove-duplicates)
            (only-in racket/match match-define match-lambda)
@@ -216,13 +216,14 @@
 
   (define (label-errors predictions dm)
     (define errors
-      (for/list ([prediction (in-list (f32vector->list predictions))] [label (in-list (dmatrix-label dm))])
+      (for/list ([prediction (in-list (f32vector->list predictions))]
+                 [label (in-list (flatten (dmatrix-label dm)))])
         (abs (- prediction label))))
     (list (cons "brier" (mean (map (λ (error) (* error error)) errors)))
           (cons "worst" (apply max errors))))
 
   (test-case "two custom metrics give Python's scores and stop where it does"
-    (for ([name (in-list '("regression" "binary"))])
+    (for ([name (in-list '("regression" "binary" "two-targets"))])
       (define fixture (read-fixture name))
       (define what (string-append name " with custom metrics"))
       (define booster
@@ -269,16 +270,32 @@
                       (fixture-ref fixture 'early-stopping 'scores)
                       (scored 'early-stopping)))
 
+  (define (margin-range margins _dm)
+    (define all (f32vector->list margins))
+    (list (cons "lowest" (apply min all)) (cons "highest" (apply max all))))
+
   (test-case "with a custom objective the metric gets the margins that Python's gets"
     (define fixture (read-fixture "binary"))
     (define evals (fixture->evals fixture))
-    (define (margin-range margins _dm)
-      (define all (f32vector->list margins))
-      (list (cons "lowest" (apply min all)) (cons "highest" (apply max all))))
     (define booster
       (fit fixture evals (fixture-value fixture 'custom-objective 'rounds)
            #:objective-fn logistic-loss #:metric-fn margin-range))
     (check-trained "binary with a custom objective" fixture 'custom-objective booster evals))
+
+  (test-case "a custom objective of two targets gives Python's scores and predictions"
+    (define fixture (read-fixture "two-targets"))
+    (define evals (fixture->evals fixture))
+    (define (squared-error margins dm)
+      (for*/lists (_gradient _hessian)
+                  ([(labels row) (in-indexed (dmatrix-label dm))]
+                   [weight (in-value (list-ref (dmatrix-weight dm) row))]
+                   [(label target) (in-indexed labels)])
+        (define margin (f32vector-ref margins (+ (* 2 row) target)))
+        (values (* weight (- margin label)) weight)))
+    (define booster
+      (fit fixture evals (fixture-value fixture 'custom-objective 'rounds)
+           #:objective-fn squared-error #:metric-fn margin-range))
+    (check-trained "two targets with a custom objective" fixture 'custom-objective booster evals))
 
   (test-case "a dart round of several classes drops trees once, as Python's does"
     (define fixture (read-fixture "multiclass-softprob"))

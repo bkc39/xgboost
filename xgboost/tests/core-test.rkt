@@ -15,7 +15,9 @@
            rackunit
            (prefix-in ffi: "../foreign.rkt")
            "../foreign/raw.rkt"
-           "../main.rkt")
+           "../main.rkt"
+           ;; XGBoost lists the directory of a text file, which must not change meanwhile.
+           (only-in "fixtures.rkt" call-with-temporary-directory put!))
 
   (check-regexp-match #rx"^[0-9]+\\.[0-9]+\\.[0-9]+$" (xgboost-version))
   (check-pred hash? (string->jsexpr (xgboost-build-info)))
@@ -210,19 +212,13 @@
     (check-equal? (slice-weights weighted) '(6.0 1.0)))
 
   (test-case "uri->dmatrix loads libsvm with #:format"
-    (define tmp (make-temporary-file "xgboost-libsvm-~a.txt"))
-    (dynamic-wind
-      void
-      (lambda ()
-        (with-output-to-file tmp
-          (lambda ()
-            (displayln "0 0:1 1:2 2:3")
-            (displayln "1 0:4 1:5 2:6"))
-          #:exists 'truncate)
-        (define dm (uri->dmatrix tmp #:format "libsvm"))
-        (check-equal? (dmatrix->list dm) '((1.0 2.0 3.0) (4.0 5.0 6.0)))
-        (check-equal? (dmatrix-label dm) '(0.0 1.0)))
-      (lambda () (when (file-exists? tmp) (delete-file tmp)))))
+    (call-with-temporary-directory
+     (lambda (dir)
+       (define file (build-path dir "rows.txt"))
+       (put! "0 0:1 1:2 2:3\n1 0:4 1:5 2:6\n" file)
+       (define dm (uri->dmatrix file #:format "libsvm"))
+       (check-equal? (dmatrix->list dm) '((1.0 2.0 3.0) (4.0 5.0 6.0)))
+       (check-equal? (dmatrix-label dm) '(0.0 1.0)))))
 
   (test-case "the files of a DMatrix are found from the current directory"
     (define dir (make-temporary-directory))

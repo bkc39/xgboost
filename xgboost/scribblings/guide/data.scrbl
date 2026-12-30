@@ -158,8 +158,8 @@ feature that has at least so many categories is split into two groups of them;
 Values for each row are a sequence, or the name of a column:
 
 @itemlist[
- @item{@racket[#:labels] and @racket[#:weights] are the target and the importance of each
-  row.}
+ @item{@racket[#:labels] are the targets, one or several for each row.}
+ @item{@racket[#:weights] say how much each row counts.}
  @item{@racket[#:base-margin] is the raw score to start from, such as the
   @racket['margin] prediction of another model.}
  @item{@racket[#:group] or @racket[#:qid] says which rows belong to a query: see
@@ -180,6 +180,15 @@ exists, and most have a getter:
 (dmatrix-feature-names first-days)
 (dmatrix-label first-days)
 (dmatrix-weight first-days)
+]
+
+A row with several labels has a list of them. Of a table or DataFrame, name the columns:
+
+@examples[#:eval ev #:label #f
+(define two-labels (dmatrix air #:labels '("wind" "temp") #:columns '("month" "day")))
+(take (dmatrix-label two-labels) 3)
+(dmatrix-set-label! first-days '((7.4 67) (8.0 72) (12.6 74) (11.5 62)))
+(dmatrix-label first-days)
 ]
 
 @section[#:tag '("guide-sparse" "Sparse_and_columnar_inputs" "ex-dmatrix-constructors")]{Sparse and columnar data}

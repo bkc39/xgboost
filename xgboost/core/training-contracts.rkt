@@ -19,8 +19,21 @@
          (only-in racket/math infinite? nan?)
          (only-in "../foreign.rkt" booster? dmatrix?)
          (only-in "booster.rkt" param-key->string params->pairs)
-         (only-in "input-contracts.rkt" agrees data-source explained given input-agrees)
-         (only-in "input.rkt" column-name->string column-name? data-names named-data? numbers?))
+         (only-in "input-contracts.rkt"
+                  agrees
+                  data-source
+                  explained
+                  given
+                  input-agrees
+                  labels-per-row)
+         (only-in "input.rkt"
+                  column-name->string
+                  counted
+                  data-names
+                  named-data?
+                  named-label-columns
+                  numbers?
+                  used-columns))
 
 (provide checkpoint-name/c
          eta/c
@@ -44,11 +57,12 @@
       "#:labels is missing: raw data needs it, or an #:objective-fn"))
 
 (define (evals/c X labels weights columns)
-  (define used (filter column-name? (map given (list labels weights))))
+  (define used (used-columns #:labels labels weights))
+  (define width (labels-per-row X (given labels)))
   (define (named-set-problem set)
     (cond
       [(not (named-data? X)) "can be a table or a DataFrame only when X is one; make it a DMatrix"]
-      [(not (column-name? (given labels)))
+      [(null? (named-label-columns labels))
        "needs #:labels to name a column; or make it a DMatrix, with its labels"]
       [(numbers? (given weights))
        "needs #:weights to name a column; or make it a DMatrix, with its weights"]
@@ -57,10 +71,15 @@
        (for/first ([column (in-list (append used (or (given columns) '())))]
                    #:unless (member (column-name->string column) names))
          (~a "has no column named " (~s column)))]))
+  (define (width-problem own)
+    (and own
+         width
+         (not (= own width))
+         (~a "has " (counted own "label" "labels") " for each row, the training data " width)))
   (define (set-problem name set)
     (define problem
       (cond
-        [(dmatrix? set) #f]
+        [(dmatrix? set) (width-problem (labels-per-row set #f))]
         [(named-data? set) (named-set-problem set)]
         [else "has nowhere to carry labels; make it a DMatrix"]))
     (and problem (~a "evaluation set " (~s name) " " problem)))
@@ -188,7 +207,7 @@
        (hash-has-key? params 'n-estimators)
        (or (hash-has-key? params 'n-jobs)
            (ormap (lambda (key) (not (hash-ref params key #t)))
-                  '(device learning-rate reg-alpha reg-lambda)))
+                  '(device learning-rate multi-strategy reg-alpha reg-lambda)))
        "this is for a fit, as xgb-regressor-fit; leave out n-estimators and each #f"))
 
 (define params/c

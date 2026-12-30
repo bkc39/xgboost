@@ -10,7 +10,8 @@
          (only-in threading ~>)
          (prefix-in foreign: (except-in "../foreign.rkt" dmatrix-slice))
          (prefix-in foreign: (only-in "../foreign/dmatrix/ops.rkt" dmatrix-slice))
-         (only-in "input-contracts.rkt" data-source explained given source-rows))
+         (only-in "input-contracts.rkt" data-source explained given source-rows)
+         (only-in "query-limits.rkt" matrix-labels-per-row))
 
 (provide (struct-out fold)
          default-folds
@@ -131,6 +132,12 @@
 (define (class-rows dm k)
   (define labels (foreign:dmatrix-get-float-info dm "label"))
   (define n (foreign:dmatrix-rows dm))
+  (define labels-per-row (matrix-labels-per-row dm))
+  (when (and labels-per-row (> labels-per-row 1))
+    (raise-arguments-error 'cv
+                           "#:stratified? needs one label for each row"
+                           "labels for each row" labels-per-row
+                           "rows" n))
   (unless (= (f32vector-length labels) n)
     (raise-arguments-error 'cv
                            "#:stratified? needs a label for each row"

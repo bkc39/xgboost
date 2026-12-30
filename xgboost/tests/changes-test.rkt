@@ -109,13 +109,10 @@
        (check-equal? (ev `(let ([n 2]) (predict model data ,@range))) ;; noqa
                      (ev '(predict (booster-slice model 0 2) data)))
        (define two-targets
-         (for/or ([part (in-list (item-with '(racketmodname xgboost/foreign #:indirect)))])
-           (match part
-             [`(racket ,(and form `(dmatrix-set-float-info! . ,_))) form]
-             [_ #f])))
-       (ev '(require (only-in xgboost/foreign dmatrix-set-float-info!)))
+         (item-with '(racket (dmatrix-set-label! dm '((1.0 2.0) (3.0 4.0))))))
        (ev '(define dm (dmatrix '((1.0) (2.0)))))
-       (ev two-targets)
+       (match-define `(item ,_ ... (racket ,set-two-labels) . ,_) two-targets)
+       (ev set-two-labels)
        (check-equal? (ev '(map length (predict (train dm) dm))) '(2 2)))))
 
   (define errors
@@ -184,6 +181,14 @@
                             #:params '((quantile_alpha 0.1 0.9)))
               #:params '((quantile_alpha 0.1 0.5 0.9)))
        #rx"another number of outputs"]
+      [(train data #:evals (list (cons "two" (dmatrix rows #:labels rows))))
+       #rx"has 2 labels for each row, the training data 1"]
+      [(train data
+              #:objective "reg:quantileerror"
+              #:params '((quantile_alpha . "[0.2, 0.8]"))
+              #:eval-metric "mphe"
+              #:evals (list (cons "same" data)))
+       #rx"has 1 label for each row, the model 2 outputs, and the metric mphe"]
       [(predict model data #:output 'approx-interactions) #rx"predict: contract violation"]))
 
   (test-case "calls that are errors since 0.4, and what works instead"

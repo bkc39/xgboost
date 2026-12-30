@@ -26,7 +26,7 @@
          (only-in "../raw/dmatrix.rkt" DMatrix?)
          "../raw/os-thread.rkt"
          "../structs.rkt"
-         (only-in "derived.rkt" change-info!)
+         (only-in "derived.rkt" change-config! change-info!)
          (only-in "output-widths.rkt"
                   booster-save-json-config
                   forget-output-widths!
@@ -245,13 +245,15 @@
   (define (replace)
     (count-version! b)
     (forget-output-widths! b)
-    (change-info! b raw))
+    (change-info! b (lambda () (change-config! b raw))))
   (call-as-uninterruptible replace))
 
 (define (change-params! b raw #:outputs? [outputs? #t])
   (define (change)
     (set-booster-impl-params! b (add1 (booster-impl-params b)))
-    (when outputs?
-      (forget-output-widths! b))
-    (raw))
+    (cond
+      [outputs?
+       (forget-output-widths! b)
+       (change-config! b raw)]
+      [else (raw)]))
   (call-as-uninterruptible change))

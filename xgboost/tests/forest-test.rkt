@@ -168,7 +168,7 @@
     (define all-set
       (xgb-rf-regressor-params #:n-estimators 6 #:max-depth 2 #:min-child-weight 1 #:gamma 0
                                #:colsample-bytree 1 #:reg-alpha 0 #:tree-method "hist"
-                               #:device "cpu" #:n-jobs 1))
+                               #:multi-strategy "one_output_per_tree" #:device "cpu" #:n-jobs 1))
     (check-false (memv #f (hash-values all-set)))
     (for ([params (in-list (list (xgb-rf-regressor-params) (xgb-rf-classifier-params) all-set))])
       (refused contract train ("the #:params argument of" "this is for a fit")

@@ -40,7 +40,13 @@
          "features.rkt"
          "input.rkt"
          (only-in "persist.rkt" read-booster)
-         (only-in "query-limits.rkt" check-labels check-queries labeled?))
+         (only-in "query-limits.rkt"
+                  check-label-width
+                  check-labels
+                  check-queries
+                  check-scored-labels
+                  labeled?)
+         (only-in "row-values.rkt" row-values->f32vector))
 
 (provide as-dmatrix
          boost!
@@ -111,7 +117,8 @@
                         #:missing missing
                         #:unseen-category unseen-category)
   (unless (foreign:dmatrix? data)
-    (check-names s (matrix-names dtrain) (feature-names data columns (used-columns labels weights))))
+    (check-names s (matrix-names dtrain)
+                 (feature-names data columns (used-columns #:labels labels weights))))
   (as-dmatrix s data
               #:labels labels
               #:weights weights
@@ -130,6 +137,7 @@
     (case who
       [(train) "#:evals"]
       [(booster-eval-one-iter) "evals"]
+      [(cv) "X"]
       [else "#:eval-set"]))
   (subject who what (list "evaluation set" name)))
 
@@ -137,7 +145,8 @@
 (define (features-to-continue s model X labels weights columns missing)
   (check-raw-data 'train model missing)
   (when (named-data? X)
-    (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
+    (check-names s (model-names model)
+                 (feature-names X columns (used-columns #:labels labels weights))))
   (model-coding 'train model))
 
 ;; Does not call the hooks after the training. -> #t if a hook stopped it after a round,
@@ -204,6 +213,8 @@
   (define names (dict-keys named-sets))
   (define first-scores #f)
   (define (scores round)
+    (for ([(name dm) (in-dict named-sets)])
+      (check-scored-labels (evals-subject who name) b dm))
     (define built-in
       (~> b (foreign:booster-eval-one-iter round named-sets #:who who) (parse-scores names)))
     (define all (if metric-fn (add-scores who built-in (own-scores)) built-in))
@@ -290,7 +301,8 @@
     (define features-of-from (booster-num-feature b #:who who))
     ;; A model that is not trained has none.
     (unless (zero? features-of-from)
-      (check-width s features-of-from (foreign:dmatrix-cols dtrain))))
+      (check-width s features-of-from (foreign:dmatrix-cols dtrain))
+      (check-label-width (subject who "#:labels" '()) b dtrain)))
   (for ([set-subject (in-list eval-subjects)]
         [dm (in-list eval-sets)])
     (check-evaluation-width set-subject (foreign:dmatrix-cols dtrain) dm))
@@ -348,5 +360,6 @@
     (match-define (cons name dm) entry)
     (define s (evals-subject who name))
     (check-evaluation-set s (trained-coding who b) b dm)
-    (check-evaluation-width s (booster-num-feature b #:who who) dm))
+    (check-evaluation-width s (booster-num-feature b #:who who) dm)
+    (check-scored-labels s b dm))
   (foreign:booster-eval-one-iter b iter evals))

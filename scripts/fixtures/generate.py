@@ -9,6 +9,7 @@ import re
 import sys
 import textwrap
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -66,6 +67,22 @@ def class_label(x, rng):
     scores = np.stack([x[:, 0], x[:, 1] * x[:, 2], 0.6 - x[:, 3]], axis=1)
     return np.argmax(scores + rng.normal(0, 0.4, scores.shape), axis=1)
 
+
+def two_labels(x, rng):
+    return np.stack([binary_label(x, rng), binary_label(-x, rng)], axis=1)
+
+
+def two_targets(x, rng):
+    return np.stack([regression_label(x, rng), regression_label(x[:, ::-1], rng)], axis=1)
+
+
+TWO_TARGETS = {
+    "objective": "reg:squarederror",
+    "eval_metric": ["mae", "rmse"],
+    "eta": 0.3,
+    "max_depth": 2,
+    "min_child_weight": 5.5,
+}
 
 CASES = [
     Case(
@@ -167,6 +184,33 @@ CASES = [
         },
         label=positive_label,
     ),
+    Case(
+        name="two-targets",
+        seed=5,
+        params=TWO_TARGETS,
+        label=two_targets,
+        missing=0.1,
+        weighted=True,
+        extras=("custom-metric", "custom-squared-error"),
+    ),
+    Case(
+        name="two-targets-one-tree",
+        seed=0,
+        params={**TWO_TARGETS, "multi_strategy": "multi_output_tree"},
+        label=two_targets,
+    ),
+    Case(
+        name="two-labels",
+        seed=1,
+        params={
+            "objective": "binary:logistic",
+            "eval_metric": ["logloss", "auc"],
+            "eta": 0.4,
+            "max_depth": 2,
+            "min_child_weight": 2,
+        },
+        label=two_labels,
+    ),
 ]
 
 
@@ -194,14 +238,6 @@ class PredictionCase:
     outputs: tuple = tuple(OUTPUTS)
     weighted: bool = False
     seed: int = 0
-
-
-def two_labels(x, rng):
-    return np.stack([binary_label(x, rng), binary_label(-x, rng)], axis=1)
-
-
-def two_targets(x, rng):
-    return np.stack([regression_label(x, rng), regression_label(x[:, ::-1], rng)], axis=1)
 
 
 SQUARED_ERROR = {"objective": "reg:squarederror"}
@@ -619,13 +655,19 @@ def logistic(margins, data):
     return (probability - data.get_label()) * weight, probability * (1 - probability) * weight
 
 
+def squared_error(margins, data):
+    weight = data.get_weight().astype(np.float64)[:, np.newaxis]
+    error = margins.astype(np.float64) - data.get_label()
+    return error * weight, np.ones_like(error) * weight
+
+
 def margin_range(margins, _labels):
     return [("lowest", float(np.min(margins))), ("highest", float(np.max(margins)))]
 
 
-def custom_objective(problem):
+def custom_objective(problem, objective=logistic):
     recorder = Recorder(problem, margin_range)
-    model, scores = problem.train(ROUNDS, custom_metric=recorder, obj=logistic)
+    model, scores = problem.train(ROUNDS, custom_metric=recorder, obj=objective)
     return (
         "custom-objective",
         ("rounds", ROUNDS),
@@ -738,6 +780,11 @@ EXTRAS = {
     "custom-metric": (custom_metric, {}, {}),
     "cv-custom-metric": (cv_custom_metric, {}, {}),
     "custom-objective": (custom_objective, {}, {"obj": logistic}),
+    "custom-squared-error": (
+        partial(custom_objective, objective=squared_error),
+        {},
+        {"obj": squared_error},
+    ),
     "dart-objective": (dart_objective, DART, {"obj": softmax}),
     "cv-sampled": (cv_sampled, {}, {}),
     "learning-rates": (learning_rates, {}, {"callbacks": [scheduler(RATES)]}),
@@ -1111,6 +1158,43 @@ ESTIMATOR_CASES = [
         label=regression_label,
     ),
     EstimatorCase(
+        name="regressor-two-targets",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 200,
+            "learning_rate": 0.4,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+            "early_stopping_rounds": 5,
+        },
+        label=two_targets,
+        weighted=True,
+        eval_sets=2,
+    ),
+    EstimatorCase(
+        name="regressor-one-tree",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+            "multi_strategy": "multi_output_tree",
+        },
+        label=two_targets,
+        missing=0.1,
+    ),
+    EstimatorCase(
+        name="regressor-linear-two-targets",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 20,
+            "learning_rate": 1.0,
+            "booster": "gblinear",
+            "updater": "coord_descent",
+        },
+        label=two_targets,
+    ),
+    EstimatorCase(
         name="classifier-linear",
         estimator=xgb.XGBClassifier,
         params={
@@ -1134,6 +1218,18 @@ ESTIMATOR_CASES = [
         },
         label=binary_label,
         missing=0.1,
+        keeps_model=True,
+    ),
+    EstimatorCase(
+        name="classifier-two-labels",
+        estimator=xgb.XGBClassifier,
+        params={
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 2,
+            "scale_pos_weight": 1.5,
+        },
+        label=two_labels,
         keeps_model=True,
     ),
     EstimatorCase(
@@ -1352,6 +1448,16 @@ def generate_estimator_defaults(version):
         ("regressor", xgb.XGBRegressor, [0, 1, 2, 3, 4, 5]),
         ("classifier-binary", xgb.XGBClassifier, [0, 1, 0, 1, 0, 1]),
         ("classifier-multiclass", xgb.XGBClassifier, [0, 1, 2, 0, 1, 2]),
+        (
+            "classifier-two-labels",
+            xgb.XGBClassifier,
+            [[0, 1], [1, 0], [0, 0], [1, 1], [0, 1], [1, 0]],
+        ),
+        (
+            "regressor-two-targets",
+            xgb.XGBRegressor,
+            [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]],
+        ),
         ("ranker", xgb.XGBRanker, [0, 1, 2, 0, 1, 2]),
         ("forest-regressor", xgb.XGBRFRegressor, [0, 1, 2, 3, 4, 5]),
         ("forest-binary", xgb.XGBRFClassifier, [0, 1, 0, 1, 0, 1]),

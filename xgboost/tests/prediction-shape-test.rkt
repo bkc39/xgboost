@@ -177,7 +177,7 @@
                                   (dmatrix rows #:base-margin form)
                                   (csr->dmatrix indptr indices entries (length (car rows))
                                                 #:base-margin form)))])
-           (check-equal? (dmatrix-base-margin dm) (f32vector->list flat))
+           (check-equal? (dmatrix-base-margin dm) margin)
            (check-equal? (predict b dm) (predict b (dmatrix rows #:base-margin flat))))))))
 
   (define check-nothing
