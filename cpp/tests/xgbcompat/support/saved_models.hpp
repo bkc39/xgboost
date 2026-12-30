@@ -78,6 +78,30 @@ inline std::vector<std::size_t> places(const std::string& saved,
   return places;
 }
 
+// A snapshot has the settings of training before its model.
+struct Setting {
+  std::string field;
+  std::size_t place;
+  std::string value;
+};
+
+inline std::string with_setting(std::string saved, const Setting& setting,
+                                bool json) {
+  auto found = places(saved, setting.field, json);
+  std::erase_if(found, [model = places(saved, "Model", json)](std::size_t at) {
+    return !model.empty() && at < model.front();
+  });
+  const std::size_t at = found.at(setting.place);
+  if (json) {
+    saved.replace(at + 1, saved.find('"', at + 1) - at - 1, setting.value);
+  } else {
+    const auto size = static_cast<unsigned char>(saved.at(at + 9));
+    saved.replace(at + 2, 8 + size,
+                  big_endian(setting.value.size()) + setting.value);
+  }
+  return saved;
+}
+
 struct Element {
   std::size_t at;
   std::size_t size;

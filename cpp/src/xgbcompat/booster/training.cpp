@@ -10,6 +10,7 @@
 #include "xgbcompat/detail/buffer.hpp"
 #include "xgbcompat/detail/error.hpp"
 #include "xgbcompat/detail/handles.hpp"
+#include "xgbcompat/detail/update_check.hpp"
 #include "xgbcompat/xgbcompat.hpp"
 
 extern "C" {
@@ -21,9 +22,11 @@ int xgb_booster_set_param(xgb_booster_t handle, const char* key,
     return 1;
   }
   try {
-    xgbcompat::check(
-        XGBoosterSetParam(static_cast<BoosterHandle>(handle), key, value),
-        "XGBoosterSetParam");
+    auto* const booster = static_cast<BoosterHandle>(handle);
+    xgbcompat::detail::set_params(booster, key, [&] {
+      xgbcompat::check(XGBoosterSetParam(booster, key, value),
+                       "XGBoosterSetParam");
+    });
     return 0;
   } catch (const std::exception&) {
     return 1;
@@ -39,9 +42,11 @@ int xgb_booster_set_params(xgb_booster_t handle, const char* params) {
     return 1;
   }
   try {
-    xgbcompat::check(
-        XGBoosterSetParams(static_cast<BoosterHandle>(handle), params),
-        "XGBoosterSetParams");
+    auto* const booster = static_cast<BoosterHandle>(handle);
+    xgbcompat::detail::set_params(booster, params, [&] {
+      xgbcompat::check(XGBoosterSetParams(booster, params),
+                       "XGBoosterSetParams");
+    });
     return 0;
   } catch (const std::exception&) {
     return 1;

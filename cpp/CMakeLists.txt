@@ -33,6 +33,7 @@ target_sources(xgbcompat
     src/xgbcompat/detail/model_check.cpp
     src/xgbcompat/detail/sparse.cpp
     src/xgbcompat/detail/tree_check.cpp
+    src/xgbcompat/detail/update_check.cpp
     src/xgbcompat/dmatrix/create.cpp
     src/xgbcompat/dmatrix/info.cpp
     src/xgbcompat/dmatrix/io.cpp
@@ -74,6 +75,7 @@ if(BUILD_TESTING)
 
   add_executable(xgbcompat_tests
     tests/xgbcompat/booster/attributes_test.cpp
+    tests/xgbcompat/booster/continued_models_test.cpp
     tests/xgbcompat/booster/damaged_models_test.cpp
     tests/xgbcompat/booster/evaluation_test.cpp
     tests/xgbcompat/booster/feature_info_test.cpp

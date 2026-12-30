@@ -69,6 +69,9 @@ These calls raise an exception now:
        both to @racket[train], or set @tt{num_class} or @tt{quantile_alpha} first on a new
        @racket[(booster)];}
  @item{another number of outputs after the first round;}
+ @item{a @tt{process_type} of @racket["update"] for a model with @tt{dart}'s weights, with
+       another number of outputs in its first rounds, or with trees that have fewer features
+       than the model;}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
 A model that is cut off, or whose sizes or node numbers are wrong, could end the process, and

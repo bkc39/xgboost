@@ -57,7 +57,8 @@ int xgb_booster_load_model(xgb_booster_t handle, const char* path) {
         XGBoosterLoadModel(static_cast<BoosterHandle>(handle), path),
         "XGBoosterLoadModel");
     return 0;
-  } catch (const std::exception&) {
+  } catch (const std::exception& e) {
+    xgbcompat::g_last_error = e.what();
     return 1;
   } catch (...) {
     xgbcompat::g_last_error = "xgb_booster_load_model: unknown exception";
@@ -124,7 +125,8 @@ int xgb_booster_load_model_from_buffer(xgb_booster_t handle, const void* data,
                                      static_cast<bst_ulong>(len)),
         "XGBoosterLoadModelFromBuffer");
     return 0;
-  } catch (const std::exception&) {
+  } catch (const std::exception& e) {
+    xgbcompat::g_last_error = e.what();
     return 1;
   } catch (...) {
     xgbcompat::g_last_error =
@@ -188,7 +190,8 @@ int xgb_booster_unserialize_from_buffer(xgb_booster_t handle, const void* data,
                                        static_cast<bst_ulong>(len)),
         "XGBoosterUnserializeFromBuffer");
     return 0;
-  } catch (const std::exception&) {
+  } catch (const std::exception& e) {
+    xgbcompat::g_last_error = e.what();
     return 1;
   } catch (...) {
     xgbcompat::g_last_error =

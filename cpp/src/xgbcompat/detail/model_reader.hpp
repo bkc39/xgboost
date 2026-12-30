@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +31,7 @@ std::optional<T> parse_integer(std::string_view word) {
 //
 // `numbers` gives how many numbers an array has, and `integers` whether it has
 // nothing but integers, which it adds to `out`; true and false are 1 and 0.
+// `version` is whether there is an array of integers, each with its type.
 class JsonReader {
  public:
   explicit JsonReader(Input in) : in_(in) {}
@@ -59,6 +61,12 @@ class JsonReader {
       if (value)
         out.push_back(*value);
       return value.has_value();
+    });
+  }
+
+  bool version() {
+    return each_word([](std::string_view word) {
+      return parse_integer<std::int64_t>(word).has_value();
     });
   }
 
@@ -160,7 +168,11 @@ class JsonReader {
     if (ended(end))
       return false;
     in_.expect(',');
-    return true;
+    // XGBoost takes [1,] but not [1, ] or {"a":1,}.
+    if (end != ']' || in_.peek() != ']')
+      return true;
+    in_.next();
+    return false;
   }
 
   void skip_nested() {
@@ -291,17 +303,26 @@ class UbjReader {
             in_.next();
           } else if (kIntegers.has(type)) {
             in_.next();
-            append(type, in_.take(number_size(type)), out);
+            all = append(type, in_.take(number_size(type)), out) && all;
           } else {
             all = false;
             skip();
           }
         },
         [&](char type, std::string_view bytes) {
-          all = kIntegers.has(type);
-          if (all)
-            append(type, bytes, out);
+          all = kIntegers.has(type) && append(type, bytes, out);
         });
+    return all;
+  }
+
+  bool version() {
+    bool all = in_.peek() == '[';
+    each_element(
+        [&] {
+          all = all && kIntegers.has(in_.peek());
+          skip();
+        },
+        [&](char, std::string_view) { all = false; });
     return all;
   }
 
@@ -319,8 +340,13 @@ class UbjReader {
     read_block(type, in_.take(n * size));
   }
 
-  static void append(char type, std::string_view bytes,
+  // A char above 127 is negative to XGBoost on some platforms only.
+  static bool append(char type, std::string_view bytes,
                      std::vector<std::int64_t>& out) {
+    if (type == 'C' && std::ranges::any_of(bytes, [](char byte) {
+          return static_cast<unsigned char>(byte) > 0x7f;
+        }))
+      return false;
     switch (type) {
       case 'U':
         append_as<std::uint8_t>(bytes, out);
@@ -337,6 +363,7 @@ class UbjReader {
       default:
         append_as<std::int8_t>(bytes, out);
     }
+    return true;
   }
 
   static std::uint64_t big_endian(std::string_view bytes) {

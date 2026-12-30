@@ -4,9 +4,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,9 +25,17 @@ constexpr std::string_view kOldTrees =
     "the model has multi-output trees of an older XGBoost, which this version "
     "cannot read; train it again";
 
-Setting whole_number(std::string_view digits) {
-  const auto value = parse_integer<std::int32_t>(digits);
-  return value && *value >= 0 ? Setting(*value) : std::nullopt;
+// XGBoost reads a setting from a stream: " +5 " is 5.  The largest is that of
+// num_feature; it refuses more than 2147483647 of the others.
+Setting whole_number(std::string_view text) {
+  text.remove_prefix(std::min(text.find_first_not_of(kSpaces), text.size()));
+  text = text.substr(0, text.find_last_not_of(kSpaces) + 1);
+  if (text.starts_with('+'))
+    text.remove_prefix(1);
+  const auto value = parse_integer<std::int64_t>(text);
+  const bool fits = value && *value >= 0 &&
+                    *value <= std::numeric_limits<std::uint32_t>::max();
+  return fits ? value : std::nullopt;
 }
 
 template <typename Reader>
@@ -39,18 +47,25 @@ class ModelCheck {
   // that the model is cut off explains more.
   std::string problem() {
     members([this](std::string_view key) {
-      if (key == "learner") {
-        learner();
-      } else if (key == "Model") {
+      if (key == "Model") {  // of a snapshot
         members([this](std::string_view name) {
-          return name == "learner" && learner();
+          return name == "learner" ? learner() : name == "version" && version();
+        });
+      } else if (key == "Config") {
+        members([this](std::string_view name) {
+          return name == "version" && version();
         });
       } else {
-        return false;
+        return key == "learner" ? learner() : key == "version" && version();
       }
       return true;
     });
     return has_old_trees_ ? std::string(kOldTrees) : problem_;
+  }
+
+  // What `problem` has read.
+  [[nodiscard]] const Learner& result() const {
+    return learner_;
   }
 
  private:
@@ -118,6 +133,14 @@ class ModelCheck {
     field = {.given = true, .size = in_.numbers()};
   }
 
+  // XGBoost prints all of a model with another version, and an array of doubles
+  // anywhere in it then ends the process.
+  bool version() {
+    if (!in_.version())
+      damage("version is not a list of whole numbers");
+    return true;
+  }
+
   bool learner() {
     learner_ = {};
     members([this](std::string_view key) {
@@ -146,7 +169,7 @@ class ModelCheck {
     } else if (key == "name") {
       learner_.linear = in_.string() == "gblinear";
     } else {
-      return read_field(key, learner_, kModelNumbers);
+      return read_field(key, learner_, kBoosterNumbers);
     }
     return true;
   }
@@ -236,7 +259,7 @@ std::string contents(const char* path) {
     file.read(text.data(), static_cast<std::streamsize>(text.size()));
     text.resize(static_cast<std::size_t>(file.gcount()));
     return text;
-  } catch (const std::exception&) {
+  } catch (const std::filesystem::filesystem_error&) {
     return {};
   }
 }
@@ -258,6 +281,12 @@ void check_model(std::string_view model) {
   if (!model.starts_with('{'))
     refuse("the model is neither JSON nor UBJSON: its first byte is not {");
   check_object(model);
+}
+
+Learner read_snapshot(std::string_view snapshot) {
+  ModelCheck<UbjReader> check{UbjReader{Input{snapshot}}};
+  check.problem();
+  return check.result();
 }
 
 void check_model_file(const char* path) {

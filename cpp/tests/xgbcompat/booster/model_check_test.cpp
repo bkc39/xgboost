@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -231,6 +233,116 @@ TEST(XgbModelCheckTest, EveryValueThatXgboostReadsPasses) {
     EXPECT_FALSE(error.empty()) << document;
   }
 }
+
+TEST(XgbModelCheckTest, AJsonArrayMayEndWithAComma) {
+  const Model m(Kind{"gbtree", 3, 2, {}});
+  const std::string saved = save(m.booster, "json");
+  for (const std::string field :
+       {"left_children", "default_left", "split_conditions", "tree_info",
+        "iteration_indptr", "trees"}) {
+    const std::size_t at = places(saved, field, true).at(0);
+    const std::size_t end =
+        field == "trees" ? saved.find("}]", at) + 1 : saved.find(']', at);
+    const std::string comma = std::string(saved).insert(end, ",");
+    EXPECT_EQ(load(comma, "json"), "") << field;
+    const std::size_t child = places(comma, "right_children", true).at(0);
+    EXPECT_TRUE(
+        has(load(std::string(comma).replace(child + 1, 1, "900"), "json"),
+            "tree 0: node 0 has child 900"))
+        << field;
+    EXPECT_NE(load(std::string(saved).insert(end, ", "), "json"), "") << field;
+  }
+}
+
+// XGBoost prints a model whose version it cannot read, but has no way to print
+// an array of doubles.
+TEST(XgbModelCheckTest, AVersionIsAListOfWholeNumbers) {
+  const Model m(Kind{"gbtree", 1, 1});
+  const std::string doubles = "[$D#" + counted(3) + std::string(24, '\0');
+  const std::string problem =
+      "the model is damaged: version is not a list of whole numbers";
+  for (const std::string format : {"ubj", "snapshot"}) {
+    const std::string saved = save(m.booster, format);
+    const auto found = places(saved, "version", false);
+    ASSERT_EQ(found.size(), format == "ubj" ? 1 : 2);
+    for (const std::size_t at : found) {
+      const Element last = ubjson_elements(saved, at).back();
+      const auto with_version = [&](const std::string& version) {
+        return std::string(saved).replace(at, last.at + last.size - at,
+                                          version + text("doubles") + doubles);
+      };
+      for (const std::string& version :
+           std::vector<std::string>{doubles, "Z", "S" + text("3.5.0"),
+                                    "[$i#" + counted(3) + std::string(3, '\3'),
+                                    "[TTT]", "[i3i5" + doubles + "]"}) {
+        const std::string error = load(with_version(version), format);
+        EXPECT_TRUE(has(error, problem)) << format << error.substr(0, 200);
+      }
+      EXPECT_EQ(
+          load(with_version("[U\3I\1\1L" + std::string(8, '\0') + "]"), format),
+          "")
+          << format;
+    }
+  }
+  const std::string saved = save(m.booster, "json");
+  const std::size_t at = places(saved, "version", true).at(0);
+  for (const std::string version : {"3", "[3,true,0]", "[3.5,0,0]", "null"}) {
+    const std::string changed =
+        std::string(saved).replace(at, saved.find(']', at) + 1 - at, version);
+    EXPECT_TRUE(has(load(changed, "json"), problem)) << version;
+  }
+}
+
+// A char is signed on some platforms only, and so is what XGBoost reads.
+TEST(XgbModelCheckTest, ACharThatMayBeNegativeIsNoWholeNumber) {
+  const auto with_chars = [&](int rounds) {
+    const std::string saved =
+        save(Model(Kind{"gbtree", 1, rounds}).booster, "ubj");
+    const std::size_t at = places(saved, "iteration_indptr", false).at(0);
+    const auto numbers = ubjson_elements(saved, at);
+    std::string chars = "[#" + counted(numbers.size());
+    for (const Element number : numbers)
+      chars += {'C', saved[number.at + number.size - 1]};
+    return std::string(saved).replace(
+        at, numbers.back().at + numbers.back().size - at, chars);
+  };
+  EXPECT_EQ(load(with_chars(127), "ubj"), "");
+  EXPECT_TRUE(has(load(with_chars(128), "ubj"),
+                  "iteration_indptr is not a list of whole numbers"));
+}
+
+#ifdef __linux__
+// The numbers of this model take more memory than there is.
+[[noreturn]] void load_with_little_memory() {
+  std::string json =
+      R"({"learner":{"gradient_booster":{"model":{"trees":[{"parents":[0)" +
+      repeated(",0", 20000000) + "]}]}}}}";
+  const std::string path = make_temp_path(".json");
+  std::ofstream(path, std::ios::binary) << json;
+  xgb_booster_t booster = xgb_booster_create(nullptr, 0);
+  std::size_t pages = 0;
+  std::ifstream("/proc/self/statm") >> pages;
+  const rlim_t size =
+      pages * static_cast<rlim_t>(sysconf(_SC_PAGESIZE)) + (rlim_t{100} << 20);
+  const rlimit limit{size, size};
+  setrlimit(RLIMIT_AS, &limit);
+  bool clear = true;
+  const auto expect_error = [&](int status) {
+    clear = clear && status == 1 && has(xgb_last_error(), "std::bad_alloc");
+    xgb_booster_load_model(nullptr, nullptr);
+  };
+  expect_error(xgb_booster_load_model(booster, path.c_str()));
+  expect_error(load_into(booster, json, "json"));
+  expect_error(load_into(booster, json, "snapshot"));
+  std::remove(path.c_str());
+  _exit(clear ? 0 : 1);
+}
+
+TEST(XgbModelCheckDeathTest, TooLittleMemoryIsAnErrorWithAMessage) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(load_with_little_memory(), testing::ExitedWithCode(0), "");
+}
+#endif
 
 TEST(XgbModelCheckTest, AnObjectThatIsNoModelIsLeftToXgboost) {
   for (const std::string garbage : {"{", "{}", "{ ", "{x", "{\x01\x02"}) {

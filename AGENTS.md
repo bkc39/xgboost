@@ -166,7 +166,14 @@ raco test xgboost/examples/test/24-cuda-regression.rkt xgboost/tests/gpu-estimat
 - `cpp/src/xgbcompat/detail/tree_check.cpp` - refuses a model whose node numbers and other
   indices are outside what they index, or whose trees are not trees. XGBoost checks few of them.
   A rule must hold for every sound model, of older versions too: a pruned tree keeps its deleted
-  nodes, and a model that XGBoost 3.0 trained on with more features has trees with fewer.
+  nodes, and a model that XGBoost 3.0 trained on with more features has trees with fewer. A model
+  continued with another number of classes, targets or quantiles has iterations of several sizes,
+  but `num_parallel_tree` cannot change while there are trees. `num_feature` may be up to
+  2^32-1, as in XGBoost, though a tree can only split on features below 2^31.
+- `cpp/src/xgbcompat/detail/update_check.cpp` - refuses `process_type=update` for a sound model
+  that XGBoost would leave its memory on, and gives the booster its trees back. It looks only
+  when `process_type` is given: a later change of `num_class`, `num_target` or
+  `num_parallel_tree` during an update is not seen.
 - `cpp/tests/xgbcompat/booster/damaged_models_test.cpp` - damages 300 models at random and uses
   each in a process of its own. After a change to the check, or a new XGBoost, run more:
   `XGBCOMPAT_DAMAGED_MODELS=3000 cpp/build/xgbcompat_tests --gtest_filter='*Damaged*'`.

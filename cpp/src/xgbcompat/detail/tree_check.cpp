@@ -255,7 +255,7 @@ void check_tree_sizes(const Learner& learner, std::int64_t features,
     if (tree.features > features)
       fail("tree ", i, " has ", tree.features, " features, but the model has ",
            features);
-    if (tree.outputs > 1 && tree.outputs != groups)
+    if (tree.outputs > groups)
       fail("tree ", i, " has ", tree.outputs, " outputs, but the model has ",
            groups);
   }
@@ -277,9 +277,17 @@ void check_tree_info(const Learner& learner, std::int64_t trees,
          ", but the model has ", groups);
 }
 
+// The number of outputs may change from one iteration to the next, but XGBoost
+// keeps num_parallel_tree while a model has trees.
 void check_iterations(const Learner& learner, std::int64_t trees) {
-  if (!learner.iterations.given)
-    return;  // XGBoost makes them for an old model
+  const std::int64_t parallel = learner.parallel_trees.value_or(1);
+  if (parallel < 1)
+    fail("num_parallel_tree is ", parallel);
+  if (!learner.iterations.given) {  // XGBoost makes them for an old model
+    if (trees % parallel != 0)
+      fail("it has ", trees, " trees, but num_parallel_tree is ", parallel);
+    return;
+  }
   const auto& ends = learner.iterations.values;
   size_of(learner.iterations, "iteration_indptr");
   if (ends.empty())
@@ -287,19 +295,21 @@ void check_iterations(const Learner& learner, std::int64_t trees) {
   if (ends.front() != 0 || ends.back() != trees ||
       !std::ranges::is_sorted(ends))
     fail("iteration_indptr does not go up from 0 to the ", trees, " trees");
+  for (std::size_t i = 1; i < ends.size(); ++i) {
+    const std::int64_t size = ends[i] - ends[i - 1];
+    if (size % parallel != 0)
+      fail("iteration ", i - 1, " has ", size,
+           " trees, but num_parallel_tree is ", parallel);
+  }
 }
 
-// To update a model, XGBoost takes its trees an iteration at a time.
-void check_whole_iterations(const Learner& learner, std::int64_t trees,
-                            std::int64_t groups) {
-  const std::int64_t parallel = learner.parallel_trees.value_or(1);
-  if (parallel < 1)
-    fail("num_parallel_tree is ", parallel);
-  const bool one_output = std::ranges::all_of(
-      learner.trees, [](const TreeSize& tree) { return tree.outputs <= 1; });
-  const std::int64_t iteration = parallel * (one_output ? groups : 1);
-  if (trees % iteration != 0)
-    fail("it has ", trees, " trees, but an iteration has ", iteration);
+void check_tree_weights(const Numbers& weights, std::int64_t trees) {
+  if (!weights.given)
+    return;
+  const std::int64_t size = size_of(weights, "weight_drop");
+  if (size != 0 && size != trees)
+    fail("weight_drop has ", size, " values, but the model has ", trees,
+         " trees");
 }
 
 void check_forest(const Learner& learner, std::int64_t features,
@@ -308,19 +318,16 @@ void check_forest(const Learner& learner, std::int64_t features,
   check_tree_sizes(learner, features, groups);
   check_tree_info(learner, trees, groups);
   check_iterations(learner, trees);
-  check_whole_iterations(learner, trees, groups);
-  if (learner.dropout_weights.given) {
-    const std::int64_t size = size_of(learner.dropout_weights, "weight_drop");
-    if (size != 0 && size != trees)
-      fail("weight_drop has ", size, " values, but the model has ", trees,
-           " trees");
-  }
+  check_tree_weights(learner.tree_weights, trees);
+  check_tree_weights(learner.old_tree_weights, trees);
 }
 
 void check_linear(const Learner& learner, std::int64_t features,
                   std::int64_t groups) {
-  const std::int64_t size = size_of(learner.weights, "weights");
-  const std::int64_t expected = (features + 1) * groups;
+  const auto size =
+      static_cast<std::uint64_t>(size_of(learner.weights, "weights"));
+  const std::uint64_t expected = (static_cast<std::uint64_t>(features) + 1) *
+                                 static_cast<std::uint64_t>(groups);
   if (size != 0 && size != expected)
     fail("weights has ", size, " values, but the model needs ", expected);
 }
@@ -331,13 +338,16 @@ void check_tree(const Tree& tree) {
   NodeCheck{tree}.run();
 }
 
+std::int64_t outputs_of(const Learner& learner) {
+  return std::max({std::int64_t{1}, learner.classes.value_or(0),
+                   learner.targets.value_or(1)});
+}
+
 void check_learner(const Learner& learner) {
   if (!learner.has_settings || !learner.has_model)
     return;  // XGBoost says so
   const std::int64_t features = learner.features.value_or(0);
-  const std::int64_t groups =
-      std::max({std::int64_t{1}, learner.classes.value_or(0),
-                learner.targets.value_or(1)});
+  const std::int64_t groups = outputs_of(learner);
   if (learner.linear) {
     check_linear(learner, features, groups);
   } else if (learner.has_trees) {

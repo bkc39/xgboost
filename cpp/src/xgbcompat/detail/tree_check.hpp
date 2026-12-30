@@ -85,7 +85,7 @@ struct Learner {
   Setting features, classes, targets, parallel_trees;
   std::vector<TreeSize> trees;
   Integers tree_info, iterations;
-  Numbers dropout_weights, weights;
+  Numbers old_tree_weights, tree_weights, weights;
 };
 
 inline constexpr std::array<Field<Learner, Setting>, 3> kLearnerSettings{{
@@ -103,10 +103,17 @@ inline constexpr std::array<Field<Learner, Integers>, 2> kForestIntegers{{
     {"iteration_indptr", &Learner::iterations},
 }};
 
+// XGBoost takes the weights of trees from here, rather than from the model.
+inline constexpr std::array<Field<Learner, Numbers>, 1> kBoosterNumbers{{
+    {"weight_drop", &Learner::old_tree_weights},
+}};
+
 inline constexpr std::array<Field<Learner, Numbers>, 2> kModelNumbers{{
-    {"weight_drop", &Learner::dropout_weights},
+    {"weight_drop", &Learner::tree_weights},
     {"weights", &Learner::weights},
 }};
+
+std::int64_t outputs_of(const Learner& learner);
 
 // These throw `Damaged` if a number that XGBoost, or a walk of the trees, uses
 // as an index is not one, or if a tree is not a tree.

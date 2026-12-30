@@ -109,6 +109,29 @@
     (check-equal? (booster-boosted-rounds refreshed) 2)
     (check-not-equal? (predict refreshed deval) (predict half deval)))
 
+  (test-case "a model can be continued with more outputs"
+    (define classes (dmatrix '((1.0) (2.0) (3.0)) #:labels '(0 1 2)))
+    (define quiet '((min_child_weight . 0) (verbosity . 0)))
+    (define (fit-classes from . params)
+      (train classes #:rounds 2 #:from from #:params (append params quiet)))
+    (define one-output (fit-classes #f))
+    (define continued
+      (fit-classes (booster->model-bytes one-output)
+                   '(objective . "multi:softprob")
+                   '(num_class . 3)
+                   '(base_score . 0.5)))
+    (for ([source (in-list (list (booster->model-bytes continued)
+                                 (booster->model-bytes continued #:format "json")))])
+      (define loaded (model-bytes->booster source))
+      (check-equal? (predict loaded classes) (predict continued classes))
+      (check-equal? (~> loaded booster-dump length) 8))
+    ;; An update takes three trees a round, and the first two rounds have one each.
+    (check-exn (lambda (e)
+                 (and (exn:fail:contract? e)
+                      (regexp-match? #rx"it has 8 trees, but an iteration has 3" (exn-message e))))
+               (lambda ()
+                 (fit-classes continued '(process_type . "update") '(updater . "refresh")))))
+
   (test-case "the best round counts the earlier rounds"
     (define stopped (fit #:rounds 200 #:early-stopping-rounds 3))
     (define best (booster-best-iteration stopped))

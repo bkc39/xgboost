@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -61,29 +62,6 @@ std::string changed(std::string saved, const Change& change, bool json) {
   const auto number =
       change.index == kLast ? numbers.back() : numbers.at(change.index);
   set_element(saved, number, change.value, json);
-  return saved;
-}
-
-// A snapshot has the settings of training before its model.
-struct Setting {
-  std::string field;
-  std::size_t place;
-  std::string value;
-};
-
-std::string with_setting(std::string saved, const Setting& setting, bool json) {
-  auto found = places(saved, setting.field, json);
-  std::erase_if(found, [model = places(saved, "Model", json)](std::size_t at) {
-    return !model.empty() && at < model.front();
-  });
-  const std::size_t at = found.at(setting.place);
-  if (json) {
-    saved.replace(at + 1, saved.find('"', at + 1) - at - 1, setting.value);
-  } else {
-    const auto size = static_cast<unsigned char>(saved.at(at + 9));
-    saved.replace(at + 2, 8 + size,
-                  big_endian(setting.value.size()) + setting.value);
-  }
   return saved;
 }
 
@@ -221,7 +199,97 @@ TEST(XgbTreeCheckTest, SettingsAgreeWithTheTrees) {
           {{"num_class", 0, "-1"}, "num_class is not a whole number"},
           {{"num_parallel_tree", 0, "0"}, "num_parallel_tree is 0"},
           {{"num_parallel_tree", 0, "3"},
-           "it has 4 trees, but an iteration has 3"}});
+           "iteration 0 has 1 trees, but num_parallel_tree is 3"}});
+  for (const auto& format : kFormats) {
+    const std::string saved = without_field(
+        save(Model(kOneOutput).booster, format), "iteration_indptr");
+    expect_damaged(
+        with_setting(saved, {"num_parallel_tree", 0, "3"}, format == "json"),
+        format, "it has 4 trees, but num_parallel_tree is 3");
+  }
+}
+
+// A list of numbers has the node or leaf 0, so `count` is the first without.
+TEST(XgbTreeCheckTest, TheFirstNumberPastTheEndIsNoPlace) {
+  const auto count = [](const std::string& saved, const std::string& field,
+                        bool json) {
+    return static_cast<std::int64_t>(
+        elements(saved, places(saved, field, json).at(0), json).size());
+  };
+  const Model scalar(kOneOutput);
+  const Model vector(kVectorLeaf);
+  for (const auto& format : kFormats) {
+    const bool json = format == "json";
+    const std::string saved = save(scalar.booster, format);
+    const std::int64_t nodes = count(saved, "parents", json);
+    expect_damaged(changed(saved, {"right_children", 0, 0, nodes}, json),
+                   format,
+                   "tree 0: node 0 has child " + std::to_string(nodes) +
+                       ", but the tree has " + std::to_string(nodes));
+    const std::string leaves = save(vector.booster, format);
+    const std::int64_t leaf = count(leaves, "leaf_weights", json) / 3;
+    EXPECT_EQ(
+        load(changed(leaves, {"right_children", 0, kLast, leaf - 1}, json),
+             format),
+        "");
+    const std::string error =
+        load(changed(leaves, {"right_children", 0, kLast, leaf}, json), format);
+    EXPECT_NE(error.find(" is leaf " + std::to_string(leaf) +
+                         ", but the tree has " + std::to_string(leaf)),
+              std::string::npos)
+        << error;
+  }
+}
+
+// XGBoost reads a setting from a stream.
+TEST(XgbTreeCheckTest, SettingsMayHaveSpacesAndAPlusSign) {
+  const Model m(kThreeOutputs);
+  for (const auto& format : kFormats) {
+    const bool json = format == "json";
+    const std::string saved = save(m.booster, format);
+    const std::string nodes = std::to_string(
+        elements(saved, places(saved, "parents", json).at(0), json).size());
+    for (const auto& [before, after] :
+         std::vector<std::pair<std::string, std::string>>{
+             {" ", ""}, {"+", ""}, {"", " "}, {" \t+", " "}}) {
+      if (json && before.size() > 1)
+        continue;
+      for (const Setting& setting :
+           {Setting{"num_nodes", 0, nodes}, Setting{"num_feature", 0, "3"},
+            Setting{"num_feature", 6, "3"}, Setting{"num_class", 0, "3"},
+            Setting{"num_target", 0, "1"}, Setting{"num_deleted", 0, "0"}}) {
+        EXPECT_EQ(load(with_setting(saved,
+                                    {setting.field, setting.place,
+                                     before + setting.value + after},
+                                    json),
+                       format),
+                  "")
+            << format << " " << setting.field << " " << before << after;
+      }
+    }
+    for (const std::string number : {"", " ", "+", "+-3", "3x", "3 3"}) {
+      expect_damaged(with_setting(saved, {"num_nodes", 0, number}, json),
+                     format, "tree 0: num_nodes is not a whole number");
+    }
+  }
+}
+
+TEST(XgbTreeCheckTest, AModelMayHaveMoreFeaturesThanATreeCanSplitOn) {
+  const Model m(kOneOutput);
+  const Model linear(Kind{"gblinear", 3, 2, {}});
+  for (const auto& format : kFormats) {
+    const bool json = format == "json";
+    const std::string saved = save(m.booster, format);
+    EXPECT_EQ(load(with_setting(saved, {"num_feature", 4, "4294967295"}, json),
+                   format),
+              "");
+    expect_damaged(with_setting(saved, {"num_feature", 4, "4294967296"}, json),
+                   format, "num_feature is not a whole number");
+    expect_damaged(with_setting(save(linear.booster, format),
+                                {"num_feature", 0, "4294967295"}, json),
+                   format,
+                   "weights has 12 values, but the model needs 12884901888");
+  }
 }
 
 TEST(XgbTreeCheckTest, TreesAreOfOutputsAndIterationsOfTheModel) {
@@ -365,6 +433,30 @@ TEST(XgbTreeCheckTest, DropoutHasAWeightForEachTree) {
                  "weight_drop has 5 values, but the model has 4 trees");
 }
 
+// XGBoost takes them from the booster, where older versions had them.
+TEST(XgbTreeCheckTest, DropoutWeightsAreCheckedInBothPlaces) {
+  const Model m(Kind{"dart", 1, 4, kDropTrees});
+  const std::string saved = save(m.booster, "json");
+  const auto with_weights = [&](const std::string& in_model,
+                                const std::string& in_booster, bool first) {
+    std::string changed = saved;
+    const std::size_t at = places(changed, "weight_drop", true).at(0);
+    changed.replace(at, changed.find(']', at) + 1 - at, in_model);
+    const std::string name = R"("name":"gbtree")";
+    const std::size_t model = changed.find("\"model\":");
+    const std::size_t place = first ? model : changed.find(name, model);
+    return changed.insert(place, "\"weight_drop\":" + in_booster + ",");
+  };
+  const std::string right = "[1.0,1.0,1.0,1.0]";
+  for (const bool first : {true, false}) {
+    EXPECT_EQ(load(with_weights(right, right, first), "json"), "");
+    const std::string problem =
+        "weight_drop has 1 values, but the model has 4 trees";
+    expect_damaged(with_weights(right, "[1.0]", first), "json", problem);
+    expect_damaged(with_weights("[1.0]", right, first), "json", problem);
+  }
+}
+
 TEST(XgbTreeCheckTest, ALinearModelHasItsWeights) {
   const Model m(Kind{"gblinear", 3, 2, {}});
   expect_sound(m);
@@ -423,6 +515,41 @@ TEST(XgbTreeCheckTest, SoundModelsPass) {
   }
 }
 
+// The counts of trees in iteration_indptr are of 16 bits from 127 on.
+TEST(XgbTreeCheckTest, AModelWithManyRoundsPasses) {
+  const Model m(Kind{"gbtree", 1, 300, {}});
+  const std::string saved = save(m.booster, "ubj");
+  const std::size_t at = places(saved, "iteration_indptr", false).at(0);
+  ASSERT_EQ(saved[ubjson_elements(saved, at).at(130).at - 1], 'I');
+  expect_sound(m);
+}
+
+TEST(XgbTreeCheckTest, AModelWithManyTargetsPasses) {
+  const Model m(Kind{"gbtree", 1, 0, {{"num_target", "3"}}});
+  const std::vector<float> ones(m.fixture.nrow * 3, 1.0f);
+  ASSERT_EQ(xgb_booster_train_one_iter(m.booster, m.dtrain, 0, ones.data(),
+                                       ones.data(), m.fixture.nrow, 3),
+            0)
+      << xgb_last_error();
+  const std::string saved = save(m.booster, "json");
+  EXPECT_NE(saved.find(R"("tree_info":[0,1,2])"), std::string::npos);
+  EXPECT_NE(saved.find(R"("num_class":"0")"), std::string::npos);
+  expect_sound(m);
+}
+
+// Its inner nodes have a weight for each projected gradient.
+TEST(XgbTreeCheckTest, AModelWithProjectedGradientsPasses) {
+  Params params = kVectorLeaf.params;
+  params.emplace_back("multi_projection_ratio", "0.5");
+  const Model m(Kind{"gbtree", 6, 2, params});
+  const std::string saved = save(m.booster, "json");
+  const auto count = [&](const std::string& field) {
+    return json_elements(saved, places(saved, field, true).at(0)).size();
+  };
+  ASSERT_EQ(count("base_weights"), 3 * count("parents"));
+  expect_sound(m);
+}
+
 TEST(XgbTreeCheckTest, AModelWithTreesOfBothKindsPasses) {
   const Model m(kThreeOutputs);
   m.set("multi_strategy", "multi_output_tree");
@@ -439,12 +566,24 @@ TEST(XgbTreeCheckTest, AModelWithTreesOfBothKindsPasses) {
 TEST(XgbTreeCheckTest, FieldsOfOlderVersionsPass) {
   const Model m(kOneOutput);
   std::string saved = save(m.booster, "json");
-  const std::size_t at = places(saved, "default_left", true).at(0);
-  const Element flag = json_elements(saved, at).at(0);
-  saved.replace(flag.at, flag.size, saved[flag.at] == '1' ? "true" : "false");
+  // The words are longer than the numbers, so the last is the first to change.
+  auto fields = places(saved, "default_left", true);
+  std::ranges::reverse(fields);
+  for (const std::size_t at : fields) {
+    auto flags = json_elements(saved, at);
+    std::ranges::reverse(flags);
+    for (const Element flag : flags) {
+      saved.replace(flag.at, flag.size,
+                    saved[flag.at] == '1' ? "true" : "false");
+    }
+  }
   EXPECT_EQ(load(saved, "json"), "");
-  for (const std::string field : {"split_type", "iteration_indptr"})
+  for (const std::string field :
+       {"split_type", "categories", "iteration_indptr", "num_deleted"}) {
+    ASSERT_NE(saved.find(field), std::string::npos) << field;
     saved = without_field(saved, field);
+    EXPECT_EQ(saved.find(field), std::string::npos) << field;
+  }
   EXPECT_EQ(load(saved, "json"), "");
 }
 
