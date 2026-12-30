@@ -172,6 +172,10 @@
          (check-= importance
                   (ev `(/ (cdr (or (assoc ,name gain-by-name) '(#f . 0))) total))
                   1e-6))
+       (ev '(require xgboost/tests/drawn))
+       (define texts (ev '(drawn-texts (plot-importance model #:importance-type "gain"))))
+       (for ([name (in-list (ev '(hash-ref gains 'features)))])
+         (check-not-false (member name texts) name))
        (ev '(define plain
               (train (dmatrix->list patients) #:labels (dmatrix-label patients) #:rounds 1)))
        (define names (ev '(dmatrix-feature-names patients)))

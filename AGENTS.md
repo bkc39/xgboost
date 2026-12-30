@@ -129,8 +129,9 @@ models and the rows of Python's `trees_to_dataframe` for each, with `#f` for a n
 `python/other/` holds results of another shape:
 `stopping.rktd` has scripted scores, and where Python's early stopping ends them, for
 `training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries,
-`estimator-defaults.rktd` has what the estimators give to `train` without arguments, and
-`multi-label.rktd` has a model with several labels for each row.
+`estimator-defaults.rktd` has what the estimators give to `train` without arguments,
+`multi-label.rktd` has a model with several labels for each row, and `importance.rktd` has a
+model and the bars of Python's `plot_importance`, for `plot-importance-test.rkt`.
 `python/quantile/` holds what `QuantileDMatrix` gives: its bins, and what a model trained on
 them predicts, for `python-test.rkt`.
 No test or CI job needs Python. The files ship in the package, as every test does. To
@@ -230,6 +231,11 @@ in sub-collection modules (target ≤ 500 lines/file).
   internal `#:who` puts the caller's name in the errors. It predicts in place where
   Python's estimators do, as `dart` rounds otherwise.
   The attribute `xgboost-rkt:estimator` keeps the classes and the missing marker.
+- `xgboost/plot.rkt` - facade, with the contracts, of the plots in `xgboost/plot/*.rkt`:
+  `importance`, `image` (files) and `text` (the numbers and names in a plot). They use
+  `plot/no-gui` and `pict`, never `plot` or `racket/gui`, so they need no display. `main.rkt`
+  must not require them: `tests/plot-load-test.rkt` checks that `xgboost` does not load the
+  plot library. `tests/drawn.rkt` reads the texts and bars of a picture.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
@@ -446,12 +452,3 @@ the dev shell and the catalog simulation use the catalog's. To move it, set the
 `rkt-polars` input to the commit of the tag, `polarsNativeVersion` to the
 `native-version` of its `polars/info.rkt`, and the hashes of `polarsNative` to the
 SHA-256 of the three zips of the release; then run `nix flake lock`.
-
-## Future Work
-
-- **Native plotting.** The user guide's "Models" chapter is the
-  analogue of XGBoost Python's *Plotting* docs, but it only exposes data
-  (`booster-dump`, `booster-feature-score`) and suggests piping `dot` output to
-  graphviz. A native rendering built on the Racket
-  [`plot`](https://docs.racket-lang.org/plot/) library — feature-importance bar
-  charts, and possibly tree diagrams — would be a good follow-up.

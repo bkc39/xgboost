@@ -44,6 +44,9 @@
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       version = "0.5.0";
 
+      # Without a font, a plot in a build has no letters.
+      fontsFor = pkgs: pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+
       # On a busy builder, XGBoost's threads, one per core, mostly spin.
       capOpenMP = "export OMP_NUM_THREADS=4 OMP_WAIT_POLICY=passive";
 
@@ -243,6 +246,7 @@
 
             nativeBuildInputs = [ pkgs.racket pkgs.makeWrapper ];
             buildInputs = [ cpp ];
+            FONTCONFIG_FILE = fontsFor pkgs;
 
             buildPhase = ''
               runHook preBuild
@@ -281,6 +285,7 @@
 
             nativeBuildInputs = [ pkgs.racket ];
             buildInputs = [ cpp ];
+            FONTCONFIG_FILE = fontsFor pkgs;
 
             buildPhase = ''
               runHook preBuild
@@ -319,6 +324,7 @@
             runtimeInputs = [
               (pkgs.python3.withPackages (ps: [
                 (pkgs.callPackage ./nix/python-xgboost.nix { })
+                ps.matplotlib
                 ps.pandas
                 ps.scikit-learn
               ]))

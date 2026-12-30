@@ -9,7 +9,10 @@
 (define deps
   `(("base" #:version "9.0")
     ("datasets-core" #:version "0.4")
+    "draw-lib"
     "net-lib"
+    "pict-lib"
+    "plot-lib"
     ("polars" #:version "0.5")
     "scribble-lib"
     "threading-lib"
@@ -17,7 +20,15 @@
     ("xgboost-x86_64-linux" #:platform #rx"^x86_64-linux(-natipkg)?$" #:version ,native-version)
     ("xgboost-aarch64-linux" #:platform #rx"^aarch64-linux(-natipkg)?$" #:version ,native-version)
     ("xgboost-aarch64-macosx" #:platform #rx"^aarch64-(macosx|darwin)$" #:version ,native-version)))
-(define build-deps '("at-exp-lib" "racket-doc" "rackunit-lib" "sandbox-lib" "threading-doc"))
+(define build-deps
+  '("at-exp-lib"
+    "pict-doc"
+    "plot-doc"
+    "plot-gui-lib"
+    "racket-doc"
+    "rackunit-lib"
+    "sandbox-lib"
+    "threading-doc"))
 (define scribblings '(("scribblings/xgboost.scrbl" (multi-page))))
 (define pkg-desc "Racket bindings for XGBoost")
 (define pkg-authors '(bkc))
@@ -76,6 +87,8 @@
     ("tests/new-objectives-test.rkt" 300)
     ("tests/output-width-test.rkt" 300)
     ("tests/peak-memory-test.rkt" 300)
+    ("tests/plot-importance-test.rkt" 300)
+    ("tests/plot-load-test.rkt" 300)
     ("tests/prediction-error-test.rkt" 300)
     ("tests/prediction-shape-test.rkt" 300)
     ("tests/python-test.rkt" 300)
