@@ -16,7 +16,8 @@
          "../raw/global.rkt"
          "../structs.rkt"
          (only-in "kept-predictions.rkt" change-params! has-model? rounds?)
-         (only-in "output-widths.rkt" booster-save-json-config))
+         (only-in "output-widths.rkt" booster-save-json-config)
+         (only-in "ruinous-params.rkt" ruinous-params))
 
 (provide load-config!
          set-params!)
@@ -131,6 +132,9 @@
   (define model (config-of who b))
   (define changed (config-of who copy))
   (check-changed who model changed (rounds? b))
+  (define ruinous (and (not (ruinous-params model)) (ruinous-params changed)))
+  (when ruinous
+    (apply raise-arguments-error who ruinous))
   (define (change)
     (begin0 (quietly (lambda () (raw b #t)))
             (when globals
@@ -138,7 +142,19 @@
   (define first-score? (not (equal? (first-score model) (first-score changed))))
   (xgb-check who (change-params! b change #:first-score? first-score?)))
 
+(define tree-count
+  (string-append "num_trees is the number of trees that the model has, and it has none; for a "
+                 "forest in each round, set num_parallel_tree"))
+
+;; XGBoost takes any number, and then trains no round and saves no model.
+(define (check-tree-count who b params)
+  (for ([(key value) (in-dict params)]
+        #:when (equal? key "num_trees")
+        #:unless (or (regexp-match? #px"^\\s*0+\\s*$" value) (rounds? b)))
+    (raise-arguments-error who tree-count "num_trees" (unquoted-printing-string value))))
+
 (define (set-params! who b params)
+  (check-tree-count who b params)
   (define (raw booster quiet?)
     (xgb-booster-set-params/raw booster
                                 (params->json (if quiet?

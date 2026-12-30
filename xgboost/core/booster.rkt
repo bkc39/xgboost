@@ -31,7 +31,8 @@
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
          (prefix-in foreign:
                     (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config))
-         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!)))
+         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!))
+         (only-in "../foreign/booster/ruinous-params.rkt" ruinous-params))
 
 (provide (struct-out traits)
          (struct-out trees)
@@ -264,9 +265,9 @@
       (list default)
       (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))))
 
-;; What each round depends on: the name of the objective, the number of outputs, the
-;; names of the metrics that score a DMatrix, and a `trees`, or #f for gblinear.
-(struct traits (objective outputs metrics trees))
+;; What each round depends on: the name of the objective, the number of outputs, the names of
+;; the metrics that score a DMatrix, a `trees`, or #f for gblinear, and the `ruinous-params`.
+(struct traits (objective outputs metrics trees ruinous))
 
 ;; The updaters that grow the trees, by name, and what they do with the values.
 (struct trees (updaters max-bin sparse-threshold))
@@ -286,7 +287,8 @@
     (traits (config-objective config)
             (config-outputs config)
             (config-metrics config)
-            (config-trees config)))
+            (config-trees config)
+            (ruinous-params (learner config))))
   (define (rounds?)
     (positive? (booster-boosted-rounds b #:who who)))
   (foreign:booster-config-derived b derive #:rounds? rounds?))

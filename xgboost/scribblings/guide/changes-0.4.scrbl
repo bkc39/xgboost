@@ -78,8 +78,11 @@ These calls raise an exception now:
        @racket[booster-dump] with a name that has a NUL;}
  @item{@racket[booster-set-param!] with a value that @racket[#:params] does not take, such as
        a vector or a list of one number;}
- @item{an infinite parameter, such as @racket['(eta . +inf.0)], unless it is @tt{gamma},
-       @tt{lambda}, @tt{alpha} or @tt{min_child_weight};}
+ @item{an infinite parameter, such as @racket['(eta . +inf.0)] or @racket['(eta . "inf")],
+       unless it is @tt{gamma}, @tt{lambda}, @tt{alpha} or @tt{min_child_weight}, and
+       @racket["nan"], as NaN was already;}
+ @item{an infinite @tt{lambda} with @tt{gblinear}, a @tt{base_score} that is not above 0 with
+       @racket["survival:aft"], and @tt{num_trees} for a model without rounds;}
  @item{a round with a weight for each query and an objective that does not rank. With
        @racket["multi:softprob"] it ended the process;}
  @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: give

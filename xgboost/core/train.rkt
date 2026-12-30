@@ -48,6 +48,7 @@
                   check-quantile-use
                   check-queries
                   check-query-weights
+                  check-ruinous-params
                   check-scored-labels
                   labeled?)
          (only-in "row-values.rkt" row-values->f32vector))
@@ -349,6 +350,7 @@
              (zero? (booster-num-feature b #:who who))
              (labeled? dtrain))
     (check-query-weights who b dtrain)
+    (check-ruinous-params who b dtrain)
     (foreign:booster-reset! b #:who who))
   trained)
 

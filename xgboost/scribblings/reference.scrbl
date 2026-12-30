@@ -128,7 +128,8 @@ read the same data. The contracts of this chapter use these names, which
  @item{@racketidfont{param-value/c}: the value of a parameter of XGBoost: a string,
   symbol, keyword, boolean, real number except NaN, or list of two or more real numbers.
   A number must have a finite float. Only @tt{gamma}, @tt{lambda}, @tt{alpha} and
-  @tt{min_child_weight}, by any of their names, can be @racket[+inf.0].}]
+  @tt{min_child_weight}, by any of their names, can be @racket[+inf.0]. The same holds for
+  numbers in a string, such as @racket["nan"] or @racket["inf"].}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
@@ -966,7 +967,24 @@ parameter that does not fit a model with rounds is an error, here and in @racket
        number;}
  @item{an objective with other outputs, such as @racket["reg:squarederror"] for a model of
        three classes or of @racket["reg:normal"];}
- @item{another kind of booster.}]
+ @item{another kind of booster;}
+ @item{a @tt{base_score} that is not above 0 for @racket["survival:aft"], or an infinite
+       @tt{lambda} for @tt{gblinear}.}]
+
+A new booster refuses the last of these in its first round, and @tt{num_trees} here: that is the
+number of trees that a model has. For a forest, set @tt{num_parallel_tree}.
+
+With a @tt{process_type} of @racket["update"], rounds change the trees of the model and add
+none. The model has no rounds then, and predicts its first score. Each round updates the trees
+of the next old one and adds them, so train as many rounds as the model had:
+
+@racketblock[
+(define rounds (booster-boosted-rounds model))
+(define refreshed
+  (train dnew
+         #:from model
+         #:rounds rounds
+         #:params '((process_type . "update") (updater . "refresh"))))]
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]

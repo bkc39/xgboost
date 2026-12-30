@@ -12,6 +12,7 @@
                   missing-edge
                   share-cuts!
                   split-in-bin)
+         (only-in "../foreign/booster/ruinous-params.rkt" needs-margins?)
          (only-in "../foreign/dmatrix/metadata.rkt"
                   dmatrix-bounds-length
                   dmatrix-derived
@@ -22,6 +23,7 @@
                   booster-impl-checked
                   booster-impl-params
                   dmatrix-impl-derived
+                  dmatrix-impl-margin-changes
                   quantile-dmatrix-impl-max-bin
                   quantile-dmatrix?
                   set-booster-impl-checked!)
@@ -33,6 +35,7 @@
                   param-value->string
                   traits
                   traits-objective
+                  traits-ruinous
                   trees)
          (only-in "input.rkt" counted refuse subject-who))
 
@@ -43,6 +46,7 @@
          check-quantile-use
          check-queries
          check-query-weights
+         check-ruinous-params
          check-scored-labels
          labeled?
          linear?
@@ -103,7 +107,7 @@
   (define rows (dmatrix-rows dtrain))
   (define weights (dmatrix-weight-length dtrain))
   (when (and (weights-of-queries? dtrain) (not (= weights rows)))
-    (match-define (traits objective _ _ trees) (booster-traits b #:who who))
+    (match-define (traits objective _ _ trees _) (booster-traits b #:who who))
     (unless trees
       (raise-arguments-error who no-query-weights "weights" weights "rows" rows))
     (unless (or own-objective? (takes-query-weights? objective))
@@ -163,7 +167,7 @@
 ;; labels of a set and the metrics. The labels are counted last, as a callback for the log
 ;; may run when the configuration is read.
 (define (check-scored-labels s b dm)
-  (match-define (traits _ outputs metrics _) (booster-traits b #:who (subject-who s)))
+  (match-define (traits _ outputs metrics _ _) (booster-traits b #:who (subject-who s)))
   (check-metric-weights s metrics dm)
   (define labels (matrix-labels-per-row dm))
   (when (and labels (> (max labels outputs) 1))
@@ -186,18 +190,28 @@
     (raise-arguments-error who "the objective needs labels, and the data has none"
                            "objective" (booster-objective b #:who who))))
 
+;; `train` and the like take parameters before there is a model to try them on.
+(define (check-ruinous-params who b dtrain)
+  (define ruinous (traits-ruinous (booster-traits b #:who who)))
+  (unless (or (not ruinous)
+              (and (needs-margins? ruinous)
+                   (positive? (dmatrix-float-info-length dtrain "base_margin"))))
+    (apply raise-arguments-error who ruinous)))
+
 ;; What a round is checked by: the tables of the DMatrix, of which each change makes a new
-;; one, and the count of the changes of the parameters.
-(struct checked (derived params own-objective?) #:authentic)
+;; one, and the counts of the changes of its base margin and of the parameters.
+(struct checked (derived margin-changes params own-objective?) #:authentic)
 
 (define (checked-now b dtrain own-objective?)
   (checked (dmatrix-impl-derived dtrain)
+           (dmatrix-impl-margin-changes dtrain)
            (booster-impl-params b)
            own-objective?))
 
 (define (same-check? a b)
   (and a
        (eq? (checked-derived a) (checked-derived b))
+       (= (checked-margin-changes a) (checked-margin-changes b))
        (= (checked-params a) (checked-params b))
        (eq? (checked-own-objective? a) (checked-own-objective? b))))
 
@@ -207,6 +221,7 @@
   (define now (checked-now b dtrain (and own-objective? #t)))
   (unless (same-check? (booster-impl-checked b) now)
     (check-query-weights who b dtrain #:own-objective? own-objective?)
+    (check-ruinous-params who b dtrain)
     (unless own-objective?
       (check-empty-query who (traits-objective (booster-traits b #:who who)) dtrain))
     (set-booster-impl-checked! b now)))
@@ -233,7 +248,7 @@
 
 (define (check-trains-on-bins who b dtrain)
   (match (booster-traits b #:who who)
-    [(traits _ _ _ (trees updaters max-bin sparse-threshold))
+    [(traits _ _ _ (trees updaters max-bin sparse-threshold) _)
      (check-updaters who updaters)
      (define bins (quantile-dmatrix-impl-max-bin dtrain))
      (unless (= max-bin bins)

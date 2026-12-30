@@ -86,6 +86,7 @@
     ("tests/quantile-test.rkt" 300)
     ("tests/query-weights-test.rkt" 300)
     ("tests/ranker-test.rkt" 300)
+    ("tests/ruinous-params-test.rkt" 300)
     ("tests/saved-models-test.rkt" 300)
     ("tests/scored-labels-test.rkt" 300)
     ("tests/sparse-input-test.rkt" 300)
