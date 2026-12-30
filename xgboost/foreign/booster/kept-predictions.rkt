@@ -146,9 +146,12 @@
     (xgb-check who (use-predictions! b (list dm) raw))))
 
 ;; The status of a round.  Even one that failed may have changed the predictions.
-(define (train! b raw)
+(define (train! b dm raw)
   (count-version! b)
-  (raw))
+  (define status (raw))
+  (when (and (eqv? status xgb-ok) (quantile-dmatrix-impl? dm))
+    (set-booster-impl-cuts! b (quantile-dmatrix-impl-cuts dm)))
+  status)
 
 (define (find-complete b dm)
   (define e (find-entry b dm))
@@ -193,7 +196,7 @@
     (define-values (status _shape _dim) (predict-margins b dm #f))
     status)
   (define (train-now)
-    (train! b (lambda () (raw width))))
+    (train! b dm (lambda () (raw width))))
   (define (train)
     (cond
       [(and fits? (eq? found (find-complete b dm)) (= params (booster-impl-params b)))
@@ -241,8 +244,10 @@
   (and (positive? (booster-impl-version b)) (initialized? b)))
 
 ;; These too return the status of `raw`.
-(define (replace-model! b raw)
+(define (replace-model! b raw #:same-trees? [same-trees? #f])
   (define (replace)
+    (unless same-trees?
+      (set-booster-impl-cuts! b #f))
     (count-version! b)
     (forget-output-widths! b)
     (change-info! b (lambda () (change-config! b raw))))

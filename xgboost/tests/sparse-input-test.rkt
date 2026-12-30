@@ -54,6 +54,14 @@
                    (lambda (indptr indices data)
                      (csc->dmatrix indptr indices data 2))))
 
+  (test-case "the constructors of a quantile DMatrix refuse malformed input"
+    (check-refused 'csr->quantile-dmatrix
+                   (lambda (indptr indices data)
+                     (csr->quantile-dmatrix indptr indices data 2)))
+    (check-refused 'csc->quantile-dmatrix
+                   (lambda (indptr indices data)
+                     (csc->quantile-dmatrix indptr indices data 2))))
+
   (test-case "inplace-predict-csr refuses malformed input"
     (check-refused 'inplace-predict-csr
                    (lambda (indptr indices data)

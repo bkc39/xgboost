@@ -59,6 +59,39 @@ xgb_dmatrix_t xgb_dmatrix_create_from_columns(const float* const* columns,
                                               uint64_t ncol, uint64_t nrow,
                                               const char* config);
 
+/* Holds the metadata of a quantile DMatrix that is about to be made.  Set it
+ * with the xgb_dmatrix_set_* functions and free it with xgb_dmatrix_free.  It
+ * has no data: use it for nothing else. */
+xgb_dmatrix_t xgb_proxy_dmatrix_create(void);
+
+/* Create a DMatrix that keeps the bin of each value, not the value.
+ *
+ * `proxy` is from xgb_proxy_dmatrix_create, and must be: the type is not
+ * checked.  Its metadata MOVES to the result, so use a proxy once.  `ref` is
+ * NULL, or the quantile DMatrix whose bins to use.  `config` is
+ * {"missing": x, "max_bin": n, "nthread": n}, where 0 threads means all.
+ *
+ * The arrays are read during the call, several times, and not copied.  Sparse
+ * input is checked as in xgb_dmatrix_create_from_csr, but no size is inferred
+ * and a row may have a column only once.  CSC input is converted to CSR first,
+ * which takes 8 bytes for each entry, as does CSR input with columns out of
+ * order.  The sizes of the metadata must fit the data.  NULL on failure; the
+ * message for a refused argument starts with "invalid argument: ". */
+xgb_dmatrix_t xgb_quantile_dmatrix_create_from_dense(
+    xgb_dmatrix_t proxy, xgb_dmatrix_t ref, const float* values, uint64_t nrow,
+    uint64_t ncol, const char* config);
+xgb_dmatrix_t xgb_quantile_dmatrix_create_from_csr(
+    xgb_dmatrix_t proxy, xgb_dmatrix_t ref, const uint64_t* indptr,
+    uint64_t n_indptr, const uint32_t* indices, const float* values,
+    uint64_t nnz, uint64_t ncol, const char* config);
+xgb_dmatrix_t xgb_quantile_dmatrix_create_from_csc(
+    xgb_dmatrix_t proxy, xgb_dmatrix_t ref, const uint64_t* indptr,
+    uint64_t n_indptr, const uint32_t* indices, const float* values,
+    uint64_t nnz, uint64_t nrow, const char* config);
+xgb_dmatrix_t xgb_quantile_dmatrix_create_from_columns(
+    xgb_dmatrix_t proxy, xgb_dmatrix_t ref, const float* const* columns,
+    uint64_t ncol, uint64_t nrow, const char* config);
+
 /* Create a new DMatrix by selecting row indices from an existing DMatrix.
  * Returns NULL, with `xgb_last_error()` set, when any index is outside
  * [0, nrow). */

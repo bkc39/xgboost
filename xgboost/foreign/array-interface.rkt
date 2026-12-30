@@ -16,7 +16,8 @@
          syntax/parse/define
          "pointer.rkt")
 
-(provide missing-config
+(provide json-number
+         missing-config
          dims->json
          array-interface-json
          f32-array-interface

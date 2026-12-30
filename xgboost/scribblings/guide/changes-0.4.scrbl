@@ -103,6 +103,9 @@ These work now: several labels for each row in @racket[#:labels] and in the @rac
 @racket["multi_output_tree"], and @racket[#:base-margin] with the booster @racket["dart"] in
 @racket[inplace-predict].
 
+@racket[quantile-dmatrix] is new: a DMatrix that needs much less memory for training. See
+@secref["guide-quantile"].
+
 @section[#:tag "changed-packages-0.4"]{Packages}
 
 Linux needs glibc 2.28 or later. The native packages are version 0.5, and a library of your own, for

@@ -22,7 +22,7 @@
     (when (exn? e)
       (define message (exn-message e))
       (check-true (string-prefix? message (format "~a:" who)))
-      (check-false (regexp-match? #rx"XGDMatrix|XGBooster" message))
+      (check-false (regexp-match? #rx"XGDMatrix|XGBooster|XGQuantile|XGProxy|Inconsistent|external memory" message))
       (for ([pattern (in-list patterns)])
         (check-regexp-match (if (string? pattern) (regexp-quote pattern) pattern) message)))))
 

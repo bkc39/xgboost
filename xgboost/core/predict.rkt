@@ -26,6 +26,7 @@
          "dmatrix.rkt"
          "features.rkt"
          "input.rkt"
+         (only-in "query-limits.rkt" check-known-bins)
          (only-in "row-values.rkt" margins->f32vector nested))
 
 (provide (struct-out predictions)
@@ -98,6 +99,7 @@
        (check-names s (model-names b) (matrix-names X))
        (check-categories s features b X))
      (check-features s b (foreign:dmatrix-cols X) #:narrower? (memq output '(value margin leaf)))
+     (check-known-bins (subject-who s) b X)
      X]
     [else
      (define data

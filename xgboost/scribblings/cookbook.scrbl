@@ -24,6 +24,7 @@ needs a network. The results may differ a little on another machine.
 @lp-include["../examples/33-categorical.rkt"]
 @lp-include["../examples/30-iris-polars.rkt"]
 @lp-include["../examples/32-cross-validation.rkt"]
+@lp-include["../examples/38-quantile-dmatrix.rkt"]
 @lp-include["../examples/28-param-recipes.rkt"]
 @lp-include["../examples/31-callbacks.rkt"]
 @lp-include["../examples/07-robust-regression.rkt"]

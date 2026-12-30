@@ -50,6 +50,8 @@
          "core/persist.rkt"
          "core/predict.rkt"
          "core/prediction-contracts.rkt"
+         "core/quantile-contracts.rkt"
+         "core/quantile.rkt"
          "core/query-contracts.rkt"
          (only-in "core/row-values.rkt" dataframe-column->f32vector series->f32vector)
          "core/train.rkt"
@@ -62,11 +64,14 @@
 
 ;; The contract of a constructor of a DMatrix. `source` is what the per-row and
 ;; per-feature keywords must fit; it may use every `arg` and `option`. `categorical`
-;; is the option that must agree with them, if there is one.
+;; is the option that must agree with them, and `ref` that of a DMatrix whose bins the
+;; result has, if there is one.
 (define-syntax-parse-rule (constructor/c name:id ([arg:id arg/c:expr ...+] ...)
                                          (~seq keyword:keyword [option:id option/c:expr ...+]) ...
                                          #:source source:expr
-                                         (~optional (~seq #:categorical categorical:id)))
+                                         (~optional (~seq #:categorical categorical:id))
+                                         (~optional (~seq #:ref ref:id))
+                                         (~optional (~seq #:result result/c:expr)))
   #:with named #'`(("#:labels" . ,|#:labels|)
                    ("#:weights" . ,|#:weights|)
                    ("#:base-margin" . ,|#:base-margin|)
@@ -102,7 +107,15 @@
                                         |#:label-lower-bound| |#:label-upper-bound|
                                         |#:feature-types|)
                 (categorical-agrees categorical named |#:feature-types|)))
-        [result dmatrix?])
+        (~? (~@ #:pre/desc (arg ... option ... |#:labels| |#:weights| |#:base-margin| |#:qid|
+                                |#:label-lower-bound| |#:label-upper-bound|
+                                |#:feature-names| |#:feature-types|)
+                (ref-agrees source ref
+                            #:named named
+                            (~? (~@ #:categorical categorical))
+                            #:feature-names |#:feature-names|
+                            #:feature-types |#:feature-types|)))
+        [result (~? result/c dmatrix?)])
    'name))
 
 (define-syntax-parse-rule (setter/c name:id (dm:id xs:id) contract:expr)
@@ -171,13 +184,13 @@
 
 ;; The contract of `train` and of `cv`, whose own options and preconditions may use `X`
 ;; and the arguments bound for them here.
-(define-syntax-parse-rule (trainer/c name:id (option ...) clause ...)
+(define-syntax-parse-rule (trainer/c name:id X/c:expr (option ...) clause ...)
   #:with (X labels weights columns ncol categorical metric-fn early-stopping-rounds)
   (datum->syntax #'name
                  '(X |#:labels| |#:weights| |#:columns| |#:ncol| |#:categorical|
                      |#:metric-fn| |#:early-stopping-rounds|))
   (rename-contract
-   (->i ([X data-or-dmatrix/c])
+   (->i ([X X/c])
         (#:labels [labels (X ncol) (raw-only/c X (labels/c (data-source X ncol)))]
          #:weights [weights (X ncol) (raw-only/c X (row-values/c (data-source X ncol)))]
          #:columns [columns (X) (raw-only/c X (columns/c X))]
@@ -238,6 +251,52 @@
    (constructor/c columns->dmatrix
                   ([columns f32-columns/c])
                   #:source (buffer-source (f32vector-length (car columns)) (length columns)))]
+  [quantile-dmatrix
+   (constructor/c quantile-dmatrix ([X data/c])
+                  #:ncol [|#:ncol| (X) (ncol/c X)]
+                  #:columns [|#:columns| (X) (columns/c X)]
+                  #:categorical [|#:categorical| (X |#:columns|) (categorical/c X |#:columns|)]
+                  #:unseen-category [|#:unseen-category| unseen-category/c]
+                  #:max-bin [|#:max-bin| (|#:ref|) (max-bin/c |#:ref|)]
+                  #:ref [|#:ref| (or/c #f quantile-dmatrix?)]
+                  #:nthread [|#:nthread| (or/c #f exact-positive-integer?)]
+                  #:source (data-source X |#:ncol| |#:columns|)
+                  #:categorical |#:categorical|
+                  #:ref |#:ref|
+                  #:result quantile-dmatrix?)]
+  [csr->quantile-dmatrix
+   (constructor/c csr->quantile-dmatrix
+                  ([indptr indptr/c] [indices u32vector?]
+                   [values (indices) (entries/c indices)]
+                   [ncol exact-positive-integer?])
+                  #:max-bin [|#:max-bin| (|#:ref|) (max-bin/c |#:ref|)]
+                  #:ref [|#:ref| (or/c #f quantile-dmatrix?)]
+                  #:nthread [|#:nthread| (or/c #f exact-positive-integer?)]
+                  #:source (buffer-source (sub1 (u64vector-length indptr)) ncol)
+                  #:ref |#:ref|
+                  #:result quantile-dmatrix?)]
+  [csc->quantile-dmatrix
+   (constructor/c csc->quantile-dmatrix
+                  ([indptr indptr/c] [indices u32vector?]
+                   [values (indices) (entries/c indices)]
+                   [nrow exact-nonnegative-integer?])
+                  #:max-bin [|#:max-bin| (|#:ref|) (max-bin/c |#:ref|)]
+                  #:ref [|#:ref| (or/c #f quantile-dmatrix?)]
+                  #:nthread [|#:nthread| (or/c #f exact-positive-integer?)]
+                  #:source (buffer-source nrow (sub1 (u64vector-length indptr)))
+                  #:ref |#:ref|
+                  #:result quantile-dmatrix?)]
+  [columns->quantile-dmatrix
+   (constructor/c columns->quantile-dmatrix
+                  ([columns f32-columns/c])
+                  #:max-bin [|#:max-bin| (|#:ref|) (max-bin/c |#:ref|)]
+                  #:ref [|#:ref| (or/c #f quantile-dmatrix?)]
+                  #:nthread [|#:nthread| (or/c #f exact-positive-integer?)]
+                  #:source (buffer-source (f32vector-length (car columns)) (length columns))
+                  #:ref |#:ref|
+                  #:result quantile-dmatrix?)]
+  [quantile-dmatrix? (-> any/c boolean?)]
+  [quantile-dmatrix-max-bin (-> quantile-dmatrix? (integer-in 2 2147483647))]
   [uri->dmatrix
    (->* (path-string?) (#:format (or/c #f "libsvm" "csv") #:silent? any/c) dmatrix?)]
   [series->f32vector (-> series? f32vector?)]
@@ -250,11 +309,11 @@
   [dmatrix->list (-> dmatrix? (listof (listof real?)))]
   [dmatrix-show (->* (dmatrix?) (output-port?) void?)]
   [dmatrix-slice
-   (->* (dmatrix? (or/c list? vector? s32vector?))
+   (->* ((kept-values/c "sliced") (or/c list? vector? s32vector?))
         (#:allow-groups? any/c)
         dmatrix?)]
   [dmatrix-save-binary!
-   (->* (dmatrix? path-string?) (#:silent? any/c) void?)]
+   (->* ((kept-values/c "saved") path-string?) (#:silent? any/c) void?)]
   [dmatrix-set-label!
    (setter/c dmatrix-set-label! (dm xs) (labels/c (data-source dm) #:optional? #f))]
   [dmatrix-set-weight! (setter/c dmatrix-set-weight! (dm xs) (weights-of/c dm))]
@@ -325,7 +384,7 @@
                        ([columns f32-columns/c])
                        #:rows (f32vector-length (car columns)))]
   [train
-   (trainer/c train
+   (trainer/c train data-or-dmatrix/c
               (#:evals [|#:evals| (X |#:labels| |#:weights| |#:columns|)
                                   (evals/c X |#:labels| |#:weights| |#:columns|)]
                #:from [|#:from| (or/c #f booster? path-string? bytes?)])
@@ -335,7 +394,7 @@
               (needs-evals "#:metric-fn" |#:metric-fn| |#:evals|)
               [result booster?])]
   [cv
-   (trainer/c cv
+   (trainer/c cv sliceable-data/c
               (#:folds [|#:folds| (X |#:ncol|) (folds/c X |#:ncol|)]
                #:stratified? [|#:stratified?| any/c]
                #:shuffle? [|#:shuffle?| any/c]

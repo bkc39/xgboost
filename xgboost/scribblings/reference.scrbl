@@ -57,6 +57,7 @@ there, as in Python:
   the process.}
  @item{A @racket["gblinear"] booster reads past the end of weights that are one for each
   query, so the model is wrong and differs from run to run.}
+ @item{A prediction for a @racket[quantile-dmatrix] with other bins than the model's is wrong.}
  @item{An evaluation set with fewer features than the model is scored as if they were
   missing.}
  @item{The metrics @tt{ams@"@"} and @racket["cox-nloglik"] read past the end of the labels
@@ -381,6 +382,138 @@ files load as @racket[#:format "libsvm"]). XGBoost deprecates text files, and wa
 reads one; @racket[csr->dmatrix] and @racket[dmatrix] take the same data.
 }
 
+@defproc[(quantile-dmatrix [X data/c]
+                           [#:ncol ncol (or/c #f exact-positive-integer?) #f]
+                           [#:columns columns (or/c #f (listof (or/c string? symbol?))) #f]
+                           [#:missing missing real? +nan.0]
+                           [#:categorical categorical categorical/c #f]
+                           [#:unseen-category unseen-category (or/c 'error 'missing) 'error]
+                           [#:max-bin max-bin (or/c #f (integer-in 2 2147483647)) #f]
+                           [#:ref ref (or/c #f quantile-dmatrix?) #f]
+                           [#:nthread nthread (or/c #f exact-positive-integer?) #f]
+                           [#:labels labels labels/c #f]
+                           [#:weights weights row-values/c #f]
+                           [#:base-margin base-margin base-margin/c #f]
+                           [#:group group (or/c #f numbers/c) #f]
+                           [#:qid qid row-values/c #f]
+                           [#:label-lower-bound lower row-values/c #f]
+                           [#:label-upper-bound upper row-values/c #f]
+                           [#:feature-names names (or/c #f (listof string?)) #f]
+                           [#:feature-types types (or/c #f (listof string?)) #f]
+                           [#:feature-weights feature-weights (or/c #f numbers/c) #f])
+         quantile-dmatrix?]{
+Creates a DMatrix that keeps the bin of each value, not the value. Training with the tree
+method @racket["hist"], the default, then needs much less memory. On the CPU it gives the
+same model as a @racket[dmatrix]. The keywords are those of @racket[dmatrix], and three more.
+
+Each feature has up to @racket[max-bin] bins: those of @racket[ref], or else 256. Training
+needs the same number as its parameter @tt{max_bin}. @racket[nthread] is the number of
+threads that find the bins, by default all.
+
+Make evaluation data with the training matrix as @racket[ref]. That gives it the same bins,
+the feature names and types, and the categories; a category that no row of @racket[ref] has is
+an error. A value far above all those of @racket[ref] is put in the last bin, and its row may
+score otherwise than in a @racket[dmatrix].
+
+@examples[#:eval ev #:label #f
+(define dtrain
+  (quantile-dmatrix '((1.0 5.0) (2.0 3.0) (3.0 4.0) (4.0 1.0))
+                    #:labels '(1 2 3 5)
+                    #:max-bin 4))
+(define dvalid (quantile-dmatrix '((1.5 4.0) (3.5 2.0)) #:labels '(1 4) #:ref dtrain))
+(define model
+  (train dtrain #:params '((max_bin . 4)) #:rounds 2 #:evals (list (cons "valid" dvalid))))
+(dmatrix->list dvalid)
+]
+
+@racket[dmatrix->list] gives the lower edge of each bin. The first bin has none, and gives
+the largest number below its upper edge.
+
+Weights shape the bins, so give them here: @racket[dmatrix-set-weight!] does not change the
+bins.
+
+Only a model that was trained on the same bins predicts correctly from this DMatrix. For
+another model, use the rows or a @racket[dmatrix]: one that is known to have other bins is an
+error, but a model that was loaded, or trained on a @racket[dmatrix], is not checked.
+
+A quantile DMatrix cannot be sliced, saved or given to @racket[cv]. It does not train with
+the tree methods @racket["exact"] and @racket["approx"], the booster @tt{gblinear} or another
+@tt{sparse_threshold}.
+}
+
+@defproc[(csr->quantile-dmatrix [indptr u64vector?]
+                                [indices u32vector?]
+                                [values f32vector?]
+                                [ncol exact-positive-integer?]
+                                [#:missing missing real? +nan.0]
+                                [#:max-bin max-bin (or/c #f (integer-in 2 2147483647)) #f]
+                                [#:ref ref (or/c #f quantile-dmatrix?) #f]
+                                [#:nthread nthread (or/c #f exact-positive-integer?) #f]
+                                [#:labels labels labels/c #f]
+                                [#:weights weights row-values/c #f]
+                                [#:base-margin base-margin base-margin/c #f]
+                                [#:group group (or/c #f numbers/c) #f]
+                                [#:qid qid row-values/c #f]
+                                [#:label-lower-bound lower row-values/c #f]
+                                [#:label-upper-bound upper row-values/c #f]
+                                [#:feature-names names (or/c #f (listof string?)) #f]
+                                [#:feature-types types (or/c #f (listof string?)) #f]
+                                [#:feature-weights feature-weights (or/c #f numbers/c) #f])
+         quantile-dmatrix?]{
+As @racket[csr->dmatrix], with the keywords @racket[#:max-bin], @racket[#:ref] and
+@racket[#:nthread] of @racket[quantile-dmatrix]. A row cannot have two entries for one column.
+If the columns of a row are out of order, a copy of the entries is sorted first.
+}
+
+@defproc[(csc->quantile-dmatrix [indptr u64vector?]
+                                [indices u32vector?]
+                                [values f32vector?]
+                                [nrow exact-nonnegative-integer?]
+                                [#:missing missing real? +nan.0]
+                                [#:max-bin max-bin (or/c #f (integer-in 2 2147483647)) #f]
+                                [#:ref ref (or/c #f quantile-dmatrix?) #f]
+                                [#:nthread nthread (or/c #f exact-positive-integer?) #f]
+                                [#:labels labels labels/c #f]
+                                [#:weights weights row-values/c #f]
+                                [#:base-margin base-margin base-margin/c #f]
+                                [#:group group (or/c #f numbers/c) #f]
+                                [#:qid qid row-values/c #f]
+                                [#:label-lower-bound lower row-values/c #f]
+                                [#:label-upper-bound upper row-values/c #f]
+                                [#:feature-names names (or/c #f (listof string?)) #f]
+                                [#:feature-types types (or/c #f (listof string?)) #f]
+                                [#:feature-weights feature-weights (or/c #f numbers/c) #f])
+         quantile-dmatrix?]{
+As @racket[csr->quantile-dmatrix], from compressed sparse columns. They are converted to rows
+first, which takes memory for a second copy of the entries.
+}
+
+@defproc[(columns->quantile-dmatrix [columns (non-empty-listof f32vector?)]
+                                    [#:missing missing real? +nan.0]
+                                    [#:max-bin max-bin (or/c #f (integer-in 2 2147483647)) #f]
+                                    [#:ref ref (or/c #f quantile-dmatrix?) #f]
+                                    [#:nthread nthread (or/c #f exact-positive-integer?) #f]
+                                    [#:labels labels labels/c #f]
+                                    [#:weights weights row-values/c #f]
+                                    [#:base-margin base-margin base-margin/c #f]
+                                    [#:group group (or/c #f numbers/c) #f]
+                                    [#:qid qid row-values/c #f]
+                                    [#:label-lower-bound lower row-values/c #f]
+                                    [#:label-upper-bound upper row-values/c #f]
+                                    [#:feature-names names (or/c #f (listof string?)) #f]
+                                    [#:feature-types types (or/c #f (listof string?)) #f]
+                                    [#:feature-weights feature-weights (or/c #f numbers/c) #f])
+         quantile-dmatrix?]{
+As @racket[csr->quantile-dmatrix], from one @racket[f32vector] per column, which is not
+copied.
+}
+
+@deftogether[(@defproc[(quantile-dmatrix? [v any/c]) boolean?]
+              @defproc[(quantile-dmatrix-max-bin [dm quantile-dmatrix?])
+                       (integer-in 2 2147483647)])]{
+Whether @racket[v] is a DMatrix of bins, and the largest number of bins of a feature.
+}
+
 @subsection[#:tag "reference-polars"]{Polars Conversions}
 
 @defproc[(series->f32vector [s series?]) f32vector?]{
@@ -423,7 +556,8 @@ Returns a fresh DMatrix containing the rows of @racket[dm] selected by
 carries ranking group information; the result has neither the groups nor the
 weights of the queries, so set them again. An index outside @racket[dm]'s rows raises
 @racket[exn:fail:contract], and so do weights that are neither one for each row nor one
-for each query, and bounds that are not one for each row.
+for each query, and bounds that are not one for each row. A @racket[quantile-dmatrix] cannot
+be sliced.
 }
 
 @defproc[(dmatrix-save-binary! [dm dmatrix?]
@@ -431,7 +565,7 @@ for each query, and bounds that are not one for each row.
                                [#:silent? silent? any/c #t])
          void?]{
 Writes @racket[dm] to @racket[path], or to a URI, in XGBoost's binary buffer format.
-Reload with @racket[uri->dmatrix].
+Reload with @racket[uri->dmatrix]. A @racket[quantile-dmatrix] cannot be saved.
 }
 
 @section{DMatrix Metadata}
@@ -469,8 +603,8 @@ Sets the number of rows of each query. The sizes must sum to the number of rows.
 Set one name or type per feature; @racket['()] clears them. Names must be
 distinct, without @litchar{[}, @litchar{]}, @litchar{<} or a NUL. A type is
 @racket["int"], @racket["float"], @racket["i"], @racket["q"] or @racket["c"]. The data
-of a feature that becomes @racket["c"] must be codes; in a DMatrix with categories,
-the features of this type cannot change.
+of a feature that becomes @racket["c"] must be codes; in a DMatrix with categories or a
+@racket[quantile-dmatrix], the features of this type cannot change.
 }
 
 @deftogether[(@defproc[(dmatrix-label [dm dmatrix?])
@@ -497,9 +631,9 @@ Returns @racket[(values indptr data)] for the quantile cuts XGBoost computed
 during hist-mode training. @racket[indptr] holds per-feature offsets into
 @racket[data], whose final entry equals the total cut count.
 
-Quantile cuts only exist after at least one round of @racket["tree_method"]
-@racket["hist"] training; calling this before training returns empty
-results.
+A @racket[quantile-dmatrix] has them from the start. In another DMatrix they only exist after
+at least one round of @racket["tree_method"] @racket["hist"] training; calling this before
+training returns empty results.
 }
 
 @include-section["estimators.scrbl"]

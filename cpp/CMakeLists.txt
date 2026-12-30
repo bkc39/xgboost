@@ -28,6 +28,7 @@ target_sources(xgbcompat
     src/xgbcompat/booster/serialization.cpp
     src/xgbcompat/booster/training.cpp
     src/xgbcompat/detail/array_interface.cpp
+    src/xgbcompat/detail/batch_source.cpp
     src/xgbcompat/detail/buffer.cpp
     src/xgbcompat/detail/error.cpp
     src/xgbcompat/detail/model_check.cpp
@@ -37,6 +38,7 @@ target_sources(xgbcompat
     src/xgbcompat/dmatrix/create.cpp
     src/xgbcompat/dmatrix/info.cpp
     src/xgbcompat/dmatrix/io.cpp
+    src/xgbcompat/dmatrix/quantile.cpp
     src/xgbcompat/dmatrix/query.cpp
     src/xgbcompat/global.cpp
     src/xgbcompat/log.cpp
@@ -74,6 +76,8 @@ if(BUILD_TESTING)
   xgbcompat_apply_nix_cflags(xgbcompat_c_api_compile_test)
 
   add_executable(xgbcompat_tests
+    # Not exported by the library.
+    src/xgbcompat/detail/batch_source.cpp
     tests/xgbcompat/booster/attributes_test.cpp
     tests/xgbcompat/booster/continued_models_test.cpp
     tests/xgbcompat/booster/damaged_models_test.cpp
@@ -89,9 +93,11 @@ if(BUILD_TESTING)
     tests/xgbcompat/booster/sound_models_test.cpp
     tests/xgbcompat/booster/training_test.cpp
     tests/xgbcompat/booster/tree_check_test.cpp
+    tests/xgbcompat/detail/batch_source_test.cpp
     tests/xgbcompat/dmatrix/create_test.cpp
     tests/xgbcompat/dmatrix/info_test.cpp
     tests/xgbcompat/dmatrix/io_test.cpp
+    tests/xgbcompat/dmatrix/quantile_test.cpp
     tests/xgbcompat/dmatrix/query_test.cpp
     tests/xgbcompat/global_test.cpp
     tests/xgbcompat/log_test.cpp
@@ -100,6 +106,7 @@ if(BUILD_TESTING)
 
   target_include_directories(xgbcompat_tests
     PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
       ${CMAKE_CURRENT_SOURCE_DIR}/tests
   )
 

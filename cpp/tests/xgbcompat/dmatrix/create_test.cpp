@@ -138,6 +138,17 @@ TEST(XgbDMatrixTest, SparseConstructorsTakeEmptyLinesAndInferredShapes) {
   }
 }
 
+TEST(XgbDMatrixTest, SparseConstructorsRefuseANullConfig) {
+  const std::vector<std::uint64_t> indptr = {0, 1};
+  const std::uint32_t index = 0;
+  const float value = 1.0f;
+  for (const CreateSparse f :
+       {xgb_dmatrix_create_from_csr, xgb_dmatrix_create_from_csc}) {
+    EXPECT_EQ(f(indptr.data(), 2, &index, &value, 1, 1, nullptr), nullptr);
+    EXPECT_STREQ(xgb_last_error(), "invalid argument: config is null");
+  }
+}
+
 TEST(XgbDMatrixTest, SparseConstructorsRefuseNullArrays) {
   const std::vector<std::uint64_t> indptr = {0, 1};
   const std::vector<std::uint32_t> indices = {0};

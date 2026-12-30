@@ -41,8 +41,10 @@
          "input.rkt"
          (only-in "persist.rkt" read-booster)
          (only-in "query-limits.rkt"
+                  check-known-bins
                   check-label-width
                   check-labels
+                  check-quantile-use
                   check-queries
                   check-scored-labels
                   labeled?)
@@ -195,6 +197,7 @@
       (unless objective-fn
         (check-labels who b dtrain))
       (check-queries who b dtrain #:own-objective? objective-fn))
+    (check-quantile-use who b dtrain named-sets)
     (cond
       [objective-fn
        (define-values (preds _shape)
@@ -344,12 +347,14 @@
   (adopt-features! (subject who "dtrain" '()) b dtrain)
   (check-labels who b dtrain)
   (check-queries who b dtrain)
+  (check-quantile-use who b dtrain)
   (foreign:booster-update-one-iter! b iter dtrain))
 
 (define (booster-train-one-iter! b iter dtrain gradient hessian)
   (define who 'booster-train-one-iter!)
   (adopt-features! (subject who "dtrain" '()) b dtrain)
   (check-queries who b dtrain #:own-objective? #t)
+  (check-quantile-use who b dtrain)
   (foreign:booster-train-one-iter! b iter dtrain
                                    (derivatives who "gradient" gradient)
                                    (derivatives who "hessian" hessian)))
@@ -361,5 +366,6 @@
     (define s (evals-subject who name))
     (check-evaluation-set s (trained-coding who b) b dm)
     (check-evaluation-width s (booster-num-feature b #:who who) dm)
-    (check-scored-labels s b dm))
+    (check-scored-labels s b dm)
+    (check-known-bins who b dm))
   (foreign:booster-eval-one-iter b iter evals))

@@ -3,19 +3,30 @@
 ;; Data that XGBoost takes and cannot train on, or score.
 
 (require (only-in ffi/vector u32vector-length u32vector-ref)
-         (only-in racket/match match-define)
+         (only-in racket/dict in-dict)
+         (only-in racket/flonum flsingle)
+         (only-in racket/match match match-define)
          (only-in "../foreign.rkt" dmatrix-get-uint-info dmatrix-rows)
          (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-float-info-length dmatrix-label-length)
+         (only-in "../foreign/structs.rkt"
+                  booster-impl-cuts
+                  quantile-dmatrix-impl-cuts
+                  quantile-dmatrix-impl-max-bin
+                  quantile-dmatrix?)
          (only-in "booster.rkt"
                   booster-objective
                   booster-outputs
-                  booster-scoring
+                  booster-traits
                   gblinear?
-                  param-value->string)
+                  param-value->string
+                  traits
+                  trees)
          (only-in "input.rkt" counted refuse subject-who))
 
-(provide check-label-width
+(provide check-known-bins
+         check-label-width
          check-labels
+         check-quantile-use
          check-queries
          check-scored-labels
          labeled?
@@ -92,7 +103,7 @@
 ;; labels of a set and the metrics. The labels are counted last, as a callback for the log
 ;; may run when the configuration is read.
 (define (check-scored-labels s b dm)
-  (match-define (cons outputs metrics) (booster-scoring b #:who (subject-who s)))
+  (match-define (traits outputs metrics _trees) (booster-traits b #:who (subject-who s)))
   (define labels (matrix-labels-per-row dm))
   (when (and labels (> (max labels outputs) 1))
     (check-labels-fit s labels outputs)
@@ -121,3 +132,66 @@
     (unless own-objective?
       (check-empty-query who b bounds))
     (check-query-weights who b dtrain)))
+
+(define hist-updaters '("grow_quantile_histmaker" "grow_gpu_hist"))
+
+(define default-sparse-threshold (flsingle 0.2))
+
+(define (updaters->tree-method updaters)
+  (match updaters
+    [(cons "grow_colmaker" _) "exact"]
+    [(or '("grow_histmaker") '("grow_gpu_approx")) "approx"]
+    [_ #f]))
+
+(define (check-updaters who updaters)
+  (unless (and (pair? updaters)
+               (for/and ([updater (in-list updaters)]) (member updater hist-updaters)))
+    (define tree-method (updaters->tree-method updaters))
+    (raise-arguments-error who
+                           "a quantile DMatrix can train only with the tree method \"hist\""
+                           (if tree-method "tree method" "updaters")
+                           (or tree-method updaters))))
+
+(define (check-trains-on-bins who b dtrain)
+  (match (booster-traits b #:who who)
+    [(traits _ _ (trees updaters max-bin sparse-threshold))
+     (check-updaters who updaters)
+     (define bins (quantile-dmatrix-impl-max-bin dtrain))
+     (unless (= max-bin bins)
+       (raise-arguments-error who
+                              (string-append "the bins of the data are not those of the parameter "
+                                             "max_bin; make both the same")
+                              "max_bin" max-bin
+                              "#:max-bin of the data" bins))
+     (unless (= (flsingle sparse-threshold) default-sparse-threshold)
+       (raise-arguments-error who
+                              "sparse_threshold cannot change with a quantile DMatrix"
+                              "sparse_threshold" sparse-threshold))]
+    [_
+     (raise-arguments-error who
+                            "the booster gblinear cannot train with a quantile DMatrix"
+                            "DMatrix" dtrain)]))
+
+;; Refuses what XGBoost cannot train on bins, or scores wrongly.
+(define (check-quantile-use who b dtrain [eval-sets '()])
+  (define quantile? (quantile-dmatrix? dtrain))
+  (when quantile?
+    (check-known-bins who b dtrain)
+    (check-trains-on-bins who b dtrain))
+  (for ([(name dm) (in-dict eval-sets)]
+        #:when (quantile-dmatrix? dm)
+        #:unless (and quantile?
+                      (eq? (quantile-dmatrix-impl-cuts dm) (quantile-dmatrix-impl-cuts dtrain))))
+    (raise-arguments-error who
+                           (string-append "the evaluation set has bins of its own; make it with "
+                                          "#:ref, the quantile DMatrix that trains the model")
+                           "evaluation set" name)))
+
+;; The matrix has the bins that `b` was trained with, as far as that is known.
+(define (check-known-bins who b dm)
+  (define cuts (booster-impl-cuts b))
+  (unless (or (not cuts) (not (quantile-dmatrix? dm)) (eq? cuts (quantile-dmatrix-impl-cuts dm)))
+    (raise-arguments-error who
+                           (string-append "the model was trained with other bins; give it a dmatrix "
+                                          "of this data, or the rows, as to inplace-predict")
+                           "DMatrix" dm)))

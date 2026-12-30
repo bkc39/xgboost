@@ -92,12 +92,11 @@ xgb_dmatrix_t xgb_dmatrix_create_from_csr(const uint64_t* indptr,
                                           const uint32_t* indices,
                                           const float* values, uint64_t nnz,
                                           uint64_t ncol, const char* config) {
-  if (!config) {
-    xgbcompat::g_last_error = "xgb_dmatrix_create_from_csr: invalid argument";
-    return nullptr;
-  }
   DMatrixHandle handle = nullptr;
   try {
+    if (!config) {
+      xgbcompat::refuse("config is null");
+    }
     const auto arrays = xgbcompat::checked_interfaces(
         {indptr, n_indptr, indices, values, nnz}, "ncol", ncol);
     xgbcompat::check(
@@ -123,12 +122,11 @@ xgb_dmatrix_t xgb_dmatrix_create_from_csc(const uint64_t* indptr,
                                           const uint32_t* indices,
                                           const float* values, uint64_t nnz,
                                           uint64_t nrow, const char* config) {
-  if (!config) {
-    xgbcompat::g_last_error = "xgb_dmatrix_create_from_csc: invalid argument";
-    return nullptr;
-  }
   DMatrixHandle handle = nullptr;
   try {
+    if (!config) {
+      xgbcompat::refuse("config is null");
+    }
     const auto arrays = xgbcompat::checked_interfaces(
         {indptr, n_indptr, indices, values, nnz}, "nrow",
         nrow == 0 ? xgbcompat::kInferBound : nrow);

@@ -128,6 +128,8 @@ with the default `colsample_bynode` has no fixture. `python/other/` holds result
 `training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries,
 `estimator-defaults.rktd` has what the estimators give to `train` without arguments, and
 `multi-label.rktd` has a model with several labels for each row.
+`python/quantile/` holds what `QuantileDMatrix` gives: its bins, and what a model trained on
+them predicts, for `python-test.rkt`.
 No test or CI job needs Python. The files ship in the package, as every test does. To
 write them again, from the repository root on x86_64-linux:
 
@@ -174,6 +176,9 @@ raco test xgboost/examples/test/24-cuda-regression.rkt xgboost/tests/gpu-estimat
   that XGBoost would leave its memory on, and gives the booster its trees back. It looks only
   when `process_type` is given: a later change of `num_class`, `num_target` or
   `num_parallel_tree` during an update is not seen.
+- `cpp/src/xgbcompat/dmatrix/quantile.cpp` - makes a quantile DMatrix from rows, columns, CSR or
+  CSC. XGBoost asks for its data several times, through the callbacks of
+  `detail/batch_source.cpp`: no exception may leave them, so one is kept until XGBoost returns.
 - `cpp/tests/xgbcompat/booster/damaged_models_test.cpp` - damages 300 models at random and uses
   each in a process of its own. After a change to the check, or a new XGBoost, run more:
   `XGBCOMPAT_DAMAGED_MODELS=3000 cpp/build/xgbcompat_tests --gtest_filter='*Damaged*'`.
@@ -189,7 +194,8 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
   `row-values`, `input-contracts`, `query-contracts`, `query-limits`, `training-contracts`,
-  `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`,
+  `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`,
+  `constructor`, `dmatrix`, `quantile`, `quantile-contracts`,
   `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
   `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
   `estimator-contracts`, `estimator`, `ranker`. `cv` trains with the loop of `train.rkt`.
@@ -200,6 +206,10 @@ in sub-collection modules (target ≤ 500 lines/file).
   for the `xgb_*` functions that take JSON. Its `f32-column-table` holds the addresses of
   columns in memory that the collector updates, so columns are not copied, except a vector
   that is not a whole block of the collector's.
+  A quantile DMatrix has a token, `cuts`, which is `eq?` for matrices with the same bins; a
+  booster keeps that of the matrix it was trained on. XGBoost scores rows of other bins
+  without an error and wrongly: what predicts or evaluates must call `check-known-bins`
+  of `core/query-limits.rkt`, and what trains `check-quantile-use`.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost; the tables of the ranker and the forests change
