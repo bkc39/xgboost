@@ -67,6 +67,11 @@
           (cons "classes and a forest"
                 (fit classes '(objective . "multi:softprob") '(num_class . 3)
                      '(num_parallel_tree . 2) '(subsample . 0.7)))
+          (cons "two labels for each row and a forest"
+                (fit (map list y (reverse y)) '(num_parallel_tree . 2) '(subsample . 0.7)))
+          (cons "a list of quantiles"
+                (fit y '(objective . "reg:quantileerror") '(quantile_alpha . (0.1 0.5 0.9))))
+          (cons "two parameters of a distribution" (fit y '(objective . "reg:normal")))
           (cons "leaves only" (fit y '(gamma . 1e12)))))
 
   (define (single x)

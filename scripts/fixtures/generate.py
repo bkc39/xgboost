@@ -1161,6 +1161,13 @@ TREE_CASES = [
         {**SQUARED_ERROR, "multi_strategy": "multi_output_tree"},
         level_rows(two_targets),
     ),
+    TreeCase(
+        "two-labels-forest",
+        {"objective": "binary:logistic", "num_parallel_tree": 2, "subsample": 0.7},
+        level_rows(two_labels),
+    ),
+    TreeCase("expectiles", {"objective": "reg:expectileerror", "expectile_alpha": "[0.25, 0.75]"}),
+    TreeCase("normal", {"objective": "reg:normal"}),
     TreeCase("unnamed", SQUARED_ERROR),
     TreeCase(
         "pruned",
