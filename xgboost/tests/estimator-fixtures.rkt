@@ -5,7 +5,7 @@
 ;; test-runtime first: it pins OpenMP before the FFI loads.
 (require "../private/test-runtime.rkt" ;; noqa
          (only-in racket/dict dict-keys dict-ref in-dict in-dict-values keyword-apply/dict)
-         (only-in racket/list flatten remove-duplicates)
+         (only-in racket/list flatten range remove-duplicates)
          (only-in racket/match match match-define struct*)
          (only-in racket/string string-replace)
          rackunit
@@ -68,7 +68,7 @@
 
 (define (classes-in estimator labels)
   (and (classifier? estimator)
-       (~> labels remove-duplicates (sort <))))
+       (~> labels flatten remove-duplicates (sort <))))
 
 ;; Python's parameters: those that are keywords of a fit here, and the others.
 (define keyword-names '("missing" "early_stopping_rounds" "eval_metric"))
@@ -216,5 +216,6 @@
   (define labels (fixture-ref expected 'labels))
   (test-case (format "~a: the defaults are Python's" name)
     (check-sent expected estimator (params) labels)
-    (define result (keyword-apply/dict fit-rows queries (list (map list labels) labels)))
+    (define rows (map list (range (length labels))))
+    (define result (keyword-apply/dict fit-rows queries (list rows labels)))
     (check-equal? (booster-boosted-rounds (booster-of result)) (fixture-value expected 'rounds))))

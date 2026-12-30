@@ -268,7 +268,7 @@
   (cond
     [(and optional? (not v)) #f]
     [(column-name? v) (column-problem (source-names src) v)]
-    [(valid? v) (count-problem (numbers-length v) (source-rows src) "rows")]
+    [(and (valid? v) (not (rows? v))) (count-problem (numbers-length v) (source-rows src) "rows")]
     [else
      (string-append "expected a sequence with one entry per row"
                     (if (source-names src) ", or a column name" ""))]))
@@ -308,12 +308,12 @@
 
 ;; How many labels each row of X has, or #f without them. `labels` fits `labels/c`, and is
 ;; #f for a DMatrix, which has its own.
-(define (labels-per-row X labels)
+(define (labels-per-row X labels #:text? [text? #f])
   (define (columns-per-row names table)
     (and (positive? (data-rows table #f)) (length names)))
   (cond
     [(dmatrix? X) (matrix-labels-per-row X)]
-    [(label-columns labels X) => (lambda (names) (columns-per-row names X))]
+    [(label-columns labels X #:text? text?) => (lambda (names) (columns-per-row names X))]
     [(named-data? labels) (columns-per-row (data-names labels) labels)]
     [(rows? labels) (row-length (first-row labels))]
     [else (and labels (positive? (numbers-length labels)) 1)]))

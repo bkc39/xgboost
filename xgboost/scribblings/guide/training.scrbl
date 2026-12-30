@@ -282,6 +282,41 @@ gives them all:
 (map (compose1 length booster-dump) (list by-target at-once))
 ]
 
+A fit takes several targets too, and has a keyword for the parameter:
+
+@examples[#:eval ev #:label #f
+(define both
+  (xgb-regressor-fit (load-dataset-table 'diabetes)
+                     '("response" "glu")
+                     #:n-estimators 50
+                     #:max-depth 3
+                     #:learning-rate 0.1
+                     #:multi-strategy "multi_output_tree"))
+(take (xgb-regressor-predict both (load-dataset-table 'diabetes)) 2)
+]
+
+A classifier answers the same question for several labels of each row. Here it is whether the
+response is over 150, and the blood sugar over its mean, which is 0 in this table:
+
+@examples[#:eval ev #:label #f
+(define (size number limit)
+  (if (> number limit) 'high 'low))
+(define sizes
+  (for/list ([targets (in-list (dmatrix-label two-targets))])
+    (map size targets '(150 0))))
+(define by-size
+  (xgb-classifier-fit (load-dataset-table 'diabetes)
+                      sizes
+                      #:columns (dmatrix-feature-names two-targets)
+                      #:n-estimators 50
+                      #:max-depth 3))
+(xgb-classifier-result-classes by-size)
+(take (xgb-classifier-predict by-size (load-dataset-table 'diabetes)) 3)
+(take (xgb-classifier-predict-proba by-size (load-dataset-table 'diabetes)) 3)
+]
+
+The two classes are the same for every label, and a probability is that of the second.
+
 An evaluation set must have as many labels for each row as the training data. An
 @racket[#:objective-fn] or @racket[#:metric-fn] gets the predictions row by row: see
 @racket[train].

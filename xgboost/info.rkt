@@ -47,6 +47,7 @@
     ("tests/cv-test.rkt" 300)
     ("tests/docs-tags-test.rkt" 300)
     ("tests/estimator-error-test.rkt" 300)
+    ("tests/estimator-labels-test.rkt" 300)
     ("tests/estimator-model-test.rkt" 300)
     ("tests/estimator-python-test.rkt" 300)
     ("tests/estimator-test.rkt" 300)

@@ -46,6 +46,8 @@
 
 (define tree-method/c (choice/c "auto" "hist" "approx" "exact"))
 
+(define multi-strategy/c (choice/c "one_output_per_tree" "multi_output_tree"))
+
 (define device/c
   (flat-named-contract
    '(or/c "cpu" "cuda" "cuda:N" "gpu" "gpu:N")
@@ -70,6 +72,7 @@
   [reg-lambda #f nonnegative/c reg_lambda (lambda)]
   [scale-pos-weight #f nonnegative/c scale_pos_weight ()]
   [tree-method #f tree-method/c tree_method ()]
+  [multi-strategy #f multi-strategy/c multi_strategy ()]
   [device #f device/c device ()]
   [n-jobs #f (or/c -1 exact-nonnegative-integer?) nthread (nthread)]
   [random-state 0 (integer-in 0 2147483647) seed (seed)])
@@ -101,15 +104,15 @@
 
 (define-estimator-parameters regressor-parameters
   (n-estimators objective learning-rate max-depth min-child-weight gamma subsample
-                colsample-bytree colsample-bynode reg-alpha reg-lambda tree-method device n-jobs
-                random-state)
+                colsample-bytree colsample-bynode reg-alpha reg-lambda tree-method multi-strategy
+                device n-jobs random-state)
   #:refused ([num-class "num_class is for a classifier; use train for this objective"])
   #:elsewhere fit-arguments)
 
 (define-estimator-parameters classifier-parameters
   (n-estimators learning-rate max-depth min-child-weight gamma subsample colsample-bytree
-                colsample-bynode reg-alpha reg-lambda scale-pos-weight tree-method device n-jobs
-                random-state)
+                colsample-bynode reg-alpha reg-lambda scale-pos-weight tree-method multi-strategy
+                device n-jobs random-state)
   #:refused ([num-class "num_class follows from the classes; use train for another"]
              [objective "objective follows from the classes; use train for another"])
   #:elsewhere fit-arguments)

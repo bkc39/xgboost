@@ -153,6 +153,13 @@
              (xgb-classifier-params #:params '((reg-lambda . 1) ("reg_lambda" . 1))))
     (refused contract xgb-regressor-params ("max-leaves is there twice, as max_leaves and max-leaves")
              (xgb-regressor-params #:params '((max_leaves . 1) (max-leaves . 1))))
+    (check-equal? (hash-ref (xgb-regressor-params #:multi-strategy 'multi_output_tree)
+                            'multi-strategy)
+                  'multi_output_tree)
+    (refused contract xgb-regressor-params
+             ("multi-strategy is there twice, as multi_strategy and multi-strategy")
+             (xgb-regressor-params #:params '((multi_strategy . multi_output_tree)
+                                              (multi-strategy . "multi_output_tree"))))
     (for ([(key sentence)
            (in-dict
             '((eval_metric . "eval_metric is not a hyperparameter here; use #:eval-metric")
@@ -197,10 +204,13 @@
       (xgb-regressor-params #:params set-but-one
                             #:max-depth 1 #:min-child-weight 1 #:gamma 0 #:subsample 1
                             #:colsample-bytree 1 #:colsample-bynode 1
-                            #:tree-method "hist" #:device "cpu"))
+                            #:tree-method "hist" #:multi-strategy "one_output_per_tree"
+                            #:device "cpu"))
     (check-false (memv #f (hash-values all-set)))
+    (define only-strategy-unset
+      (~> all-set (hash-remove 'n-jobs) (hash-set 'multi-strategy #f)))
     (for ([params (in-list (list (xgb-regressor-params) (xgb-classifier-params) set-but-one all-set
-                                 (hash-remove set-but-one 'n-jobs)))])
+                                 (hash-remove set-but-one 'n-jobs) only-strategy-unset))])
       (refused contract train ("the #:params argument of" sentence)
                (train rows #:labels ys #:params params))
       (refused contract cv ("the #:params argument of" sentence)
@@ -211,7 +221,8 @@
     (define linear
       (~> set-but-one
           (hash-remove 'n-estimators)
-          (hash-set* 'device "cpu" 'booster "gblinear" 'verbosity 0)))
+          (hash-set* 'device "cpu" 'multi-strategy "one_output_per_tree" 'booster "gblinear"
+                     'verbosity 0)))
     (check-equal? (trained-rounds linear) 2)
     (check-equal? (trained-rounds (hasheq 'n-estimators 5 'max_depth 1 'verbosity 0)) 2)
     (check-equal? (trained-rounds (hasheq 'n-jobs 1 'max-depth 1 'verbosity 0)) 2)
@@ -242,6 +253,9 @@
       (n-jobs (-2 1.0) (-1 0 1))
       (random-state (-1 2147483648 #f) (0 2147483647))
       (tree-method ("gpu_hist" "histogram" 1) ("auto" hist "approx" exact))
+      (multi-strategy ("multi" multi-output-tree 1)
+                      ("one_output_per_tree" one_output_per_tree "multi_output_tree"
+                                             multi_output_tree))
       (device ("cuda:x" "tpu" "my-cpu" 0) (cpu "cpu"))))
 
   (test-case "every hyperparameter has its bounds, as a keyword and in #:params"
