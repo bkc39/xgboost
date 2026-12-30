@@ -29,7 +29,6 @@
                   booster-impl-scored
                   booster-impl-trained-on
                   dmatrix-impl-risk-order
-                  set-booster-impl-checked!
                   set-booster-impl-trained-on!
                   set-dmatrix-impl-risk-order!
                   trained-on
@@ -40,6 +39,7 @@
                   booster-objective
                   booster-outputs
                   debiasing-topk
+                  metric-gain
                   traits
                   traits-gains
                   traits-metrics)
@@ -109,8 +109,8 @@
   (match-define (contents bounds labels weights) (dmatrix-contents dm now))
   (define (same-order? old-labels)
     (define new (f32vector->list labels))
-    (define (sorted labels)
-      (sorted-queries bounds (degrees gains labels)))
+    (define (sorted numbers)
+      (sorted-queries bounds (degrees gains numbers)))
     (and (takes-labels? kind gains new)
          (or (not (equal? kind "ndcg"))
              (equal? (sorted (f32vector->list old-labels)) (sorted new)))))
@@ -170,7 +170,7 @@
     (define key (cons kind (os-thread)))
     (define gains (kind-gains kind all-gains))
     (match (hash-ref states key '())
-      [(list (ranked (== now eq?) (== gains))) states]
+      [(list (ranked (== now eq?) (== gains))) states] ;; noqa
       [old (hash-set states key (cons (ranked now gains) (if certain? '() old)))])))
 
 (define (set-scored-states! b dm states)
@@ -298,14 +298,16 @@
   (define (settle!)
     (define tried (and (andmap unchanged? before) (metrics-tried who b dms)))
     (define outputs (booster-outputs b #:who who))
-    (define (settle-matrix! dm tried)
-      (match-define (cons passed failed) tried)
+    (define (settle-matrix! dm passed failed)
       (define names (map metric-name passed))
       (define failed-kind (and failed (ranking (metric-name failed))))
       (define kept?
         (and failed-kind (ranks? failed-kind (list (metric-gain failed)) dm outputs)))
-      (define kinds (rankings (if kept? (cons failed-kind names) names)))
-      (set-scored-states! b dm (add-rankings (scored-states b dm) dm kinds gains #:certain? #t))
+      (define ranking-names (if kept? (cons failed-kind names) names))
+      (set-scored-states!
+       b
+       dm
+       (add-rankings (scored-states b dm) dm (rankings ranking-names) gains #:certain? #t))
       (when (ormap risk? names)
         (note-order! dm)))
     (when tried
@@ -313,16 +315,13 @@
         (set-scored-states! b (notes-dm n) (notes-states n))
         (set-dmatrix-impl-risk-order! (notes-dm n) (notes-order n)))
       (for ([dm (in-list dms)]
-            [tried (in-list tried)])
-        (settle-matrix! dm tried))))
+            [metrics (in-list tried)])
+        (match-define (cons passed failed) metrics)
+        (settle-matrix! dm passed failed))))
   (call-with-notes score! #:note note! #:settle settle!))
 
 (define (metric-name metric)
   (hash-ref metric 'name))
-
-(define (metric-gain metric)
-  (match metric
-    [(hash* ['lambdarank_param (hash* ['ndcg_exp_gain gain])]) gain]))
 
 (define (longest-query dm)
   (define (find)
@@ -381,9 +380,7 @@
   (define (note! failed?)
     (if (trained-on? next)
         (set-booster-impl-trained-on! b (cons next (if failed? last-kept '())))
-        (note-risk-order! dm #:ties? #t))
-    (when failed?
-      (set-booster-impl-checked! b #f)))
+        (note-risk-order! dm #:ties? #t)))
   ;; What XGBoost checks before the data gets to the objective.
   (define (gets-gradients?)
     (and (= (booster-num-feature b #:who who) (dmatrix-cols dm)) (predicts? who b dm)))

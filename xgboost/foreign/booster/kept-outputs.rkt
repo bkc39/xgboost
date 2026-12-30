@@ -210,7 +210,7 @@
   (cond
     [(has-model? b)
      (define objective (objective-name (config-of who b)))
-     (define new-objective (or-false (lambda (config) (objective-name (read-learner config)))))
+     (define new-objective (or-false (lambda (text) (objective-name (read-learner text)))))
      (when (and new-objective (not (equal? new-objective objective)))
        (raise-arguments-error who
                               "the configuration is of another objective than the model"

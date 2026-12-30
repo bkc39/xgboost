@@ -5,7 +5,7 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in racket/list make-list range)
+           (only-in racket/list make-list range take)
            rackunit
            (only-in "../core/booster.rkt" booster-set-params!)
            (prefix-in foreign:
@@ -83,8 +83,8 @@
 
   (define (check-round-fails b round dm)
     (check-fails b
-                 (lambda (b) (booster-update-one-iter! b round dm))
-                 (lambda (b) (foreign:booster-update-one-iter! b round dm))))
+                 (lambda (model) (booster-update-one-iter! model round dm))
+                 (lambda (model) (foreign:booster-update-one-iter! model round dm))))
 
   ;; With process_type "update", a round fails once each tree has had one. A copy of the booster
   ;; begins again.
@@ -97,8 +97,8 @@
     (define sets
       (for/list ([dm (in-list dms)]) (cons "valid" dm)))
     (check-fails b
-                 (lambda (_b) (apply score b dms))
-                 (lambda (b) (foreign:booster-eval-one-iter b 0 sets))))
+                 (lambda (model) (apply score model dms))
+                 (lambda (model) (foreign:booster-eval-one-iter model 0 sets))))
 
   (define (check-round-refused b round dm)
     (check-refused 'read 'booster-update-one-iter! '("than in the last round" "make a new DMatrix")
@@ -151,7 +151,8 @@
     (check-trains b 1 first-data (data sides #:group six)))
 
   (test-case "a round 1 without a round 0 makes no room for lambdarank_unbiased"
-    (define small (data sides #:group six))
+    (define small
+      (dmatrix (take rows 8) #:labels (take sides 8) #:group '(4 4)))
     (define b (ranker "rank:ndcg" '(lambdarank_unbiased . 1)))
     (check-round-fails b 1 small)
     (booster-update-one-iter! b 0 (data sides #:group two))

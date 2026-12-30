@@ -56,6 +56,7 @@
          booster-traits
          estimates-first-score?
          gblinear?
+         metric-gain
          multi-output-trees?
          param-key->string
          param-value->string
@@ -276,12 +277,14 @@
 (define (config-ranking config)
   (hash-ref (hash-ref (learner config) 'objective) 'lambdarank_param #f))
 
-;; "1", or "0" where a label is its own gain, of each metric "ndcg".
+;; For the configuration of a ranking metric: "1", or "0" where a label is its own gain.
+(define (metric-gain metric)
+  (~> metric (hash-ref 'lambdarank_param) (hash-ref 'ndcg_exp_gain)))
+
 (define (ndcg-gains metrics)
   (for/list ([metric (in-list metrics)]
              #:when (regexp-match? #rx"^ndcg" (hash-ref metric 'name)))
-    (match metric
-      [(hash* ['lambdarank_param (hash* ['ndcg_exp_gain gain])]) gain])))
+    (metric-gain metric)))
 
 ;; What each round depends on: the name of the objective, the number of outputs, the names of
 ;; the metrics that score a DMatrix, a `trees`, or #f for gblinear, a `debiasing`, or #f, the

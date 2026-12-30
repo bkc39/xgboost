@@ -7,7 +7,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in ffi/vector f32vector)
-           (only-in racket/list make-list range)
+           (only-in racket/list make-list range take)
            rackunit
            (only-in "../core/booster.rkt" booster-set-params!)
            (prefix-in foreign:
@@ -24,14 +24,13 @@
   (define rows
     (for/list ([i (in-range 24)]) (list i (modulo (* 7 i) 5))))
   (define sides (for/list ([i (in-range 24)]) (modulo (quotient (* 5 i) 3) 2)))
-  (define grades (for/list ([i (in-range 24)]) (modulo (* 5 i) 7)))
   (define quiet '((verbosity . 0) (nthread . 1) (max_depth . 2)))
 
   (define two '(12 12))
   (define six '(4 4 4 4 4 4))
 
-  (define (data labels #:group [sizes #f] #:rows [rows rows])
-    (dmatrix rows #:labels labels #:group sizes))
+  (define (data labels #:group [sizes #f] #:rows [cells rows])
+    (dmatrix cells #:labels labels #:group sizes))
 
   (define (ranker objective . params)
     (define b (booster))
@@ -269,4 +268,16 @@
     (booster-set-config! b config)
     (check-pred void? (booster-update-one-iter! b 1 dm))
     (booster-set-config! longer config)
-    (check-pred void? (booster-update-one-iter! longer 1 dm))))
+    (check-pred void? (booster-update-one-iter! longer 1 dm)))
+
+  (test-case "after a configuration without biases there is room for more rows"
+    (define unbiased '(lambdarank_unbiased . 1))
+    (define b (ranker "rank:ndcg" unbiased))
+    (define small
+      (dmatrix (take rows 8) #:labels (take sides 8) #:group '(4 4)))
+    (booster-update-one-iter! b 0 small)
+    (define dm (data sides #:group two))
+    (check-refused 'read 'booster-update-one-iter! '("train on the largest first")
+                   (lambda () (booster-update-one-iter! b 0 dm)))
+    (booster-set-config! b (booster-config (ranker "rank:ndcg" unbiased)))
+    (check-trains b 0 dm (data sides #:group two))))
