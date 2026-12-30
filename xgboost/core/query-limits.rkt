@@ -174,11 +174,13 @@
                             "the booster gblinear cannot train with a quantile DMatrix"
                             "DMatrix" dtrain)]))
 
-;; Refuses what XGBoost cannot train on bins.
-(define (check-quantile-use who b dtrain)
+;; Refuses what XGBoost cannot train on bins. own-bins?: whether the bins were made for the
+;; parameters of `b`; to compare them reads its configuration.
+(define (check-quantile-use who b dtrain #:own-bins? [own-bins? #f])
   (when (quantile-dmatrix? dtrain)
-    (check-trains-on-bins who b dtrain)
-    (check-known-bins who b dtrain)))
+    (unless own-bins?
+      (check-trains-on-bins who b dtrain))
+    (check-splits who b dtrain '(0 . 0) '())))
 
 (define split-inside-bin
   (string-append "a split of the model is inside a bin of the quantile DMatrix, which would give "
@@ -210,20 +212,23 @@
                             "feature" (feature-name-or-index dm feature)
                             "edge" edge)]))
 
-;; Refuses a quantile DMatrix that the rounds of `b` would score wrongly. fields: what else
-;; the error shows.
+;; fields: what else the error shows.
+(define (check-splits who b dm rounds fields)
+  (match (and (positive? (dmatrix-rows dm)) (split-in-bin who b dm #:rounds rounds))
+    [#f (void)]
+    [(cons feature split)
+     (define problem
+       (append (list "feature" (feature-name-or-index dm feature))
+               (if (eq? split 'categories) '() (list "split" split))))
+     (apply raise-arguments-error who
+            (if (eq? split 'categories) split-by-categories split-inside-bin)
+            (append fields problem))]))
+
+;; Refuses a quantile DMatrix that the rounds of `b` would score wrongly.
 (define (check-known-bins who b dm #:rounds [rounds '(0 . 0)] . fields)
   (when (and (quantile-dmatrix? dm) (positive? (dmatrix-rows dm)) (not (known-bins? b dm)))
     (when (gblinear? b #:who who)
       (apply raise-arguments-error who
              "the booster gblinear cannot score a quantile DMatrix; use a dmatrix of this data"
              fields))
-    (match (split-in-bin who b dm #:rounds rounds)
-      [#f (void)]
-      [(cons feature split)
-       (define problem
-         (append (list "feature" (feature-name-or-index dm feature))
-                 (if (eq? split 'categories) '() (list "split" split))))
-       (apply raise-arguments-error who
-              (if (eq? split 'categories) split-by-categories split-inside-bin)
-              (append fields problem))])))
+    (check-splits who b dm rounds fields)))

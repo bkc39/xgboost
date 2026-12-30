@@ -114,6 +114,15 @@ error to use it with a model that has a split inside one of its bins, where XGBo
 wrong scores. XGBoost 3.0.5 had other bins for the same rows, so a model of 0.4 usually needs a
 @racket[dmatrix]. See @secref["guide-quantile"].
 
+The fits of estimators, such as @racket[xgb-regressor-fit], use one by themselves if at least a
+fifth of the cells have a value, and need much less memory. Their models and scores do not
+change by it, except on a GPU, where the CPU makes the bins now: the model has other numbers,
+those of a fit on the CPU. @racket[booster-cache] of such a model has it:
+@racket[dmatrix->list] and @racket[dmatrix-show] give the edge of a bin for each value, and it is
+an error to slice or save it, or to use it with @racket[cv], another @tt{max_bin}, another tree
+method than @racket["hist"] or a model with other bins. Make a @racket[dmatrix] of the data for
+these.
+
 @section[#:tag "changed-packages-0.4"]{Packages}
 
 Linux needs glibc 2.28 or later. The native packages are version 0.5, and a library of your own, for

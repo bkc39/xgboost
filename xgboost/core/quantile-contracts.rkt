@@ -16,14 +16,12 @@
                   feature-count
                   given
                   source-features)
-         (only-in "quantile.rkt" quantile-dmatrix-max-bin))
+         (only-in "quantile.rkt" largest-max-bin max-bin? quantile-dmatrix-max-bin))
 
 (provide kept-values/c
          max-bin/c
          ref-agrees
          sliceable-data/c)
-
-(define largest-max-bin (sub1 (expt 2 31)))
 
 (define (max-bin/c ref)
   (define expected (and (given ref) (quantile-dmatrix-max-bin ref)))
@@ -31,7 +29,7 @@
              (lambda (max-bin)
                (cond
                  [(not max-bin) #f]
-                 [(not (and (exact-integer? max-bin) (<= 2 max-bin largest-max-bin)))
+                 [(not (max-bin? max-bin))
                   (~a "expected an integer from 2 to " largest-max-bin)]
                  [(and expected (not (= max-bin expected)))
                   (~a max-bin " bins, but #:ref has " expected)]
