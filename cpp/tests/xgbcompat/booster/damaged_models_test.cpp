@@ -102,6 +102,18 @@ void set_categorical(xgb_dmatrix_t data) {
                                    types.size());
 }
 
+// The bins that trained the models, so that a search goes on to the last node.
+xgb_dmatrix_t make_bins(const RegressionFixture& f, bool categorical) {
+  xgb_dmatrix_t proxy = xgb_proxy_dmatrix_create();
+  if (categorical)
+    set_categorical(proxy);
+  xgb_dmatrix_t bins = xgb_quantile_dmatrix_create_from_dense(
+      proxy, nullptr, f.features.data(), f.nrow, f.ncol,
+      R"({"missing":-1.0,"max_bin":256,"nthread":1})");
+  xgb_dmatrix_free(proxy);
+  return bins;
+}
+
 void save_models() {
   for (std::size_t kind = 0; kind <= kCategorical; ++kind) {
     const bool categorical = kind == kCategorical;
@@ -187,8 +199,17 @@ void predict_all(xgb_booster_t booster, xgb_dmatrix_t data,
   }
 }
 
-void use(xgb_booster_t booster, xgb_dmatrix_t data, const Report& doing) {
+void use(xgb_booster_t booster, xgb_dmatrix_t data, xgb_dmatrix_t bins,
+         const Report& doing) {
   predict_all(booster, data, doing);
+  for (const Range rounds : {Range{0, 0}, {1, 3}, {3, 1U << 31}}) {
+    doing("find a split in a bin from round " + std::to_string(rounds.begin));
+    int kind = 0;
+    std::uint64_t feature = 0;
+    float value = 0.0f;
+    xgb_booster_find_split_in_bin(booster, rounds.begin, rounds.end, bins,
+                                  &kind, &feature, &value);
+  }
   std::uint64_t size = 0;
   std::uint64_t count = 0;
   for (const auto* format : {"text", "json", "dot"}) {
@@ -232,13 +253,16 @@ void load_and_use(const std::string& saved, const std::string& format,
   xgb_dmatrix_t data = make_train_matrix(fixture);
   if (categorical)
     set_categorical(data);
+  xgb_dmatrix_t bins = make_bins(fixture, categorical);
+  if (!bins)
+    std::abort();
   doing("load");
   xgb_booster_t booster = xgb_booster_create(&data, 1);
   if (load_into(booster, saved, format) != 0) {
     doing("refused");
     return;
   }
-  use(booster, data, doing);
+  use(booster, data, bins, doing);
   doing("train");
   train(booster, data, doing);
   for (const std::string updater : {"refresh", "prune"}) {
