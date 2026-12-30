@@ -26,6 +26,7 @@
          (only-in "../raw/dmatrix.rkt" DMatrix?)
          "../raw/os-thread.rkt"
          "../structs.rkt"
+         (only-in "bins.rkt" forget-bins! known-bins? trained-on-known-bins!)
          (only-in "derived.rkt" change-config! change-info!)
          (only-in "output-widths.rkt"
                   booster-save-json-config
@@ -148,9 +149,11 @@
 ;; The status of a round.  Even one that failed may have changed the predictions.
 (define (train! b dm raw)
   (count-version! b)
+  (define known? (known-bins? b dm))
   (define status (raw))
-  (when (and (eqv? status xgb-ok) (quantile-dmatrix-impl? dm))
-    (set-booster-impl-cuts! b (quantile-dmatrix-impl-cuts dm)))
+  (if (and known? (eqv? status xgb-ok))
+      (trained-on-known-bins! b dm)
+      (forget-bins! b))
   status)
 
 (define (find-complete b dm)
@@ -244,13 +247,12 @@
   (and (positive? (booster-impl-version b)) (initialized? b)))
 
 ;; These too return the status of `raw`.
-(define (replace-model! b raw #:same-trees? [same-trees? #f])
+(define (replace-model! b raw)
   (define (replace)
-    (unless same-trees?
-      (set-booster-impl-cuts! b #f))
     (count-version! b)
     (forget-output-widths! b)
-    (change-info! b (lambda () (change-config! b raw))))
+    (begin0 (change-info! b (lambda () (change-config! b raw)))
+            (forget-bins! b)))
   (call-as-uninterruptible replace))
 
 (define (change-params! b raw #:outputs? [outputs? #t])

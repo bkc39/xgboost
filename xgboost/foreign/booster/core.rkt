@@ -39,7 +39,7 @@
               (create-booster cache (lambda () (xgb-booster-create/raw handles)))))
 
 (define (booster-reset! b #:who [who 'booster-reset!])
-  (xgb-check who (replace-model! b (lambda () (xgb-booster-reset/raw b)) #:same-trees? #t)))
+  (xgb-check who (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
 
 (define (booster-slice b begin-layer end-layer [step 1])
   (define slice
@@ -47,7 +47,6 @@
                               (xgb-booster-slice/raw b begin-layer end-layer step))
                   '()))
   (count-version! slice)
-  (set-booster-impl-cuts! slice (booster-impl-cuts b))
   slice)
 
 (define (booster-boosted-rounds h #:who [who 'booster-boosted-rounds])

@@ -7,7 +7,7 @@
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
            (only-in racket/dict dict-ref in-dict)
-           (only-in racket/list drop flatten make-list range remove-duplicates shuffle take)
+           (only-in racket/list drop flatten last make-list range remove-duplicates shuffle take)
            (only-in racket/match match-define)
            (only-in racket/math nan?)
            rackunit
@@ -245,6 +245,27 @@
           [(nan? x) (check-true (nan? edge))]
           [(equal? type "c") (check-equal? edge x)]
           [else (check-equal? edge (lower-edge cuts x))]))))
+
+  ;; Splits at the last edge tell the rows that have a value from those that do not.
+  (test-case "a value from the last edge on scores as the values below it"
+    (define (check-edge training targets below past #:weights [row-weights #f] #:edge edge)
+      (define dtrain (quantile-dmatrix training #:labels targets #:weights row-weights))
+      (define model (fit dtrain #:params '((min_child_weight . 0))))
+      (check-= (~> dtrain cut-of cadr last) edge 1e-6)
+      (define (scores data)
+        (predict model (quantile-dmatrix data #:ref dtrain)))
+      (check-equal? (scores (list below)) (predict model (dmatrix (list below))))
+      (check-equal? (scores (list past)) (scores (list below)))
+      (check-not-equal? (scores (list past)) (predict model (dmatrix (list past)))))
+    (define (or-missing x)
+      (for/list ([i (in-range 40)]) (list (if (even? i) x +nan.0))))
+    (define alternating (for/list ([i (in-range 40)]) (if (even? i) 0.0 5.0)))
+    (check-edge (or-missing 0.0) alternating '(0.000005) '(0.01) #:edge 0.00001)
+    (check-edge (or-missing -5.0) alternating '(-0.01) '(0.01) #:edge 0.00001)
+    (check-edge (or-missing 3.0) alternating '(5.9) '(6.1) #:edge 6.00001)
+    ;; A row of weight 0 is not among those that the edges are made from.
+    (check-edge (cons '(7.0) (or-missing 3.0)) (cons 0.0 alternating) '(5.9) '(7.0)
+                #:weights (cons 0.0 (make-list 40 1.0)) #:edge 6.00001))
 
   (test-case "matrices without rows work"
     (define dtrain (quantile-dmatrix rows #:labels ys #:feature-types types))

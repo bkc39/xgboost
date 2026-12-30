@@ -315,6 +315,14 @@ The model is that of a @racket[dmatrix], and predicts the same from bins and fro
 (equal? (predict by-bins dnew) (predict by-bins new))
 ]
 
+Bins that were made without @racket[#:ref] may have a split of the model inside, which is an
+error. A @racket[dmatrix] always works:
+
+@examples[#:eval ev #:label #f
+(eval:error (predict by-bins (quantile-dmatrix new #:max-bin 16)))
+(equal? (predict by-bins (dmatrix new)) (predict by-bins new))
+]
+
 The values are gone. In their place are the lower edges of the bins, and some functions
 refuse such a DMatrix:
 

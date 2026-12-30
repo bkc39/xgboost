@@ -54,7 +54,8 @@
   (test-case "Data"
     (call-with-chapter
      "data"
-     #:errors '(#rx"#:labels has a missing value" #rx"Guest" #rx"cannot be sliced")
+     #:errors '(#rx"#:labels has a missing value" #rx"Guest" #rx"is inside a bin"
+                #rx"cannot be sliced")
      (lambda (ev)
        (check-equal? (ev '(dataset-table-row-count air)) 153)
        (define by-list (ev '(dmatrix->list by-list)))

@@ -3,16 +3,12 @@
 ;; Data that XGBoost takes and cannot train on, or score.
 
 (require (only-in ffi/vector u32vector-length u32vector-ref)
-         (only-in racket/dict in-dict)
          (only-in racket/flonum flsingle)
          (only-in racket/match match match-define)
-         (only-in "../foreign.rkt" dmatrix-get-uint-info dmatrix-rows)
+         (only-in "../foreign.rkt" dmatrix-get-feature-info dmatrix-get-uint-info dmatrix-rows)
+         (only-in "../foreign/booster/bins.rkt" split-in-bin)
          (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-float-info-length dmatrix-label-length)
-         (only-in "../foreign/structs.rkt"
-                  booster-impl-cuts
-                  quantile-dmatrix-impl-cuts
-                  quantile-dmatrix-impl-max-bin
-                  quantile-dmatrix?)
+         (only-in "../foreign/structs.rkt" quantile-dmatrix-impl-max-bin quantile-dmatrix?)
          (only-in "booster.rkt"
                   booster-objective
                   booster-outputs
@@ -144,8 +140,9 @@
     [_ #f]))
 
 (define (check-updaters who updaters)
-  (unless (and (pair? updaters)
-               (for/and ([updater (in-list updaters)]) (member updater hist-updaters)))
+  (define growing (remove* '("prune") updaters))
+  (unless (and (pair? growing)
+               (for/and ([updater (in-list growing)]) (member updater hist-updaters)))
     (define tree-method (updaters->tree-method updaters))
     (raise-arguments-error who
                            "a quantile DMatrix can train only with the tree method \"hist\""
@@ -172,26 +169,37 @@
                             "the booster gblinear cannot train with a quantile DMatrix"
                             "DMatrix" dtrain)]))
 
-;; Refuses what XGBoost cannot train on bins, or scores wrongly.
-(define (check-quantile-use who b dtrain [eval-sets '()])
-  (define quantile? (quantile-dmatrix? dtrain))
-  (when quantile?
-    (check-known-bins who b dtrain)
-    (check-trains-on-bins who b dtrain))
-  (for ([(name dm) (in-dict eval-sets)]
-        #:when (quantile-dmatrix? dm)
-        #:unless (and quantile?
-                      (eq? (quantile-dmatrix-impl-cuts dm) (quantile-dmatrix-impl-cuts dtrain))))
-    (raise-arguments-error who
-                           (string-append "the evaluation set has bins of its own; make it with "
-                                          "#:ref, the quantile DMatrix that trains the model")
-                           "evaluation set" name)))
+;; Refuses what XGBoost cannot train on bins.
+(define (check-quantile-use who b dtrain)
+  (when (quantile-dmatrix? dtrain)
+    (check-trains-on-bins who b dtrain)
+    (check-known-bins who b dtrain)))
 
-;; The matrix has the bins that `b` was trained with, as far as that is known.
-(define (check-known-bins who b dm)
-  (define cuts (booster-impl-cuts b))
-  (unless (or (not cuts) (not (quantile-dmatrix? dm)) (eq? cuts (quantile-dmatrix-impl-cuts dm)))
-    (raise-arguments-error who
-                           (string-append "the model was trained with other bins; give it a dmatrix "
-                                          "of this data, or the rows, as to inplace-predict")
-                           "DMatrix" dm)))
+(define split-inside-bin
+  (string-append "a split of the model is inside a bin of the quantile DMatrix, which would give "
+                 "some rows a wrong score; use a dmatrix of this data, or make its bins with "
+                 "#:ref, the quantile DMatrix that trained the model"))
+
+(define split-by-categories
+  (string-append "the model splits a feature by categories, and the quantile DMatrix has bins of "
+                 "numbers for it, which may mix categories; use a dmatrix of this data, or give "
+                 "the feature the type \"c\""))
+
+;; Refuses a quantile DMatrix that the rounds of `b` would score wrongly. fields: what else
+;; the error shows.
+(define (check-known-bins who b dm #:rounds [rounds '(0 . 0)] . fields)
+  (when (and (quantile-dmatrix? dm) (positive? (dmatrix-rows dm)))
+    (when (gblinear? b #:who who)
+      (apply raise-arguments-error who
+             "the booster gblinear cannot score a quantile DMatrix; use a dmatrix of this data"
+             fields))
+    (match (split-in-bin who b dm #:rounds rounds)
+      [#f (void)]
+      [(cons feature split)
+       (define names (dmatrix-get-feature-info dm "feature_name"))
+       (define problem
+         (append (list "feature" (if (pair? names) (list-ref names feature) feature))
+                 (if (eq? split 'categories) '() (list "split" split))))
+       (apply raise-arguments-error who
+              (if (eq? split 'categories) split-by-categories split-inside-bin)
+              (append fields problem))])))

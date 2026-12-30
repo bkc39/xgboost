@@ -30,5 +30,6 @@ int xgbcompat_c_api_header_smoke(void) {
                                                   NULL) == NULL &&
          xgb_booster_predict_from_columns(NULL, XGB_OUTPUT_VALUE, 0, 0, NULL, 0,
                                           0, 0.0f, NULL, 0, 0, NULL, shape,
-                                          &dim) == 1;
+                                          &dim) == 1 &&
+         xgb_booster_find_split_in_bin(NULL, 0, 0, NULL, NULL, NULL, NULL) == 1;
 }

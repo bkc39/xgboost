@@ -6,8 +6,7 @@
 
 (require (only-in racket/match match)
          (only-in threading ~>)
-         (prefix-in foreign: "../foreign.rkt")
-         (only-in "../foreign/structs.rkt" booster-impl-cuts set-booster-impl-cuts!))
+         (prefix-in foreign: "../foreign.rkt"))
 
 (provide booster
          read-booster
@@ -43,8 +42,7 @@
   (match source
     [(? bytes?) (foreign:booster-load-model-from-bytes! b source)]
     [(? foreign:booster?)
-     (foreign:booster-unserialize-from-bytes! b (foreign:booster-serialize-to-bytes source))
-     (set-booster-impl-cuts! b (booster-impl-cuts source))]
+     (foreign:booster-unserialize-from-bytes! b (foreign:booster-serialize-to-bytes source))]
     [_ (foreign:booster-load-model! b (path->complete-path source))]))
 
 ;; -> a new booster, read from `source`: the argument `field` of `who`.

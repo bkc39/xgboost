@@ -15,9 +15,9 @@
 ;;             of text, as core/categories.rkt has them, whether it was read from a
 ;;             file, which may leave out the last features, and a box of how many
 ;;             labels it has, or of #f where that is not known.
-;;   quantile: also the most bins of a feature, and `cuts`, which is `eq?` for matrices
-;;             with the same bins.  It is only a token: the matrix that the bins were
-;;             made for may be collected.
+;;   quantile: also the most bins of a feature of numbers, and `cuts`: matrices for which
+;;             it is `eq?` have the same bins.  It is only a token: the matrix that the
+;;             bins were made for may be collected.
 ;;   booster:  the list of DMatrix wrappers passed at creation time.  XGBoost
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
@@ -33,8 +33,7 @@
 ;;             parameters.  `derived` and `config-derived` are for
 ;;             booster/derived.rkt: a box of what was worked out from the attributes
 ;;             and feature info, and one from the configuration, each with #f for
-;;             nothing.  `cuts` is that of the quantile DMatrix it was last trained
-;;             on, or #f where none is known.
+;;             nothing.  `bins` is the table of booster/bins.rkt.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -91,7 +90,7 @@
 (define dmatrix-rows dmatrix-impl-rows)
 (define dmatrix-cols dmatrix-impl-cols)
 
-(struct quantile-dmatrix-impl dmatrix-impl (max-bin cuts)
+(struct quantile-dmatrix-impl dmatrix-impl (max-bin [cuts #:mutable])
   #:reflection-name 'quantile-dmatrix
   #:property prop:custom-write
   (lambda (dm port _mode)
@@ -126,7 +125,7 @@
                              [params #:mutable]
                              [derived #:mutable]
                              [config-derived #:mutable]
-                             [cuts #:mutable])
+                             [bins #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -141,7 +140,7 @@
 
 (define (wrap-booster h cache)
   (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 (box #f) (box #f)
-                #f))
+                (make-weak-hasheq)))
 
 (define (booster-free! b)
   (define h (booster-handle b))

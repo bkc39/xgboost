@@ -178,15 +178,16 @@
     (define hist-only "a quantile DMatrix can train only with the tree method \"hist\"")
     (check-no-round '((tree_method . exact)) (list hist-only "tree method: \"exact\""))
     (check-no-round '((tree_method . approx)) (list hist-only "tree method: \"approx\""))
-    (for ([updater (in-list '("grow_colmaker,prune" "grow_histmaker" "refresh"))]
-          [method (in-list '("exact" "approx" "refresh"))])
+    (for ([updater (in-list '("grow_colmaker,prune" "grow_histmaker" "refresh" "prune"))]
+          [method (in-list '("exact" "approx" "refresh" "prune"))])
       (check-refused 'read 'train (list hist-only method)
                      (lambda () (fit dtrain #:params `((updater . ,updater))))))
     ;; Its default updater, shotgun, gives other numbers each time.
     (check-no-round '((booster . gblinear) (updater . coord_descent))
                     '("the booster gblinear cannot train with a quantile DMatrix"))
     (for ([params (in-list '(((tree_method . hist)) ((tree_method . auto))
-                             ((updater . "grow_quantile_histmaker"))))])
+                             ((updater . "grow_quantile_histmaker"))
+                             ((updater . "grow_quantile_histmaker,prune") (gamma . 1))))])
       (check-equal? (booster-dump (fit dtrain #:params (cons '(max_bin . 16) params)))
                     (booster-dump (fit plain #:params (cons '(max_bin . 16) params))))))
 
@@ -198,8 +199,7 @@
     (check-no-round '((max_bin . 64)) (list (first patterns) "64" "16"))
     (define from (fit plain #:params '((max_bin . 64))))
     (check-refused 'read 'train (list (first patterns) "64" "16")
-                   (lambda () (train dtrain #:from from #:rounds 1)))
-    (check-equal? (booster-boosted-rounds (fit dtrain #:from from)) 4))
+                   (lambda () (train dtrain #:from from #:rounds 1))))
 
   (test-case "sparse_threshold is the default"
     (check-no-round '((max_bin . 16) (sparse_threshold . 0.5))
@@ -216,39 +216,11 @@
              (fit dtrain #:callbacks (list (training-callback #:after-iteration change!))))
     (check-equal? calls 1))
 
-  (test-case "an evaluation set has the bins of the training matrix"
-    (define patterns
-      '("the evaluation set has bins of its own; make it with #:ref" "evaluation set: \"mine\""))
-    (check-refused 'read 'train patterns
-                   (lambda () (fit dtrain #:evals `(("mine" . ,other-bins)))))
-    (check-refused 'read 'train patterns
-                   (lambda () (fit plain #:evals `(("same" . ,plain) ("mine" . ,other-bins)))))
+  (test-case "an evaluation set with the bins of the training matrix scores as its rows do"
     (define expected (fit plain #:evals `(("valid" . ,(dmatrix rows-test #:labels ys-test)))))
     (for ([deval (in-list (list same-bins (dmatrix rows-test #:labels ys-test)))])
       (check-equal? (booster-eval-history (fit dtrain #:evals `(("valid" . ,deval))))
                     (booster-eval-history expected))))
-
-  (test-case "a model that was trained on bins takes no other bins"
-    (define model (fit dtrain))
-    (define problem "the model was trained with other bins; give it a dmatrix")
-    (define (check-other b)
-      (define raw (predict b rows-test))
-      (refused read predict [problem "inplace-predict"] (predict b other-bins))
-      (refused read booster-eval-one-iter [problem]
-               (booster-eval-one-iter b 0 (list (cons "eval" other-bins))))
-      (refused read train [problem] (fit other-bins #:from b))
-      (refused read booster-update-one-iter! [problem]
-               (booster-update-one-iter! b 2 other-bins))
-      (check-equal? (predict b same-bins) raw)
-      (check-equal? (predict b (dmatrix rows-test)) raw))
-    (check-other model)
-    (check-other (booster-slice model 0 1)))
-
-  (test-case "a model that was loaded is not checked"
-    (define model (fit dtrain))
-    (define loaded (bytes->booster (booster->bytes model)))
-    (check-equal? (predict loaded same-bins) (predict model same-bins))
-    (check-equal? (length (predict loaded other-bins)) 30))
 
   (test-case "a refused call leaves the matrices and the model usable"
     (define model (fit dtrain))

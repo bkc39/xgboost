@@ -26,6 +26,7 @@ target_sources(xgbcompat
     src/xgbcompat/booster/lifecycle.cpp
     src/xgbcompat/booster/prediction.cpp
     src/xgbcompat/booster/serialization.cpp
+    src/xgbcompat/booster/splits.cpp
     src/xgbcompat/booster/training.cpp
     src/xgbcompat/detail/array_interface.cpp
     src/xgbcompat/detail/batch_source.cpp
@@ -91,6 +92,7 @@ if(BUILD_TESTING)
     tests/xgbcompat/booster/refresh_predictions_test.cpp
     tests/xgbcompat/booster/serialization_test.cpp
     tests/xgbcompat/booster/sound_models_test.cpp
+    tests/xgbcompat/booster/splits_test.cpp
     tests/xgbcompat/booster/training_test.cpp
     tests/xgbcompat/booster/tree_check_test.cpp
     tests/xgbcompat/detail/batch_source_test.cpp

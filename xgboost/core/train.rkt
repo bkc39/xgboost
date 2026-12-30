@@ -8,7 +8,7 @@
 ;; `#:objective-fn` supplying gradient and Hessian — with callbacks around them.
 ;; The remaining procedures are thin per-step training calls.
 
-(require (only-in racket/dict dict-keys in-dict)
+(require (only-in racket/dict dict-keys in-dict in-dict-values)
          (only-in racket/match match match-define)
          (only-in threading ~>)
          (prefix-in foreign:
@@ -17,6 +17,7 @@
                                booster-reset!
                                booster-train-one-iter!
                                booster-update-one-iter!))
+         (only-in "../foreign/booster/bins.rkt" share-cuts!)
          (prefix-in foreign:
                     (only-in "../foreign/booster/core.rkt"
                              booster-reset!
@@ -196,8 +197,10 @@
     (when (zero? round)
       (unless objective-fn
         (check-labels who b dtrain))
-      (check-queries who b dtrain #:own-objective? objective-fn))
-    (check-quantile-use who b dtrain named-sets)
+      (check-queries who b dtrain #:own-objective? objective-fn)
+      (for ([dm (in-dict-values named-sets)])
+        (share-cuts! dtrain dm)))
+    (check-quantile-use who b dtrain)
     (cond
       [objective-fn
        (define-values (preds _shape)
@@ -217,7 +220,8 @@
   (define first-scores #f)
   (define (scores round)
     (for ([(name dm) (in-dict named-sets)])
-      (check-scored-labels (evals-subject who name) b dm))
+      (check-scored-labels (evals-subject who name) b dm)
+      (check-known-bins who b dm "evaluation set" name))
     (define built-in
       (~> b (foreign:booster-eval-one-iter round named-sets #:who who) (parse-scores names)))
     (define all (if metric-fn (add-scores who built-in (own-scores)) built-in))
@@ -367,5 +371,5 @@
     (check-evaluation-set s (trained-coding who b) b dm)
     (check-evaluation-width s (booster-num-feature b #:who who) dm)
     (check-scored-labels s b dm)
-    (check-known-bins who b dm))
+    (check-known-bins who b dm "evaluation set" name))
   (foreign:booster-eval-one-iter b iter evals))

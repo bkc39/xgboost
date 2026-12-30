@@ -57,7 +57,8 @@ there, as in Python:
   the process.}
  @item{A @racket["gblinear"] booster reads past the end of weights that are one for each
   query, so the model is wrong and differs from run to run.}
- @item{A prediction for a @racket[quantile-dmatrix] with other bins than the model's is wrong.}
+ @item{A prediction for a @racket[quantile-dmatrix] is wrong if a split of the model is inside
+  one of its bins.}
  @item{An evaluation set with fewer features than the model is scored as if they were
   missing.}
  @item{The metrics @tt{ams@"@"} and @racket["cox-nloglik"] read past the end of the labels
@@ -409,14 +410,19 @@ Creates a DMatrix that keeps the bin of each value, not the value. Training with
 method @racket["hist"], the default, then needs much less memory. On the CPU it gives the
 same model as a @racket[dmatrix]. The keywords are those of @racket[dmatrix], and three more.
 
-Each feature has up to @racket[max-bin] bins: those of @racket[ref], or else 256. Training
-needs the same number as its parameter @tt{max_bin}. @racket[nthread] is the number of
-threads that find the bins, by default all.
+A feature of numbers has up to @racket[max-bin] bins, by default as many as in @racket[ref],
+or else 256. Training needs the same number as its parameter @tt{max_bin}. A feature of
+categories has a bin for each category. @racket[nthread] is the number of threads that find the
+bins, by default all.
 
 Make evaluation data with the training matrix as @racket[ref]. That gives it the same bins,
-the feature names and types, and the categories; a category that no row of @racket[ref] has is
-an error. A value far above all those of @racket[ref] is put in the last bin, and its row may
-score otherwise than in a @racket[dmatrix].
+the feature names and types, and the categories: @racket[#:categorical] is an error together
+with @racket[ref]. A category that no row of @racket[ref] has is an error.
+
+The last bin of a feature ends at about twice the largest value in @racket[ref], or at 0.00001
+if that value is 0 or less. A larger value counts as one inside the last bin, so its row may
+score otherwise than in a @racket[dmatrix]. Rows of @racket[ref] with the weight 0 do not count
+for the largest value.
 
 @examples[#:eval ev #:label #f
 (define dtrain
@@ -435,9 +441,15 @@ the largest number below its upper edge.
 Weights shape the bins, so give them here: @racket[dmatrix-set-weight!] does not change the
 bins.
 
-Only a model that was trained on the same bins predicts correctly from this DMatrix. For
-another model, use the rows or a @racket[dmatrix]: one that is known to have other bins is an
-error, but a model that was loaded, or trained on a @racket[dmatrix], is not checked.
+A model can use this DMatrix to predict, evaluate or continue its training if each of its
+splits is between two bins. So it is for a model trained on the same bins, or with @racket["hist"]
+and the same @tt{max_bin} on a @racket[dmatrix] of the same rows and weights, also after it was
+saved and loaded. A split inside a bin is an error, even if no value of the data is near it: use
+a @racket[dmatrix], or make the bins with @racket[#:ref].
+
+The first use of a model with other bins than those it was trained on looks through its trees.
+In @racket[train], this happens in each round for an evaluation set with other bins than the
+training data, and for each one if the training data is a @racket[dmatrix].
 
 A quantile DMatrix cannot be sliced, saved or given to @racket[cv]. It does not train with
 the tree methods @racket["exact"] and @racket["approx"], the booster @tt{gblinear} or another
@@ -514,7 +526,8 @@ copied.
 @deftogether[(@defproc[(quantile-dmatrix? [v any/c]) boolean?]
               @defproc[(quantile-dmatrix-max-bin [dm quantile-dmatrix?])
                        (integer-in 2 2147483647)])]{
-Whether @racket[v] is a DMatrix of bins, and the largest number of bins of a feature.
+Whether @racket[v] is a DMatrix of bins, and the largest number of bins that a feature of
+numbers can have.
 }
 
 @subsection[#:tag "reference-polars"]{Polars Conversions}

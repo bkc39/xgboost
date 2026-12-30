@@ -91,7 +91,8 @@
 (define (matrix-for-model s b X ncol columns missing output
                           #:unseen-category unseen-category
                           #:validate-features? validate-features?
-                          #:margin margin)
+                          #:margin margin
+                          #:rounds rounds)
   (cond
     [(foreign:dmatrix? X)
      (define features (model-coding (subject-who s) b))
@@ -99,7 +100,7 @@
        (check-names s (model-names b) (matrix-names X))
        (check-categories s features b X))
      (check-features s b (foreign:dmatrix-cols X) #:narrower? (memq output '(value margin leaf)))
-     (check-known-bins (subject-who s) b X)
+     (check-known-bins (subject-who s) b X #:rounds rounds "DMatrix" X)
      X]
     [else
      (define data
@@ -133,7 +134,8 @@
                       b X ncol columns missing output
                       #:unseen-category unseen-category
                       #:validate-features? validate-features?
-                      #:margin margin))
+                      #:margin margin
+                      #:rounds iteration-range))
   (define-values (vector shape)
     (foreign:booster-predict b dm
                              #:who who

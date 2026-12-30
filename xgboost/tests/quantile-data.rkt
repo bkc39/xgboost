@@ -87,6 +87,7 @@
 (define every-output '(value margin leaf contribs approx-contribs interactions))
 
 (define (every-prediction model dm)
-  (define trees-of-vectors? (regexp-match? "\"multi_strategy\":\"multi_output_tree\"" (booster-config model)))
+  (define trees-of-vectors?
+    (regexp-match? "\"multi_strategy\":\"multi_output_tree\"" (booster-config model)))
   (for/list ([output (in-list (if trees-of-vectors? '(value margin leaf) every-output))])
     (predict model dm #:output output)))

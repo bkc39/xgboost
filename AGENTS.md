@@ -179,6 +179,10 @@ raco test xgboost/examples/test/24-cuda-regression.rkt xgboost/tests/gpu-estimat
   that XGBoost would leave its memory on, and gives the booster its trees back. It looks only
   when `process_type` is given: a later change of `num_class`, `num_target` or
   `num_parallel_tree` during an update is not seen.
+- `cpp/src/xgbcompat/booster/splits.cpp` - finds the first split of a model that is inside a
+  bin of a quantile DMatrix: one whose value is not among the cuts of the feature. The cuts of
+  a feature of numbers start with -infinity, those of categories do not. A split of a pruned,
+  deleted node does not count.
 - `cpp/src/xgbcompat/dmatrix/quantile.cpp` - makes a quantile DMatrix from rows, columns, CSR or
   CSC. XGBoost asks for its data several times, through the callbacks of
   `detail/batch_source.cpp`: no exception may leave them, so one is kept until XGBoost returns.
@@ -210,10 +214,12 @@ in sub-collection modules (target ≤ 500 lines/file).
   for the `xgb_*` functions that take JSON. Its `f32-column-table` holds the addresses of
   columns in memory that the collector updates, so columns are not copied, except a vector
   that is not a whole block of the collector's.
-  A quantile DMatrix has a token, `cuts`, which is `eq?` for matrices with the same bins; a
-  booster keeps that of the matrix it was trained on. XGBoost scores rows of other bins
-  without an error and wrongly: what predicts or evaluates must call `check-known-bins`
-  of `core/query-limits.rkt`, and what trains `check-quantile-use`.
+  XGBoost scores the rows of a quantile DMatrix wrongly, without an error, if a split of the
+  model is inside a bin: what predicts or evaluates must call `check-known-bins` of
+  `core/query-limits.rkt`, and what trains `check-quantile-use`. `foreign/booster/bins.rkt`
+  keeps, for each booster, the matrices that are known to be right, by their token `cuts`,
+  which is `eq?` for matrices with the same bins; only for another one does the shim compare
+  the splits with the bins. All that changes the trees must call `forget-bins!`.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost; the tables of the ranker and the forests change
@@ -226,7 +232,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
   `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
-  `booster/{core,kept-predictions,kept-outputs,output-widths,derived,predict,persist,inspect,slice-contract}`.
+  `booster/{core,bins,kept-predictions,kept-outputs,output-widths,derived,predict,persist,inspect,slice-contract}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster,os-thread}.rkt` (`define-ffi-definer`
   bindings). A buffer of one block goes to the shim as the vector itself, never
