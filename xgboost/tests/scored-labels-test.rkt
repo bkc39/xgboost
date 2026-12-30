@@ -170,6 +170,11 @@
                     (booster-boosted-rounds b)
                     (booster-config b))))
 
+  (define (calls-to-count-labels sets)
+    (native-calls (lambda ()
+                    (for ([set (in-list sets)])
+                      (foreign:dmatrix-get-float-info (cdr set) "label")))))
+
   (define (named-sets k n)
     (for/list ([i (in-range n)]) (cons (format "set ~a" i) (data k))))
 
@@ -184,10 +189,11 @@
       (define (calls-after change!)
         (change!)
         (calls-to-score b sets))
-      (check-equal? (- first-calls later-calls) (calls-to-read b))
+      (check-equal? first-calls (+ later-calls (calls-to-read b) (calls-to-count-labels sets)))
       (check-equal? (calls-after (lambda () (booster-update-one-iter! b 2 dtrain))) later-calls)
       (check-equal? (calls-after (lambda () (booster-set-param! b "eta" 0.1))) later-calls)
-      (check-equal? (calls-after (lambda () (booster-set-param! b "lambda" 2))) first-calls)))
+      (check-equal? (calls-after (lambda () (booster-set-param! b "lambda" 2)))
+                    (+ later-calls (calls-to-read b)))))
 
   (test-case "before the first round, which may change the outputs, it is read every time"
     (define b (train two #:rounds 0 #:params quiet))

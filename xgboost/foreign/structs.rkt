@@ -12,8 +12,9 @@
 ;; data:
 ;;   dmatrix:  cached row/col counts (avoids a C round-trip per query), how
 ;;             often its base margin was set, the categories of its columns
-;;             of text, as core/categories.rkt has them, and whether it was read
-;;             from a file, which may leave out the last features.
+;;             of text, as core/categories.rkt has them, whether it was read from a
+;;             file, which may leave out the last features, and a box of how many
+;;             labels it has, or of #f where that is not known.
 ;;   booster:  the list of DMatrix wrappers passed at creation time.  XGBoost
 ;;             stores those handles as weak references for prediction-cache
 ;;             invalidation, so they must outlive the booster — keeping them
@@ -66,6 +67,7 @@
 (struct dmatrix-impl (handle rows cols
                              [categories #:mutable]
                              from-file?
+                             [label-length #:mutable]
                              [margin-changes #:auto #:mutable])
   #:auto-value 0
   #:reflection-name 'dmatrix
@@ -88,7 +90,8 @@
                 (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-row/raw h))
                 (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-col/raw h))
                 '()
-                from-file?))
+                from-file?
+                (box #f)))
 
 (define (dmatrix-free! dm)
   (define h (dmatrix-handle dm))

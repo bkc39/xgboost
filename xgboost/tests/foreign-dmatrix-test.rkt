@@ -13,6 +13,7 @@
            "../foreign.rkt"
            (submod "../foreign.rkt" unsafe)
            (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces)
+           (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-label-length)
            ;; XGBoost lists the directory of a text file, which must not change meanwhile.
            (only-in "fixtures.rkt" call-with-temporary-directory put!))
 
@@ -340,6 +341,20 @@
     (check-equal? (f32vector-length got) 2)
     (check-= (f32vector-ref got 0) 0.25 1e-6)
     (check-= (f32vector-ref got 1) 0.75 1e-6)
+    (dmatrix-free! dm))
+
+  (test-case "dmatrix-label-length follows every way to set labels"
+    (define dm (dmatrix-create-from-mat (make-data) 2 3))
+    (check-equal? (dmatrix-label-length dm) 0)
+    (dmatrix-set-float-info! dm "label" (f32vector 1.0 2.0))
+    (check-equal? (dmatrix-label-length dm) 2)
+    (dmatrix-set-float-info! dm "weight" (f32vector 1.0 2.0))
+    (check-equal? (dmatrix-label-length dm) 2)
+    (with-array-interfaces ([labels-json (f32-array-interface (f32vector 1.0 2.0 3.0 4.0) '(2 2))])
+      (dmatrix-set-info-from-interface! dm "label" labels-json))
+    (check-equal? (dmatrix-label-length dm) 4)
+    (dmatrix-set-uint-info! dm "label" (u32vector 0 1))
+    (check-equal? (dmatrix-label-length dm) 2)
     (dmatrix-free! dm))
 
   (test-case "dmatrix-slice picks rows in given order"

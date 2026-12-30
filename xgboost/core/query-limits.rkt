@@ -5,7 +5,7 @@
 (require (only-in ffi/vector u32vector-length u32vector-ref)
          (only-in racket/match match-define)
          (only-in "../foreign.rkt" dmatrix-get-uint-info dmatrix-rows)
-         (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-float-info-length)
+         (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-float-info-length dmatrix-label-length)
          (only-in "booster.rkt"
                   booster-objective
                   booster-outputs
@@ -57,7 +57,7 @@
 
 ;; #f without labels, or without rows.
 (define (matrix-labels-per-row dm)
-  (define labels (dmatrix-float-info-length dm "label"))
+  (define labels (dmatrix-label-length dm))
   (define rows (dmatrix-rows dm))
   (and (positive? labels) (positive? rows) (quotient labels rows)))
 
