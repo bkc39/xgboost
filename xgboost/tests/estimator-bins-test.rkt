@@ -26,6 +26,9 @@
 
   (define on-values '((sparse_threshold . 0.2)))
 
+  ;; pkg-build fails a test that writes to stderr, as XGBoost does for deprecated parameters.
+  (define quiet '((verbosity . 0)))
+
   (define X (random-rows 300 #:seed 1))
   (define X-test (random-rows 300 #:seed 2))
   (define numbers (map row->label X))
@@ -60,7 +63,7 @@
                        #:missing [missing +nan.0])
     (xgb-regressor-fit rows y
                        #:n-estimators 12
-                       #:params params
+                       #:params (append quiet params)
                        #:sample-weight weights
                        #:eval-set evals
                        #:missing missing
@@ -101,7 +104,8 @@
                              ,on-values))])
       (define fitted (fit-numbers X numbers params))
       (define trained
-        (train (dmatrix X #:labels numbers) #:rounds 12 #:params (cons '(seed . 0) params)))
+        (train (dmatrix X #:labels numbers) #:rounds 12
+               #:params (append quiet '((seed . 0)) params)))
       (with-check-info (['params params])
         (check-equal? (map quantile-dmatrix? (matrices fitted)) '(#f))
         (check-equal? (outcome fitted) (outcome-of-booster trained)))))
