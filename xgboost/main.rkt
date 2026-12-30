@@ -48,12 +48,14 @@
          "core/global.rkt"
          "core/input-contracts.rkt"
          (only-in "core/input.rkt" dataframe-column->f32vector series->f32vector)
+         (only-in "core/model-contracts.rkt" tree-model/c)
          "core/persist.rkt"
          "core/predict.rkt"
          "core/prediction-contracts.rkt"
          "core/query-contracts.rkt"
          "core/train.rkt"
          "core/training-contracts.rkt"
+         (only-in "core/trees.rkt" trees->dataframe)
          (only-in "foreign/booster/slice-contract.rkt" booster-slice/c)
          "estimators.rkt")
 
@@ -306,6 +308,7 @@
          #:feature-names (or/c #f (listof string?))
          #:config (or/c #f string?))
         (hash/c symbol? any/c))]
+  [trees->dataframe (-> (tree-model/c 'trees->dataframe) dataframe?)]
   [inplace-predict
    (data-predictor/c 'inplace-predict data/c #:in-place? #t)]
   [inplace-predict-csr

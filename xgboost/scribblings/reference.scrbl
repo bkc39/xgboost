@@ -103,7 +103,10 @@ read the same data. The contracts of this chapter use these names, which
   @racketidfont{numbers/c} of all of them, row by row.}
  @item{@racketidfont{categorical/c}: @racket[#f]; or, for a table or DataFrame,
   @racket[#t] or a list whose elements are names of columns, or pairs of such a name
-  and the list of its categories: see @secref["reference-categories"].}]
+  and the list of its categories: see @secref["reference-categories"].}
+ @item{@racketidfont{model/c}: a trained booster, or the result of
+  @racket[xgb-regressor-fit], @racket[xgb-classifier-fit], @racket[xgb-ranker-fit] or
+  a random forest's fit.}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
@@ -1035,6 +1038,29 @@ Returns a hash with keys @racket['features], @racket['shape], and
 @racket['scores] describing per-feature importance. Pass
 @racket[#:importance-type] to choose @racket["weight"], @racket["gain"], or
 similar XGBoost importance modes.
+}
+
+@defproc[(trees->dataframe [model model/c]) dataframe?]{
+Returns the trees of @racket[model], a booster or the result of a fit, as a Polars DataFrame:
+a row for each node, with the columns of Python's @tt{trees_to_dataframe}, sorted by
+@tt{Tree}, @tt{Node} and @tt{Target}.
+
+@itemlist[
+ @item{@tt{Tree}, @tt{Target} and @tt{Node} are numbers from 0, and @tt{ID} is
+  @racket["tree-node"]. @tt{Target} is the output that the tree adds to. A leaf of a
+  @racket["multi_output_tree"] has a row for each output, and its splits have a null.}
+ @item{@tt{Feature} is the name of a feature, or @racket["Leaf"].}
+ @item{A row whose number is less than @tt{Split} goes to the node @tt{Yes}, others to
+  @tt{No}, and a missing value to @tt{Missing}. Both numbers are compared as 32-bit floats.}
+ @item{A split of categories has their codes in @tt{Category}, and goes to @tt{Yes} for these.
+  @racket[booster-categories] has the names, in the order of the codes.}
+ @item{A split of a boolean column has a null in @tt{Split}. @tt{No} is the branch of missing
+  values and @tt{Yes} the other one, whichever is true.}
+ @item{@tt{Gain} is the gain of a split, or the value of a leaf. With dropout, as in
+  @racket["dart"], a leaf's value is without the weight of its tree. @tt{Cover} is the sum
+  of the second derivatives of the node's rows.}]
+
+A linear model has no trees, and is an error.
 }
 
 @section{Prediction}
