@@ -37,6 +37,15 @@
   (define (three-classes [rounds 3])
     (fit "multi:softprob" '(num_class . 3) #:data classes #:rounds rounds))
   (define (two-classes) (fit "binary:logistic" #:data sides))
+  (define two-targets
+    (dmatrix X #:labels (for/list ([y (in-list numbers)]) (list y (- y)))))
+  (define (two-labels . params)
+    (apply fit "reg:squarederror" #:data two-targets params))
+  (define (one-tree)
+    (two-labels '(multi_strategy . "multi_output_tree")))
+
+  (define (reread model)
+    (model-bytes->booster (booster->model-bytes model)))
 
   (define (check-unchanged model change!)
     (define bytes (booster->model-bytes model))
@@ -158,7 +167,10 @@
                             (,three-classes "3 classes" "4 classes" num_class 4)
                             (,expectiles 3 "3 classes" num_class 3)
                             (,three-classes "3 classes" "3 classes of 3 labels" num_target 3)
-                            (,expectiles 3 2 num_target 2)))])
+                            (,expectiles 3 2 num_target 2)
+                            (,two-labels 2 3 num_target 3)
+                            (,two-labels 2 "3 classes" num_class 3)
+                            (,one-tree 2 3 num_target 3)))])
       (match-define (list make outputs new-outputs key value) entry)
       (with-check-info (['key key] ['value value])
         (check-kept 'booster-set-param! (make) outputs new-outputs (setting key value))))
@@ -171,6 +183,11 @@
       (check-kept 'booster-set-param! (make) outputs 2 (setting 'objective "reg:normal")))
     (check-kept 'train (expectiles) 3 2
                 (continuing '(objective . "reg:quantileerror") '(quantile_alpha 0.1 0.9)))
+    (for ([make (in-list (list two-labels one-tree))])
+      (check-kept 'train (make) 2 3
+                  (continuing #:data two-targets
+                              '(objective . "reg:quantileerror")
+                              '(quantile_alpha 0.1 0.5 0.9))))
     (check-kept 'train (squared) 1 3
                 (continuing '(objective . "reg:expectileerror") '(expectile_alpha 0.1 0.5 0.9)))
     (check-kept 'train (three-classes) "3 classes" 3
@@ -200,6 +217,10 @@
                             (,(squared) base_score 3)
                             (,(quantiles) base_score (1 2 3))
                             (,(squared) num_class 1)
+                            (,(two-labels) base_score (1 2))
+                            (,(two-labels) objective "reg:absoluteerror")
+                            (,(two-labels) num_target 2)
+                            (,(reread (one-tree)) multi_strategy "multi_output_tree")
                             (,(squared) expectile_alpha (0.1 0.9))
                             (,(quantiles) max_depth 3)))])
       (match-define (list model key value) entry)
@@ -220,9 +241,6 @@
     (booster-update-one-iter! untrained 0 classes)
     (check-equal? (length (car (predict untrained classes))) 3))
 
-  (define (reread model)
-    (model-bytes->booster (booster->model-bytes model)))
-
   (define counts
     (dmatrix X #:labels (for/list ([i (in-range (dmatrix-rows dm))]) (modulo i 5))))
   (define many-alphas
@@ -242,13 +260,15 @@
                                 (lambda () (fit "multi:softprob" #:data classes
                                                 '(num_class . 3)
                                                 '(multi_strategy . "multi_output_tree")))
+                                two-labels
+                                one-tree
                                 (lambda () (squared '(booster . "gblinear")))
                                 (lambda () (squared '(booster . "dart") '(rate_drop . 0.5)))
                                 (lambda () (squared '(num_parallel_tree . 3)))
                                 (lambda () (expectiles #:rounds 0))
                                 (lambda () (three-classes 0))))]
            [model (in-list (list (make) (reread (make))))]
-           [params (in-list '((("base_score" . "[1,2]"))
+           [params (in-list '((("base_score" . "[1,2,3,4]"))
                               (("base_score" . "inf"))
                               (("objective" . "reg:nothing"))
                               (("eval_metric" . "nothing"))

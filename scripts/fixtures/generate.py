@@ -76,6 +76,10 @@ def two_targets(x, rng):
     return np.stack([regression_label(x, rng), regression_label(x[:, ::-1], rng)], axis=1)
 
 
+def two_positive_targets(x, rng):
+    return np.round(np.exp(two_targets(x, rng) / 3), 3)
+
+
 TWO_TARGETS = {
     "objective": "reg:squarederror",
     "eval_metric": ["mae", "rmse"],
@@ -183,6 +187,18 @@ CASES = [
             "min_child_weight": 5.5,
         },
         label=positive_label,
+    ),
+    Case(
+        name="squaredlog1p-two-targets",
+        seed=0,
+        params={
+            "objective": "reg:squaredlog1perror",
+            "eval_metric": ["mae", "rmsle"],
+            "eta": 0.3,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+        },
+        label=two_positive_targets,
     ),
     Case(
         name="two-targets",

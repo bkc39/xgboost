@@ -802,7 +802,8 @@ parameter that does not fit a model with rounds is an error, here and in @racket
 @racket[#:from]:
 
 @itemlist[
- @item{another number of classes or alphas, though not other alphas of the same number;}
+ @item{another number of classes, labels or alphas, though not other alphas of the same
+       number;}
  @item{an objective with other outputs, such as @racket["reg:squarederror"] for a model of
        three classes or of @racket["reg:normal"];}
  @item{another kind of booster.}]

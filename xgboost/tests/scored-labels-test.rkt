@@ -149,6 +149,31 @@
                      (lambda ()
                        (cv one #:rounds 1 #:params (append alphas quiet) #:eval-metric metric)))))
 
+  (test-case "the outputs of reg:normal and of expectiles are not mixed up either"
+    (define one (data 1))
+    (for ([own-params (in-list '(((objective . "reg:normal"))
+                                 ((objective . "reg:expectileerror") (expectile_alpha 0.2 0.8))))]
+          [metric (in-list '("normal-nloglik" "expectile"))])
+      (define params (append own-params quiet))
+      (define (fit-one #:eval-metric [eval-metric #f])
+        (train one #:rounds 1 #:params params #:eval-metric eval-metric
+               #:evals (list (cons "same" one)) #:verbose-eval #f))
+      (define b (fit-one))
+      (check-equal? (~> (score b one) parse-eval-line hash-keys) (list (string-append "valid-" metric)))
+      (check-exn #rx"^booster-eval-one-iter: " (lambda () (score b two)))
+      (for ([mixing (in-list '("mphe" "ams@0.5" "cox-nloglik"))])
+        (define later (model-bytes->booster (booster->model-bytes b)))
+        (check-pred string? (score later one))
+        (booster-set-param! later "eval_metric" mixing)
+        (refused read booster-eval-one-iter ((mixed-up-problem "evals" mixing)) (score later one))
+        (refused read train ((mixed-up-problem "#:evals" mixing)) (fit-one #:eval-metric mixing))
+        (refused read xgb-regressor-fit ((mixed-up-problem "#:eval-set" mixing))
+                 (xgb-regressor-fit rows (flatten (labels-of 1))
+                                    #:n-estimators 1
+                                    #:params params
+                                    #:eval-metric mixing
+                                    #:eval-set (list (cons rows (flatten (labels-of 1)))))))))
+
   (test-case "the default metric of reg:pseudohubererror needs a label for each output"
     (define b (fit #:params '((objective . "reg:pseudohubererror"))))
     (for ([model (in-list (list b (model-bytes->booster (booster->model-bytes b))))])
@@ -194,6 +219,30 @@
       (check-equal? (calls-after (lambda () (booster-set-param! b "eta" 0.1))) later-calls)
       (check-equal? (calls-after (lambda () (booster-set-param! b "lambda" 2)))
                     (+ later-calls (calls-to-read b)))))
+
+  (test-case "a change that is refused on a copy leaves what was read, and one that is made does not"
+    (for ([params (in-list '(() ((multi_strategy . "multi_output_tree"))))])
+      (define b (train two #:rounds 2 #:params (append params quiet) #:eval-metric "rmse"))
+      (score b two)
+      (define later-calls (calls-to-score b two-again))
+      (define config (booster-config b))
+      (define changes
+        (list (lambda (metric)
+                (booster-set-param! b "eval_metric" metric))
+              (lambda (metric)
+                (booster-set-config!
+                 b
+                 (string-replace config "\"rmse\"" (format "\"~a\"" metric))))))
+      (for ([change! (in-list changes)])
+        (check-exn #rx"FFI call failed" (lambda () (change! "nothing")))
+        (check-equal? (calls-to-score b two-again) later-calls)
+        (change! "rmse")
+        (check-equal? (calls-to-score b two-again) (+ later-calls (calls-to-read b))))
+      (check-exn #rx"another number of outputs" (lambda () (booster-set-param! b "num_target" 3)))
+      (check-equal? (calls-to-score b two-again) later-calls)
+      (booster-set-param! b "eval_metric" "cox-nloglik")
+      (refused read booster-eval-one-iter ((one-label-problem "evals" "cox-nloglik"))
+               (score b two))))
 
   (test-case "before the first round, which may change the outputs, it is read every time"
     (define b (train two #:rounds 0 #:params quiet))

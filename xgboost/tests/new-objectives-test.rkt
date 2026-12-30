@@ -31,8 +31,8 @@
     (for ([a (in-list actual)] [e (in-list expected)])
       (check-= a e (* tolerance (max 1 (abs e))))))
 
-  (define (shape-of model)
-    (predictions-shape (predict model dm #:as 'predictions)))
+  (define (shape-of model [data dm])
+    (predictions-shape (predict model data #:as 'predictions)))
 
   (test-case "expectiles have an output for each alpha, reg:normal two, the squared log error one"
     (define n (dmatrix-rows dm))
@@ -47,6 +47,19 @@
                       (xgb-regressor-predict '((0 0 0) (1 1 1)))
                       (map length _))
                   '(2 2)))
+
+  (define two-targets
+    (dmatrix X #:labels (for/list ([y (in-list numbers)]) (list y (* 2 y)))))
+
+  (test-case "the squared log error takes several labels for each row, the others one"
+    (define both (fit "reg:squaredlog1perror" #:data two-targets))
+    (check-equal? (shape-of both two-targets) (list (dmatrix-rows two-targets) 2))
+    (check-equal? (map first (predict both two-targets)) (predict squared-log dm))
+    (check-exn #rx"^train: .*requires a single response column"
+               (lambda () (fit "reg:normal" #:data two-targets)))
+    (check-exn #rx"^train: .*not yet supported by the expectile loss"
+               (lambda ()
+                 (fit "reg:expectileerror" '(expectile_alpha . (0.1 0.9)) #:data two-targets))))
 
   (test-case "the values of reg:normal are its margins"
     (check-equal? (predict normal dm) (predict normal dm #:output 'margin)))
