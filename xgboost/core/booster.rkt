@@ -8,12 +8,13 @@
          (only-in racket/dict in-dict)
          (only-in racket/match match match-define)
          (only-in racket/math infinite? nan?)
-         (only-in racket/string string-replace)
+         (only-in racket/string string-join string-replace)
          (only-in threading ~>)
          (prefix-in foreign:
                     (except-in "../foreign.rkt"
                                booster-boosted-rounds
                                booster-feature-score
+                               booster-load-json-config!
                                booster-num-feature
                                booster-save-json-config
                                booster-set-param!
@@ -29,7 +30,8 @@
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-feature-score))
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
          (prefix-in foreign:
-                    (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config)))
+                    (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config))
+         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!)))
 
 (provide booster-num-feature
          booster-boosted-rounds
@@ -96,15 +98,23 @@
     [(symbol? v) (symbol->string v)]
     [(keyword? v) (keyword->string v)]
     [(boolean? v) (if v "true" "false")]
-    [(exact-integer? v) (number->string v)]
-    [(real? v)
-     (define x (real->double-flonum v))
-     (if (infinite? x) (infinity->string x) (number->string x))]
+    [(int64? v) (number->string v)]
+    [(real? v) (real->param-string (real->double-flonum v))]
+    [(and (list? v) (andmap real? v))
+     (string-join (map param-value->string v) "," #:before-first "(" #:after-last ")")]
     [else (format "~a" v)]))
 
-;; As Python and C++ print them.
-(define (infinity->string x)
-  (if (positive? x) "inf" "-inf"))
+;; XGBoost misreads the digits of a larger one, but not a float.
+(define (int64? v)
+  (and (exact-integer? v) (<= (- (expt 2 63)) v (sub1 (expt 2 63)))))
+
+;; XGBoost reads some parameters as JSON, where these are its names for what JSON does not
+;; have, and takes "-inf" for a number.
+(define (real->param-string x)
+  (cond
+    [(nan? x) "NaN"]
+    [(infinite? x) (if (positive? x) "Infinity" "-Infinity")]
+    [else (number->string x)]))
 
 (define (booster-set-param! b key value #:who [who 'booster-set-param!])
   (foreign:booster-set-param! b
@@ -168,7 +178,7 @@
 (define (score->string score finite->string)
   (cond
     [(nan? score) "nan"]
-    [(infinite? score) (infinity->string score)]
+    [(infinite? score) (if (positive? score) "inf" "-inf")]
     [else (finite->string score)]))
 
 (define (booster-set-feature-names! b names)
@@ -251,7 +261,7 @@
     [_ #f]))
 
 (define (booster-set-config! b cfg)
-  (foreign:booster-load-json-config! b cfg))
+  (foreign:booster-load-json-config! b cfg #:who 'booster-set-config!))
 
 (define (booster-dump b
                      #:format [fmt "text"]

@@ -286,7 +286,7 @@
     (refused contract train (in-params "(eta 0.1) is a list; write (eta . 0.1)")
              (train dm #:params '((eta 0.1))))
     (refused contract train (in-params "is not a name paired with")
-             (train dm #:params '((monotone_constraints . (1 0)))))
+             (train dm #:params '((expectile_alpha . (0.1 high)))))
     (refused contract train (in-params "is not a name paired with") (train dm #:params '((1 . 2))))
     (refused contract train (in-params "is not a name paired with") (train dm #:params '(eta 0.1)))
     (refused contract train (in-params "(eta 0.1) is a list; write (eta . 0.1)")

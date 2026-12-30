@@ -119,7 +119,23 @@
        (check-equal? (ev '(predictions-shape all)) '(178 3))
        (for ([halves (in-list (ev 'both-halves))]
              [whole (in-list (ev '(predict alcohol X)))])
-         (check-= halves whole 1e-5)))))
+         (check-= halves whole 1e-5))
+       (check-= (ev 'inside) 105 2)
+       (check-equal? (ev '(length ranges)) 111)
+       (define (share-inside rounds depth)
+         (ev `(let ([model (train (dmatrix-slice patients training-rows)
+                                  #:objective "reg:normal"
+                                  #:rounds ,rounds
+                                  #:max-depth ,depth
+                                  #:eta 0.1)])
+                (/ (for/sum ([row (in-list (predict model test))]
+                             [response (in-list (dmatrix-label test))])
+                     (define half (* 1.96 (exp (/ (second row) 2))))
+                     (if (<= (abs (- response (first row))) half) 1 0))
+                   111.0))))
+       (check-= (share-inside 50 2) 0.95 0.02)
+       (check-= (share-inside 100 3) 0.88 0.02)
+       (check-true (ev '(for/and ([row (in-list (predict expectiles test))]) (apply < row)))))))
 
   (test-case "Models"
     (call-with-chapter

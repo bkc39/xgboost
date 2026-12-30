@@ -240,7 +240,7 @@
   ;; For each hyperparameter, values just outside its bounds, and those at its bounds.
   (define bounds
     `((n-estimators (0 1.0 -1) (1))
-      (learning-rate (-1e-9 "0.1" +nan.0 -inf.0) (0 1))
+      (learning-rate (-1e-9 "0.1" +nan.0 -inf.0 +inf.0) (0 1))
       (max-depth (-1 2.5) (0 2))
       (min-child-weight (-1e-9 +nan.0) (0 +inf.0))
       (gamma (-1e-9 +nan.0) (0 +inf.0))
@@ -249,7 +249,7 @@
       (colsample-bynode (-1e-9 1.000001 +nan.0) (1 0.5))
       (reg-alpha (-1e-9 +nan.0) (0))
       (reg-lambda (-1e-9 +nan.0) (0 +inf.0))
-      (scale-pos-weight (-1e-9 +nan.0) (0))
+      (scale-pos-weight (-1e-9 +nan.0 +inf.0) (0))
       (n-jobs (-2 1.0) (-1 0 1))
       (random-state (-1 2147483648 #f) (0 2147483647))
       (tree-method ("gpu_hist" "histogram" 1) ("auto" hist "approx" exact))
@@ -270,7 +270,12 @@
                          (keyword-apply xgb-classifier-fit (list keyword) (list value)
                                         (list rows words))))
         (check-refused 'contract 'xgb-classifier-params
-                       (list "the #:params argument of" (format "~a: expected " key))
+                       (list "the #:params argument of"
+                             (case value
+                               [(+nan.0) (format "(~a . +nan.0): a parameter cannot be NaN" key)]
+                               [(+inf.0 -inf.0)
+                                (format "(~a . ~a): this parameter cannot be infinite" key value)]
+                               [else (format "~a: expected " key)]))
                        (lambda () (xgb-classifier-params #:params (list (cons key value))))))
       (for ([value (in-list inside)])
         (define params (dict-set '((n-estimators . 1) (verbosity . 0)) key value))

@@ -41,7 +41,7 @@ everything else in this reference.
                             [#:verbose-eval verbose-eval (or/c boolean? exact-positive-integer?) #t]
                             [#:n-estimators n-estimators exact-positive-integer? 100]
                             [#:objective objective (or/c string? symbol?) "reg:squarederror"]
-                            [#:learning-rate learning-rate (or/c #f (>=/c 0)) #f]
+                            [#:learning-rate learning-rate (or/c #f (and/c (>=/c 0) rational?)) #f]
                             [#:max-depth max-depth (or/c #f exact-nonnegative-integer?) #f]
                             [#:min-child-weight min-child-weight (or/c #f (>=/c 0)) #f]
                             [#:gamma gamma (or/c #f (>=/c 0)) #f]
@@ -97,7 +97,7 @@ A hyperparameter that is @racket[#f] has XGBoost's default. @racket[device] is
 function has for it, with hyphens or underscores. A keyword wins over it, and it wins over
 the default of a keyword. A parameter that is there twice is an error, also by two names,
 such as @tt{eta} and @tt{learning_rate}. So is another argument of the fit, or of
-Python's classes, such as @tt{missing}.
+Python's classes, such as @tt{missing}. Its values are those of @racket[train].
 
 @racket[multi-strategy] is for several outputs: one tree for each, which is the default, or
 trees that give all of them. The second needs the @racket[tree-method] @racket["hist"] or
@@ -105,7 +105,10 @@ trees that give all of them. The second needs the @racket[tree-method] @racket["
 as @racket["reg:quantileerror"], and XGBoost refuses more.
 
 @racketblock[
-(xgb-regressor-fit X y #:max-depth 3 #:params '((max_leaves . 8) (grow_policy . "lossguide")))]}
+(xgb-regressor-fit X y #:max-depth 3 #:params '((max_leaves . 8) (grow_policy . "lossguide")))
+(xgb-regressor-fit X y
+                   #:objective "reg:expectileerror"
+                   #:params '((expectile_alpha 0.1 0.5 0.9)))]}
 
 @defproc[(xgb-classifier-fit [X data/c]
                              [y (or/c sequence? string? symbol? dataset-table? dataframe?)]
@@ -128,7 +131,7 @@ as @racket["reg:quantileerror"], and XGBoost refuses more.
                                                       #f]
                              [#:verbose-eval verbose-eval (or/c boolean? exact-positive-integer?) #t]
                              [#:n-estimators n-estimators exact-positive-integer? 100]
-                             [#:learning-rate learning-rate (or/c #f (>=/c 0)) #f]
+                             [#:learning-rate learning-rate (or/c #f (and/c (>=/c 0) rational?)) #f]
                              [#:max-depth max-depth (or/c #f exact-nonnegative-integer?) #f]
                              [#:min-child-weight min-child-weight (or/c #f (>=/c 0)) #f]
                              [#:gamma gamma (or/c #f (>=/c 0)) #f]
@@ -137,7 +140,7 @@ as @racket["reg:quantileerror"], and XGBoost refuses more.
                              [#:colsample-bynode colsample-bynode (or/c #f (real-in 0 1)) #f]
                              [#:reg-alpha reg-alpha (or/c #f (>=/c 0)) #f]
                              [#:reg-lambda reg-lambda (or/c #f (>=/c 0)) #f]
-                             [#:scale-pos-weight scale-pos-weight (or/c #f (>=/c 0)) #f]
+                             [#:scale-pos-weight scale-pos-weight (or/c #f (and/c (>=/c 0) rational?)) #f]
                              [#:tree-method tree-method
                                             (or/c #f "auto" "hist" "approx" "exact"
                                                   'auto 'hist 'approx 'exact)
@@ -213,7 +216,7 @@ has several labels per row.}
                                       (or/c "rank:ndcg" "rank:map" "rank:pairwise"
                                             'rank:ndcg 'rank:map 'rank:pairwise)
                                       "rank:ndcg"]
-                         [#:learning-rate learning-rate (or/c #f (>=/c 0)) #f]
+                         [#:learning-rate learning-rate (or/c #f (and/c (>=/c 0) rational?)) #f]
                          [#:max-depth max-depth (or/c #f exact-nonnegative-integer?) #f]
                          [#:min-child-weight min-child-weight (or/c #f (>=/c 0)) #f]
                          [#:gamma gamma (or/c #f (>=/c 0)) #f]
@@ -284,7 +287,7 @@ boosters @tt{gblinear} and @tt{dart}, and warns when one is set. A tree booster 
                                                #t]
                                [#:n-estimators n-estimators exact-positive-integer? 100]
                                [#:objective objective (or/c string? symbol?) "reg:squarederror"]
-                               [#:learning-rate learning-rate (or/c #f (>=/c 0)) 1.0]
+                               [#:learning-rate learning-rate (or/c #f (and/c (>=/c 0) rational?)) 1.0]
                                [#:max-depth max-depth (or/c #f exact-nonnegative-integer?) #f]
                                [#:min-child-weight min-child-weight (or/c #f (>=/c 0)) #f]
                                [#:gamma gamma (or/c #f (>=/c 0)) #f]
@@ -327,7 +330,7 @@ boosters @tt{gblinear} and @tt{dart}, and warns when one is set. A tree booster 
                                                 (or/c boolean? exact-positive-integer?)
                                                 #t]
                                 [#:n-estimators n-estimators exact-positive-integer? 100]
-                                [#:learning-rate learning-rate (or/c #f (>=/c 0)) 1.0]
+                                [#:learning-rate learning-rate (or/c #f (and/c (>=/c 0) rational?)) 1.0]
                                 [#:max-depth max-depth (or/c #f exact-nonnegative-integer?) #f]
                                 [#:min-child-weight min-child-weight (or/c #f (>=/c 0)) #f]
                                 [#:gamma gamma (or/c #f (>=/c 0)) #f]
@@ -336,7 +339,7 @@ boosters @tt{gblinear} and @tt{dart}, and warns when one is set. A tree booster 
                                 [#:colsample-bynode colsample-bynode (or/c #f (real-in 0 1)) 0.8]
                                 [#:reg-alpha reg-alpha (or/c #f (>=/c 0)) #f]
                                 [#:reg-lambda reg-lambda (or/c #f (>=/c 0)) 1e-5]
-                                [#:scale-pos-weight scale-pos-weight (or/c #f (>=/c 0)) #f]
+                                [#:scale-pos-weight scale-pos-weight (or/c #f (and/c (>=/c 0) rational?)) #f]
                                 [#:tree-method tree-method
                                                (or/c #f "auto" "hist" "approx" "exact"
                                                      'auto 'hist 'approx 'exact)

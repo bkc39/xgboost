@@ -323,7 +323,7 @@
                   (lambda () (booster-set-params! b '(("max_depth" . "2") ("xgbcompat_unused" . "1")))))))
     (xgboost-set-global-config! (jsexpr->string #hasheq((verbosity . 1))))
     (check-true (> raised-lines 1))
-    (check-regexp-match #rx"\"max_depth\":\"2\"" (booster-save-json-config b)))
+    (check-false (regexp-match? #rx"\"max_depth\":\"2\"" (booster-save-json-config b))))
 
   (test-case "a line logged during an rc=0 call is delivered before it returns"
     (define-values (b _dm) (make-regression-booster))

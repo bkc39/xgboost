@@ -47,6 +47,11 @@ In bytes from @racket[booster->bytes] only the model is read: give the parameter
  @item{The boosters @tt{gblinear} and @tt{dart} and the text files of @racket[uri->dmatrix]
        are deprecated, and XGBoost warns of them on the standard error port. For @tt{dart},
        set @tt{rate_drop} without @tt{booster}.}
+ @item{There are three more objectives for numbers: @racket["reg:expectileerror"],
+       @racket["reg:normal"], for the mean and the logarithm of the variance, and
+       @racket["reg:squaredlog1perror"]. @racket[train] in the reference has a table of them.}
+ @item{A parameter may be a list of two or more numbers, as in
+       @racket[(expectile_alpha 0.1 0.9)].}
  @item{Two objectives are deprecated too. Use @racket["reg:squaredlog1perror"] instead of
        @racket["reg:squaredlogerror"], and @racket["binary:logistic"] with
        @racket[#:output 'margin] instead of @racket["binary:logitraw"].}]
@@ -66,9 +71,16 @@ These calls raise an exception now:
  @item{@racket[booster-set-feature-types!] with a type that XGBoost does not have, and
        @racket[booster-dump] with a name that has a NUL;}
  @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: give
-       both to @racket[train], or set @tt{num_class} or @tt{quantile_alpha} first on a new
-       @racket[(booster)];}
- @item{another number of outputs after the first round;}
+       both to @racket[train], or set @tt{num_class} first on a new @racket[(booster)];}
+ @item{@racket[booster-set-param!] with a value that @racket[#:params] does not take, such as
+       a vector or a list of one number;}
+ @item{@racket[booster-set-param!], @racket[booster-set-config!] or @racket[#:from] with
+       parameters that give a model with rounds another number of outputs, such as another
+       @tt{num_class}, or another number of numbers in @tt{quantile_alpha};}
+ @item{@racket[booster-set-config!] with the configuration of another objective than the
+       model's;}
+ @item{an infinite parameter, such as @racket['(eta . +inf.0)], unless it is @tt{gamma},
+       @tt{lambda}, @tt{alpha} or @tt{min_child_weight};}
  @item{an evaluation set with another number of labels for each row than the training data;}
  @item{the metric @tt{ams@"@"} or @racket["cox-nloglik"] with several labels for each row;}
  @item{the metric @tt{ams@"@"}, @racket["cox-nloglik"] or @racket["mphe"] with one label for

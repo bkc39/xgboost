@@ -119,7 +119,11 @@ read the same data. The contracts of this chapter use these names, which
   @racketidfont{numbers/c} of all of them, row by row.}
  @item{@racketidfont{categorical/c}: @racket[#f]; or, for a table or DataFrame,
   @racket[#t] or a list whose elements are names of columns, or pairs of such a name
-  and the list of its categories: see @secref["reference-categories"].}]
+  and the list of its categories: see @secref["reference-categories"].}
+ @item{@racketidfont{param-value/c}: the value of a parameter of XGBoost: a string,
+  symbol, keyword, boolean, real number except NaN, or list of two or more real numbers.
+  A number must have a finite float. Only @tt{gamma}, @tt{lambda}, @tt{alpha} and
+  @tt{min_child_weight}, by any of their names, can be @racket[+inf.0].}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
@@ -522,7 +526,7 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
                 [#:objective-fn objective-fn
                                 (or/c #f (-> f32vector? dmatrix? (values numbers/c numbers/c)))
                                 #f]
-                [#:eta eta (or/c #f any/c) #f]
+                [#:eta eta (or/c #f param-value/c) #f]
                 [#:max-depth max-depth (or/c #f any/c) #f]
                 [#:num-class num-class (or/c #f any/c) #f]
                 [#:eval-metric eval-metric
@@ -565,16 +569,50 @@ and @racket["mphe"] a label for each output.
 
 @racket[params] is a hash, or an association list, where a parameter may be
 repeated. A name is a string, symbol or keyword; the last two have underscores for
-hyphens. A value is a string, symbol, keyword, real number or boolean; write a
-parameter that is a list as XGBoost's string.
+hyphens. A value is a @racketidfont{param-value/c}. A list of numbers is for
+@tt{expectile_alpha}, @tt{quantile_alpha}, @tt{base_score} and @tt{monotone_constraints}:
+@racket['(expectile_alpha 0.1 0.9)] is @racket[(cons 'expectile_alpha '(0.1 0.9))]. Write
+any other list as XGBoost's string.
 
 @racketblock[
 (train dtrain
        #:params '((eta . 0.1)
                   (eval_metric . "rmse")
                   (eval_metric . "mae")
-                  (monotone_constraints . "(1,0,-1)")
-                  (interaction_constraints . "[[0,1],[2]]")))]
+                  (monotone_constraints 1 0 -1)
+                  (interaction_constraints . "[[0,1],[2]]")))
+(train dtrain
+       #:objective "reg:expectileerror"
+       #:params '((expectile_alpha 0.1 0.5 0.9)))]
+
+Some objectives give each row several numbers, or have a metric of their own, which early
+stopping minimizes:
+
+@tabular[#:style 'boxed
+         #:column-properties '(left left left left)
+         #:row-properties '(bottom-border ())
+(list
+ (list "Objective" "Parameter" "Value for each row" "Metric")
+ (list @racket["reg:quantileerror"]
+       @elem{@tt{quantile_alpha}, required, increasing, in [0, 1]}
+       "a quantile for each"
+       @tt{quantile})
+ (list @racket["reg:expectileerror"]
+       @elem{@tt{expectile_alpha}, required, increasing, in [0, 1]; if @tt{base_score} is a
+             list, increasing too, or XGBoost replaces the later ones}
+       @elem{an expectile for each, never crossing; @racket['margin] is before that step}
+       @tt{expectile})
+ (list @racket["reg:normal"]
+       "none"
+       "the mean and the logarithm of the variance"
+       @tt{normal-nloglik})
+ (list @racket["reg:squaredlog1perror"]
+       "none; labels > -1"
+       "one number for each label"
+       @tt{rmsle}))]
+
+The first three take one label for each row. A string of several alphas needs its brackets:
+@racket["0.1,0.5"] trains one output for the first, as in Python.
 
 Keyword conveniences such as @racket[#:objective] and @racket[#:max-depth] are
 merged after @racket[params], so they override entries with the same XGBoost
@@ -749,12 +787,26 @@ after it. The range must be of rounds that the model has. The result is independ
 evaluation history.
 }
 
-@defproc[(booster-set-param! [booster booster?] [key any/c] [value any/c])
+@defproc[(booster-set-param! [booster booster?]
+                             [key any/c]
+                             [value param-value/c])
          void?]{
 Sets a single XGBoost parameter. Keys and values are coerced through the
 same rules as @racket[train]'s @racket[#:params]. XGBoost checks each parameter when it is
-set: set @tt{num_class} before an objective for classes, and @tt{quantile_alpha} before
-@racket["reg:quantileerror"]. The number of outputs cannot change after the first round.
+set: set @tt{num_class} before an objective for classes. Give
+@racket["reg:quantileerror"] and @racket["reg:expectileerror"] to @racket[train], with their
+alphas: XGBoost forgets the alphas that are set before the objective.
+
+After an error the model is as it was: it predicts the same and saves as the same bytes. A
+parameter that does not fit a model with rounds is an error, here and in @racket[train] with
+@racket[#:from]:
+
+@itemlist[
+ @item{another number of classes, labels or alphas, though not other alphas of the same
+       number;}
+ @item{an objective with other outputs, such as @racket["reg:squarederror"] for a model of
+       three classes or of @racket["reg:normal"];}
+ @item{another kind of booster.}]
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]
@@ -809,7 +861,7 @@ rows. A round that is refused for the gradient gives a new booster no first scor
                                           (non-empty-listof (cons/c string? real?)))))
                           #f]
              [#:callbacks callbacks (listof training-callback?) '()]
-             [#:eta eta (or/c #f any/c) #f]
+             [#:eta eta (or/c #f param-value/c) #f]
              [#:max-depth max-depth (or/c #f any/c) #f]
              [#:num-class num-class (or/c #f any/c) #f]
              [#:eval-metric eval-metric
@@ -1055,7 +1107,9 @@ XGBoost's wire format; treat it as opaque.
 }
 
 @defproc[(booster-set-config! [booster booster?] [config string?]) void?]{
-Loads a JSON configuration produced by @racket[booster-config].
+Loads a JSON configuration produced by @racket[booster-config]. For a model that
+has trained or was loaded, one of another objective or another number of outputs is an error.
+After an error the model is as it was.
 }
 
 @defproc[(booster-dump [booster booster?]
@@ -1127,8 +1181,8 @@ their shape.
 (predictions-shape (predict model X #:as 'predictions #:output 'contribs))]
 
 The shape is that of the array Python returns, for @math{n} rows, @math{F}
-features, @math{T} trees and @math{K} outputs, which are the classes, labels or
-quantiles of the model:
+features, @math{T} trees and @math{K} outputs, which are the classes, labels, quantiles or
+expectiles of the model, or the mean and the logarithm of the variance:
 
 @tabular[#:style 'boxed #:column-properties '(left left left) #:row-properties '(bottom-border ())
 (list

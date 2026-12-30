@@ -54,6 +54,10 @@ def regression_label(x, rng):
     return np.round(signal + rng.normal(0, 0.5, len(x)), 3)
 
 
+def positive_label(x, rng):
+    return np.round(np.exp(regression_label(x, rng) / 3), 3)
+
+
 def binary_label(x, rng):
     signal = 1.5 * x[:, 0] - x[:, 1] * x[:, 2]
     return (signal + rng.normal(0, 1.0, len(x)) > 0.4).astype(int)
@@ -70,6 +74,10 @@ def two_labels(x, rng):
 
 def two_targets(x, rng):
     return np.stack([regression_label(x, rng), regression_label(x[:, ::-1], rng)], axis=1)
+
+
+def two_positive_targets(x, rng):
+    return np.round(np.exp(two_targets(x, rng) / 3), 3)
 
 
 TWO_TARGETS = {
@@ -145,6 +153,54 @@ CASES = [
         label=class_label,
     ),
     Case(
+        name="expectiles",
+        seed=0,
+        params={
+            "objective": "reg:expectileerror",
+            "expectile_alpha": "[0.1, 0.5, 0.9]",
+            "eta": 0.3,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+        },
+        label=regression_label,
+        weighted=True,
+    ),
+    Case(
+        name="normal",
+        seed=0,
+        params={
+            "objective": "reg:normal",
+            "eta": 0.3,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+        },
+        label=regression_label,
+    ),
+    Case(
+        name="squaredlog1p",
+        seed=0,
+        params={
+            "objective": "reg:squaredlog1perror",
+            "eval_metric": ["mae", "rmsle"],
+            "eta": 0.3,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+        },
+        label=positive_label,
+    ),
+    Case(
+        name="squaredlog1p-two-targets",
+        seed=0,
+        params={
+            "objective": "reg:squaredlog1perror",
+            "eval_metric": ["mae", "rmsle"],
+            "eta": 0.3,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+        },
+        label=two_positive_targets,
+    ),
+    Case(
         name="two-targets",
         seed=5,
         params=TWO_TARGETS,
@@ -214,6 +270,13 @@ PREDICTION_CASES = [
         {"objective": "reg:quantileerror", "quantile_alpha": "[0.25, 0.75]"},
         weighted=True,
     ),
+    PredictionCase(
+        "expectiles",
+        {"objective": "reg:expectileerror", "expectile_alpha": "[0.25, 0.75]"},
+        weighted=True,
+    ),
+    PredictionCase("normal", {"objective": "reg:normal"}),
+    PredictionCase("squaredlog1p", {"objective": "reg:squaredlog1perror"}, positive_label),
     # At this rate every tree is dropped, whatever the platform's random numbers are.
     PredictionCase("dart", {**SQUARED_ERROR, "booster": "dart", "rate_drop": 1}),
     PredictionCase("forest", {**SQUARED_ERROR, "num_parallel_tree": 4}),
@@ -289,6 +352,9 @@ STOPPING = [
     ("my-auc", None, 1, 0, [0.5, 0.75, 0.625]),
     ("ams@0.15", None, 1, 0, [0.5, 0.75, 0.625]),
     ("interval-regression-accuracy", None, 1, 0, [0.5, 0.75, 0.625]),
+    ("expectile", None, 1, 0, [0.75, 0.5, 0.625]),
+    ("normal-nloglik", None, 1, 0, [0.75, 0.5, 0.625]),
+    ("rmsle", None, 1, 0, [0.75, 0.5, 0.625]),
 ]
 
 
@@ -1080,6 +1146,30 @@ ESTIMATOR_CASES = [
             "min_child_weight": 5.5,
             "booster": "dart",
             "rate_drop": 1,
+        },
+        label=regression_label,
+    ),
+    EstimatorCase(
+        name="regressor-expectiles",
+        estimator=xgb.XGBRegressor,
+        params={
+            "objective": "reg:expectileerror",
+            "expectile_alpha": "[0.1, 0.5, 0.9]",
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+        },
+        label=regression_label,
+        weighted=True,
+    ),
+    EstimatorCase(
+        name="regressor-normal",
+        estimator=xgb.XGBRegressor,
+        params={
+            "objective": "reg:normal",
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
         },
         label=regression_label,
     ),

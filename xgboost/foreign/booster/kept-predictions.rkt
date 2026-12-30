@@ -33,9 +33,12 @@
                   learn-output-width!))
 
 (provide change-params!
+         count-version!
          create-booster
          follow-margin!
+         has-model?
          replace-model!
+         rounds?
          train!
          train-with-gradients!
          use-predictions!)
@@ -231,6 +234,11 @@
 (define (initialized? b)
   (define-values (status features) (xgb-booster-num-feature/raw b))
   (not (and (eqv? status xgb-ok) (zero? features))))
+
+;; `initialized?` sets the parameters up, and XGBoost no longer refuses an objective that it
+;; does not know after that, so a booster without a model is not asked.
+(define (has-model? b)
+  (and (positive? (booster-impl-version b)) (initialized? b)))
 
 ;; These too return the status of `raw`.
 (define (replace-model! b raw)

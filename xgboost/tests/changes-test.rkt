@@ -168,12 +168,19 @@
       [(model-bytes->booster (subbytes (booster->model-bytes model) 0 100)) #rx"damaged or cut off"]
       [(booster-set-param! (train data #:rounds 0) 'objective "multi:softprob") #rx"num_class"]
       [(booster-set-param! (train data #:rounds 0) 'objective "reg:quantileerror") #rx"quantile_alpha"]
-      [(booster-update-one-iter! (let ([two (train data)])
-                                   (booster-set-param! two 'num_class 2)
-                                   two)
-                                 1
-                                 data)
-       #rx"does not match"]
+      [(booster-set-param! model 'expectile_alpha #(0.1 0.9)) #rx"param-value/c"]
+      [(booster-set-param! model 'expectile_alpha '(0.5)) #rx"param-value/c"]
+      [(booster-set-param! model 'num_class 2) #rx"another number of outputs"]
+      [(booster-set-config! model (booster-config (train data #:objective "reg:normal")))
+       #rx"another objective than the model"]
+      [(booster-set-param! model 'eta +inf.0) #rx"param-value/c"]
+      [(xgb-regressor-fit rows '(1.0 2.0) #:learning-rate +inf.0) #rx"contract violation"]
+      [(train data
+              #:from (train data
+                            #:objective "reg:quantileerror"
+                            #:params '((quantile_alpha 0.1 0.9)))
+              #:params '((quantile_alpha 0.1 0.5 0.9)))
+       #rx"another number of outputs"]
       [(train data #:evals (list (cons "two" (dmatrix rows #:labels rows))))
        #rx"has 2 labels for each row, the training data 1"]
       [(train data

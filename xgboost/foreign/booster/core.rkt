@@ -4,13 +4,12 @@
 ;; shape queries, parameter setting, and the per-iteration update calls.
 
 (require ffi/vector
-         (only-in json jsexpr->string)
-         (only-in racket/dict in-dict)
          "../error.rkt"
          "../raw/booster.rkt"
          "../structs.rkt"
+         (only-in "kept-outputs.rkt" set-params!)
          (only-in "kept-predictions.rkt"
-                  change-params!
+                  count-version!
                   create-booster
                   follow-margin!
                   replace-model!
@@ -43,9 +42,12 @@
   (xgb-check who (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
 
 (define (booster-slice b begin-layer end-layer [step 1])
-  (wrap-booster (xgb-handle 'booster-slice
-                            (xgb-booster-slice/raw b begin-layer end-layer step))
-                '()))
+  (define slice
+    (wrap-booster (xgb-handle 'booster-slice
+                              (xgb-booster-slice/raw b begin-layer end-layer step))
+                  '()))
+  (count-version! slice)
+  slice)
 
 (define (booster-boosted-rounds h #:who [who 'booster-boosted-rounds])
   (xgb-check who (xgb-booster-boosted-rounds/raw h)))
@@ -53,27 +55,11 @@
 (define (booster-num-feature h #:who [who 'booster-num-feature])
   (xgb-check who (xgb-booster-num-feature/raw h)))
 
-;; A learning rate may change in every round, and to learn the widths again is slow.
-(define (rate? key)
-  (member key '("eta" "learning_rate")))
-
 (define (booster-set-param! h key value #:who [who 'booster-set-param!])
-  (define (raw)
-    (xgb-booster-set-param/raw h key value))
-  (xgb-check who
-             (change-params! h raw #:outputs? (not (rate? key)))))
+  (set-params! who h (list (cons key value))))
 
 (define (booster-set-params! h params #:who [who 'booster-set-params!])
-  (define config
-    (jsexpr->string (hasheq 'params
-                            (for/list ([(key value) (in-dict params)])
-                              (list key value)))))
-  (define (raw)
-    (xgb-booster-set-params/raw h config))
-  (define only-rates?
-    (for/and ([(key _value) (in-dict params)])
-      (rate? key)))
-  (xgb-check who (change-params! h raw #:outputs? (not only-rates?))))
+  (set-params! who h params))
 
 (define (booster-update-one-iter! h iter dtrain #:who [who 'booster-update-one-iter!])
   (define (raw)
