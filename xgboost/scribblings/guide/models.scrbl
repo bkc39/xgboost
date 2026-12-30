@@ -4,6 +4,7 @@
           "../utils.rkt"
           (for-label datasets/core
                      ffi/vector
+                     (only-in polars head select)
                      racket/base
                      racket/list
                      threading
@@ -93,6 +94,20 @@ language of Graphviz, which draws it:
 (display (first (booster-dump model)))
 (display (first (booster-dump model #:format "dot")))
 ]
+
+@racket[trees->dataframe] makes one table of all trees, a Polars @tech{DataFrame} with a row for
+each node:
+
+@examples[#:eval ev #:label #f
+(require (only-in polars head select))
+
+(~> (trees->dataframe model)
+    (select "ID" "Feature" "Split" "Yes" "No" "Missing" "Gain")
+    (head 7))
+]
+
+A patient whose value is less than @tt{Split} goes to the node @tt{Yes}, others to @tt{No}, and
+one without a value to @tt{Missing}. The @tt{Gain} of a @racket["Leaf"] is its value.
 
 The features of a model trained on plain rows are @tt{f0}, @tt{f1} and so on.
 @racket[booster-set-feature-names!] gives the model names. The @racket[#:feature-names] and

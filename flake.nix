@@ -5,11 +5,12 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     # rkt-polars, the catalog package `polars` that core/input.rkt reads.
     # The sandboxed builds cannot reach the package catalog, so they install
-    # it from this source, with the prebuilt native library committed at this
-    # revision, and its Racket dependencies from the flake's own fixed-output
-    # `racket-deps`, whose hash rkt-polars maintains. Pinned to the revision
-    # glmnet uses; AGENTS.md says what to do when `racket-deps` stops matching.
-    rkt-polars.url = "github:bkc39/rkt-polars/9d1555e1515837b5bfd7ae7e829dfc996e81eb23";
+    # it from this source, its native package from `polarsNative` below, and its
+    # Racket dependencies from the flake's own fixed-output `racket-deps`, whose
+    # hash rkt-polars maintains. Pinned to v0.5, the oldest version that
+    # xgboost/info.rkt takes; AGENTS.md says how to move it, and what to do when
+    # `racket-deps` stops matching.
+    rkt-polars.url = "github:bkc39/rkt-polars/9c09c7b0824e2153420fc75ab8028668c86f6cf7";
     # The catalog package `datasets-core`, whose tables core/input.rkt reads,
     # from source for the same reason. It needs nothing but Racket.
     datasets = {
@@ -22,10 +23,24 @@
     let
       supportedSystems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
 
-      # The Racket package depends on polars, which ships a native library at
-      # the pinned revision for these systems only; on the other two the flake
-      # builds the C++ library alone (as glmnet does).
-      hasPolars = system: builtins.elem system [ "x86_64-linux" "aarch64-darwin" ];
+      # The native packages of polars' release, as the catalog has them. On a
+      # system without one the flake builds the C++ library alone.
+      polarsNativeVersion = "0.5";
+      polarsNative = {
+        x86_64-linux = {
+          name = "polars-x86_64-linux";
+          sha256 = "9c6aba4a272bc40a67ec1ec077a21ee7583a45fa15335de99d1720debe63c290";
+        };
+        aarch64-linux = {
+          name = "polars-aarch64-linux";
+          sha256 = "3f4a7084fd2b9e33b560bd049a57c352f84ca6346bdb7a186693f6ee324e68b9";
+        };
+        aarch64-darwin = {
+          name = "polars-aarch64-macosx";
+          sha256 = "d5f8ffd35530728bdc33624bbb83270008ecf4546d28ee65c6d535a17254b666";
+        };
+      };
+      hasPolars = system: polarsNative ? ${system};
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       version = "0.5.0";
 
@@ -166,14 +181,12 @@
             '';
           };
 
-          # rkt-polars' prebuilt native library for this system. Its
-          # pre-install hook picks the candidate by OS family, and under
-          # nixpkgs' darwin Racket it picked the wrong one, so the build stages
-          # it through polars' RKT_POLARS_COMPAT_LIB_PATH override instead.
-          polarsCandidateDir =
-            if pkgs.stdenv.isDarwin
-            then "${rkt-polars}/polars/native-libs/candidates/darwin"
-            else "${rkt-polars}/polars/native-libs/candidates/linux";
+          polarsNativeName = polarsNative.${system}.name;
+          polarsNativeZip = pkgs.fetchurl {
+            url = "https://github.com/bkc39/rkt-polars/releases/download/"
+              + "v${polarsNativeVersion}/${polarsNativeName}.zip";
+            inherit (polarsNative.${system}) sha256;
+          };
 
           installRacketPackages = ''
               export PLTUSERHOME=$TMPDIR/racket-home
@@ -181,26 +194,29 @@
               mkdir -p $PLTUSERHOME
 
               # polars' Racket dependencies (gregor, threading, tzdata, ...)
-              # come from rkt-polars' fixed-output `racket-deps`, polars itself
-              # from the pinned source, so xgboost's `--deps fail` install is
-              # satisfied offline.
+              # come from rkt-polars' fixed-output `racket-deps`, its native
+              # package from the release, polars itself from the pinned source,
+              # so xgboost's `--deps fail` install is satisfied offline.
               raco pkg install --batch --no-setup --copy --no-docs --scope user \
                 ${rkt-polars.packages.${system}.racket-deps}/*/
+              raco pkg install --batch --deps fail --no-setup --no-docs --scope user \
+                --name ${polarsNativeName} --type file ${polarsNativeZip}
               cp -r ${rkt-polars}/polars $TMPDIR/polars
               chmod -R u+w $TMPDIR/polars
-              raco pkg install --batch --no-setup --copy --no-docs --scope user \
+              raco pkg install --batch --deps fail --no-setup --copy --no-docs --scope user \
                 --name polars $TMPDIR/polars
               raco pkg install --batch --deps fail --no-setup --copy --no-docs --scope user \
                 --name datasets-core ${datasets}/datasets-core
 
-              # Stage polars' native lib explicitly via its supported override.
-              # nixpkgs' darwin racket runs `raco setup` as a cross-installation,
-              # where polars' own candidate auto-detection picks the wrong
-              # platform; pointing RKT_POLARS_COMPAT_LIB_PATH at the right
-              # candidate makes its pre-install copy the correct libcompat.
-              mkdir -p $TMPDIR/polars-compat/lib
-              cp ${polarsCandidateDir}/libcompat.* $TMPDIR/polars-compat/lib/
-              export RKT_POLARS_COMPAT_LIB_PATH=$TMPDIR/polars-compat
+              ${pkgs.lib.optionalString pkgs.stdenv.isDarwin ''
+                # nixpkgs' Racket calls Apple silicon aarch64-darwin, for which
+                # polars finds no native package. With this set, its pre-install
+                # copies the library into polars itself.
+                mkdir -p $TMPDIR/polars-compat/lib
+                native=$(racket -e '(display (collection-path "${polarsNativeName}"))')
+                cp "$native"/native-libs/libcompat.* $TMPDIR/polars-compat/lib/
+                export RKT_POLARS_COMPAT_LIB_PATH=$TMPDIR/polars-compat
+              ''}
 
               # Pre-populate native-libs/ so define-runtime-path works during testing
               mkdir -p ./xgboost/native-libs
@@ -213,8 +229,7 @@
                 --name xgboost ./xgboost
 
               # Compile xgboost, polars, datasets-core, and tzdata (installed above as sources
-              # only). Setting up polars fires its pre-install, which
-              # stages the platform's libcompat; tzdata must be set up so its
+              # only). Setting up polars fires its pre-install; tzdata must be set up so its
               # committed zoneinfo collection is resolvable (gregor/tzinfo need
               # it at load time, and the sandbox has no /usr/share/zoneinfo).
               # gregor/tzinfo/cldr-* compile on first use.
@@ -393,8 +408,9 @@
             shellHook = ''
               export XGBOOST_NATIVE_LIB_PATH="${cpp}"
               export PLTUSERHOME="$PWD/.racket-user"
+              unset PLTADDONDIR  # racket would prefer it, and change the user's own packages
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-datasets-threading-docs-native"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-0.5-datasets-threading-docs-native"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
@@ -406,6 +422,10 @@
                   datasets-core
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
+                # --skip-installed keeps the older polars of a shell made before.
+                polars_updated=
+                raco pkg update --batch --auto --no-setup --scope user polars \
+                  && polars_updated=yes
                 raco setup -j 2 --no-docs --pkgs xgboost
                 raco setup -j 2 --pkgs polars datasets-core threading-doc
                 echo "Installing the pinned Resyntax..."
@@ -416,7 +436,7 @@
                 raco pkg install --batch --auto --scope user --skip-installed \
                   "${resyntaxSource}"
                 raco pkg update --batch --auto --scope user "${resyntaxSource}" \
-                  && touch "$deps_stamp"
+                  && [ -n "$polars_updated" ] && touch "$deps_stamp"
                 echo "Done. Gates: see .racket-dev.rktd (raco-review is the pinned raco review)."
               fi
               # Expose user-scope Racket launchers (e.g. `resyntax`) on PATH.
@@ -438,6 +458,7 @@
             shellHook = ''
               export XGBOOST_NATIVE_LIB_PATH="${cpp-cuda}"
               export PLTUSERHOME="$PWD/.racket-user-cuda"
+              unset PLTADDONDIR  # racket would prefer it, and change the user's own packages
               # Expose host NVIDIA driver libs (libcuda.so etc.) without
               # overriding Nix-packaged glibc. We symlink only the NVIDIA/CUDA
               # files into a temp dir so the full system lib dir isn't on the path.
@@ -450,7 +471,7 @@
                 unset _nvidia_stub
               fi
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
-              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-datasets-native"
+              deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-polars-0.5-datasets-native"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket package (link mode, CUDA build, Racket ''${_rkt_ver})..."
                 mkdir -p "$PLTUSERHOME"
@@ -462,8 +483,12 @@
                   datasets-core
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
+                # --skip-installed keeps the older polars of a shell made before.
+                polars_updated=
+                raco pkg update --batch --auto --no-setup --scope user polars \
+                  && polars_updated=yes
                 raco setup -j 2 --no-docs --pkgs xgboost
-                touch "$deps_stamp"
+                [ -n "$polars_updated" ] && touch "$deps_stamp"
                 echo "Done. Run: raco test xgboost/examples/test/24-cuda-regression.rkt"
               fi
             '';

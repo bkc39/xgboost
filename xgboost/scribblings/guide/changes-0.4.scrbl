@@ -22,6 +22,8 @@ kept, with two exceptions:
 
 In bytes from @racket[booster->bytes] only the model is read: give the parameters again.
 
+@racket[trees->dataframe] is new. It gives the trees of a model as one table.
+
 @section[#:tag "changed-training-0.4"]{Training}
 
 @itemlist[
@@ -96,9 +98,10 @@ is an error now. An error about a model that cannot be loaded names the function
 @racket[dmatrix-base-margin] and @racket[dmatrix-label] return a list for each row if a row
 has several numbers. It was one flat list.
 
-These work now: several labels for each row in @racket[#:labels] and in the @racket[y] of
-@racket[xgb-regressor-fit] and @racket[xgb-classifier-fit], such a model in
-@racket[booster->xgb-classifier-result], @racket['contribs],
+These work now: several labels for each row in @racket[#:labels], in
+@racket[dmatrix-set-label!] and in the @racket[y] of @racket[xgb-regressor-fit] and
+@racket[xgb-classifier-fit], such a model in @racket[booster->xgb-classifier-result],
+the keyword @racket[#:multi-strategy] of the fits of estimators, @racket['contribs],
 @racket['interactions] and the gain of @racket[booster-feature-score] for
 @racket["multi_output_tree"], and @racket[#:base-margin] with the booster @racket["dart"] in
 @racket[inplace-predict].
@@ -109,7 +112,7 @@ These work now: several labels for each row in @racket[#:labels] and in the @rac
 @section[#:tag "changed-packages-0.4"]{Packages}
 
 Linux needs glibc 2.28 or later. The native packages are version 0.5, and a library of your own, for
-@envvar{XGBOOST_NATIVE_LIB_PATH}, must be built again.
+@envvar{XGBOOST_NATIVE_LIB_PATH}, must be built again. @tt{polars} must be version 0.5 or later.
 
 There are two CUDA builds now, and the install takes the one that fits the driver and the
 GPU: see @secref["gpu-training"]. Neither runs on GPUs older than Volta, such as Pascal and

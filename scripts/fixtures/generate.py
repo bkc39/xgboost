@@ -1203,6 +1203,141 @@ def generate_quantile(case, version):
     ]
 
 
+TREE_ROWS = 200
+TREE_ROUNDS = 3
+
+
+def level_rows(label):
+    """Draws rows without names, with missing values."""
+
+    def draw_rows(rng):
+        x = rng.choice(LEVELS, (TREE_ROWS, PREDICTION_COLUMNS))
+        y = label(x, rng)
+        x[rng.random(x.shape) < 0.1] = np.nan
+        return matrix(x, y, None)
+
+    return draw_rows
+
+
+def mixed_columns(rng):
+    """Draws a column of each kind that a split can be on, with missing values."""
+    count = rng.integers(-20, 20, TREE_ROWS)
+    size = np.round(rng.normal(size=TREE_ROWS), 3)
+    cut = rng.choice(["Fair", "Good", "Ideal", "Rare"], TREE_ROWS)
+    sold, new = rng.random((2, TREE_ROWS)) < 0.5
+    frame = pd.DataFrame(
+        {
+            "count": pd.array(count, dtype="Int64"),
+            "size": size,
+            "cut": pd.Categorical(cut),
+            "sold": pd.array(sold, dtype="boolean"),
+            "new": pd.array(new, dtype="boolean"),
+        }
+    )
+    y = 0.2 * count + 2 * size + 3 * np.isin(cut, ["Good", "Rare"]) + 2 * sold - 2 * new
+    frame = frame.mask(rng.random(frame.shape) < 0.1)
+    # The rows without "sold" are like the sold ones, and those without "new" like the old ones.
+    y[frame["sold"].isna() & ~sold] += 2
+    y[frame["new"].isna() & new] += 2
+    return categorical_matrix(frame, np.round(y, 3), None)
+
+
+def integer_columns(rng):
+    x = rng.integers(-3, 4, (TREE_ROWS, 2))
+    y = np.where(x[:, 0] < 0, -4, 1) + x[:, 1] / 4 + rng.normal(0, 0.5, TREE_ROWS)
+    return xgb.DMatrix(pd.DataFrame(x, columns=["a", "b"]), label=np.round(y, 3), nthread=1)
+
+
+def refuse_unmixed(booster, table):
+    """Each column must have a split, and the flags must send missing values two ways."""
+    splits = table[table["Feature"] != "Leaf"]
+    if set(splits["Feature"]) != set(booster.feature_names):
+        raise Unsuitable("a column has no split")
+    if not any(cell is not None and len(cell) > 1 for cell in splits["Category"]):
+        raise Unsuitable("no split is on several categories")
+    flags = splits[splits["Feature"].isin(["sold", "new"])]
+    if len({yes < no for yes, no in zip(flags["Yes"], flags["No"])}) < 2:
+        raise Unsuitable("the missing flags go one way")
+
+
+def refuse_unpruned(booster, table):
+    """A tree must keep deleted nodes, and a split must be between -1 and 0."""
+    trees = json.loads(booster.save_raw("json"))["learner"]["gradient_booster"]["model"]["trees"]
+    if not any(int(tree["tree_param"]["num_deleted"]) for tree in trees):
+        raise Unsuitable("no node is deleted")
+    if not any(-1 < split < 0 for tree in trees for split in tree["split_conditions"][:1]):
+        raise Unsuitable("no root splits between -1 and 0")
+
+
+@dataclass(frozen=True)
+class TreeCase:
+    name: str
+    params: dict
+    draw: object = level_rows(regression_label)
+    refuse: object = lambda booster, table: None
+    seed: int = 0
+
+
+TREE_CASES = [
+    TreeCase(
+        "mixed",
+        {**SQUARED_ERROR, "max_depth": 4, "max_cat_to_onehot": 1},
+        mixed_columns,
+        refuse_unmixed,
+    ),
+    TreeCase(
+        "softprob-forest",
+        {"objective": "multi:softprob", "num_class": 3, "num_parallel_tree": 2, "subsample": 0.7},
+        level_rows(class_label),
+    ),
+    TreeCase("dart", {**SQUARED_ERROR, "booster": "dart", "rate_drop": 0.5, "one_drop": 1}),
+    TreeCase(
+        "multi-output-tree",
+        {**SQUARED_ERROR, "multi_strategy": "multi_output_tree"},
+        level_rows(two_targets),
+    ),
+    TreeCase(
+        "two-labels-forest",
+        {"objective": "binary:logistic", "num_parallel_tree": 2, "subsample": 0.7},
+        level_rows(two_labels),
+    ),
+    TreeCase("expectiles", {"objective": "reg:expectileerror", "expectile_alpha": "[0.25, 0.75]"}),
+    TreeCase("normal", {"objective": "reg:normal"}),
+    TreeCase("unnamed", SQUARED_ERROR),
+    TreeCase(
+        "pruned",
+        {**SQUARED_ERROR, "tree_method": "exact", "gamma": 20},
+        integer_columns,
+        refuse_unpruned,
+    ),
+]
+
+
+def table_cell(cell):
+    """Null is #f."""
+    if isinstance(cell, list):
+        return cell
+    if pd.isna(cell):
+        return False
+    return cell.item() if isinstance(cell, np.generic) else cell
+
+
+def generate_trees(case, version):
+    """A model, and the table that Python makes of its trees."""
+    dtrain = case.draw(np.random.default_rng(case.seed))
+    params = {"max_depth": 3, **case.params, "nthread": 1, "seed": 0}
+    booster = xgb.train(params, dtrain, TREE_ROUNDS)
+    table = booster.trees_to_dataframe()
+    case.refuse(booster, table)
+    return [
+        ("case", case.name),
+        ("xgboost", version),
+        ("model", booster.save_raw("json").decode()),
+        ("columns", *table.columns),
+        ("table", *([table_cell(cell) for cell in row] for row in zip(*map(table.get, table)))),
+    ]
+
+
 @dataclass(frozen=True)
 class EstimatorCase:
     name: str
@@ -1691,6 +1826,7 @@ def main():
         (fixtures / "categorical", CATEGORICAL_CASES, generate_categorical),
         (fixtures / "quantile", QUANTILE_CASES, generate_quantile),
         (fixtures / "estimators", ESTIMATOR_CASES, generate_estimator),
+        (fixtures / "trees", TREE_CASES, generate_trees),
     ]:
         directory.mkdir(parents=True, exist_ok=True)
         stale = {file.stem for file in directory.glob("*.rktd")} - {case.name for case in cases}

@@ -10,7 +10,7 @@
   `(("base" #:version "9.0")
     ("datasets-core" #:version "0.4")
     "net-lib"
-    "polars"
+    ("polars" #:version "0.5")
     "scribble-lib"
     "threading-lib"
     ;; One entry for a package: `raco pkg update --all-platforms` fails on two.
@@ -89,5 +89,6 @@
     ("tests/time-limits-test.rkt" 300)
     ("tests/training-error-test.rkt" 300)
     ("tests/training-test.rkt" 300)
+    ("tests/trees-dataframe-test.rkt" 300)
     ("tests/update-test.rkt" 300)
     ("private/lifetime-test.rkt" 300)))
