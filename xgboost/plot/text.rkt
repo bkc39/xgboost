@@ -13,6 +13,8 @@
 
 (provide four-digits
          line-height
+         one-line
+         plot-text
          short-names
          shorten
          text-width)
@@ -27,6 +29,10 @@
      (if (<= -4 magnitude 6)
          (~r (round-to x (- magnitude 3)) #:precision (max 0 (- 3 magnitude)))
          (~r x #:notation 'exponential #:precision 3))]))
+
+;; plot and pict draw one line, and a control character as a box.
+(define (one-line name)
+  (regexp-replace* #px"\\p{Cc}|\\p{Zl}|\\p{Zp}" name " "))
 
 ;; x, to the nearest multiple of a power of ten.
 (define (round-to x power)

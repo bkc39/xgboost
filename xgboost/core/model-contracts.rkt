@@ -5,14 +5,16 @@
 (require (only-in racket/contract/base and/c or/c)
          (only-in racket/format ~a)
          (only-in "../foreign/structs.rkt" booster?)
-         (only-in "booster.rkt" booster-outputs gblinear?)
+         (only-in "booster.rkt" booster-outputs booster-tree-count gblinear?)
          (only-in "estimator.rkt" estimator-result-booster estimator-result?)
          (only-in "input-contracts.rkt" explained)
          (only-in "prediction-contracts.rkt" fitted-problem))
 
-(provide importance-type/c
+(provide drawn-model/c
+         importance-type/c
          model->booster
          scored-model/c
+         tree-index/c
          tree-model/c)
 
 (define (model->booster model)
@@ -28,6 +30,19 @@
   (define (trees-problem model)
     (and (gblinear? (model->booster model) #:who who) "the model is linear and has no trees"))
   (and/c (model/c who) (explained 'tree-model/c trees-problem)))
+
+;; A model with a tree to draw.
+(define (drawn-model/c who)
+  (define (no-trees-problem model)
+    (and (zero? (booster-tree-count (model->booster model) #:who who)) "the model has no trees"))
+  (and/c (tree-model/c who) (explained 'drawn-model/c no-trees-problem)))
+
+(define (tree-index/c who model)
+  (define trees (booster-tree-count (model->booster model) #:who who))
+  (define (index-problem index)
+    (and (>= index trees)
+         (~a "the model has " trees (if (= trees 1) " tree" " trees") ", counted from 0")))
+  (and/c exact-nonnegative-integer? (explained 'tree-index/c index-problem)))
 
 ;; A model with one score for each feature.
 (define (scored-model/c who)

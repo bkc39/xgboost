@@ -177,6 +177,9 @@
        (define texts (ev '(drawn-texts (plot-importance model #:importance-type "gain"))))
        (for ([name (in-list (ev '(hash-ref gains 'features)))])
          (check-not-false (member name texts) name))
+       (define tree-texts (ev '(drawn-texts (plot-tree survival))))
+       (check-not-false (member "sex in {Female}" tree-texts))
+       (check-equal? (ev '(last (xgb-classifier-result-classes survival))) "Yes")
        (ev '(define plain
               (train (dmatrix->list patients) #:labels (dmatrix-label patients) #:rounds 1)))
        (define names (ev '(dmatrix-feature-names patients)))

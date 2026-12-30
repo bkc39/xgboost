@@ -10,7 +10,7 @@
          (only-in "../core/booster.rkt" booster-feature-score)
          (only-in "../core/model-contracts.rkt" model->booster)
          (only-in "image.rkt" bitmap-limit write-image)
-         (only-in "text.rkt" four-digits line-height short-names text-width))
+         (only-in "text.rkt" four-digits line-height one-line short-names text-width))
 
 (provide importance-renderers
          plot-importance)
@@ -39,9 +39,8 @@
 
 ;; Neighbours with the same label would share one, so the second has a space before it.
 (define (tick-labels names width)
-  (define lines (for/list ([name (in-list names)]) (regexp-replace* #px"\\s" name " ")))
   (for/fold ([labels '()] #:result (reverse labels))
-            ([label (in-list (short-names lines (* names-share width)))])
+            ([label (in-list (short-names (map one-line names) (* names-share width)))])
     (cons (match labels
             [(cons (== label) _) (string-append " " label)]
             [_ label])

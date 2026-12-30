@@ -10,6 +10,7 @@
 
 (provide bitmap-limit
          image-path/c
+         png-path?
          write-image)
 
 ;; The format of `convert` for the name of a file, or #f.
@@ -26,6 +27,9 @@
 
 (define image-path/c (flat-named-contract 'image-path/c (and/c path-string? image-format)))
 
+(define (png-path? path)
+  (eq? (image-format path) 'png-bytes))
+
 ;; The most pixels of a bitmap of cairo, in width and height.
 (define bitmap-limit 32767)
 
@@ -33,7 +37,7 @@
   (define format (image-format path))
   (define width (pict-width picture))
   (define height (pict-height picture))
-  (when (and (eq? format 'png-bytes) (> (max width height) bitmap-limit))
+  (when (and (png-path? path) (> (max width height) bitmap-limit))
     (raise-arguments-error who
                            (~a "a PNG file has at most " bitmap-limit " pixels in width and height")
                            "width" width

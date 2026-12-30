@@ -1315,7 +1315,8 @@ a row for each node, with the columns of Python's @tt{trees_to_dataframe}, sorte
  @item{A split of categories has their codes in @tt{Category}, and goes to @tt{Yes} for these.
   @racket[booster-categories] has the names, in the order of the codes.}
  @item{A split of a boolean column has a null in @tt{Split}. @tt{No} is the branch of missing
-  values and @tt{Yes} the other one, whichever is true.}
+  values and @tt{Yes} the other one, whichever is true. @racket[plot-tree] shows the
+  condition.}
  @item{@tt{Gain} is the gain of a split, or the value of a leaf. With dropout, as in
   @racket["dart"], a leaf's value is without the weight of its tree. @tt{Cover} is the sum
   of the second derivatives of the node's rows.}]
@@ -1373,6 +1374,29 @@ the names:
 @racketblock[
 (parameterize ([plot-y-ticks no-ticks])
   (plot-pict (list (importance-renderers model) (vrule 10))))]
+}
+
+@defproc[(plot-tree [model model/c]
+           [#:tree-idx tree-idx exact-nonnegative-integer? 0]
+           [#:with-stats? with-stats? any/c #f]
+           [#:rankdir rankdir (or/c "TB" "LR") "TB"]
+           [#:out-file out-file (or/c #f image-path/c) #f]) pict?]{
+Draws the tree of number @racket[tree-idx], from 0, without Graphviz. A model of several classes
+has a tree for each class in every round.
+
+A box has the condition of a split, or the value of a leaf. A row for which the condition is true
+takes the branch @tt{yes}, and one without a value the branch that is @tt{missing} too. Numbers
+have four significant digits. A split of categories has their names, or their codes if the model
+does not have the names. It shows at most five, and how many more there are, as does a leaf with
+several values. A split of a boolean column is @tt{flag < 1}, which is true for @racket[#f]. Long
+names are shortened. @racket[with-stats?] adds the @tt{Gain} and @tt{Cover} of
+@racket[trees->dataframe], which has all of a tree in full.
+
+@racket[rankdir] is @racket["TB"], downwards, or @racket["LR"], to the right, which suits trees
+deeper than three. A picture of more than 32,767 pixels in width or height is an error, unless
+@racket[out-file] has it in another format than PNG. A model without trees is an error too.
+
+@racket[out-file] also writes the picture to a file.
 }
 
 @defthing[image-path/c flat-contract?]{

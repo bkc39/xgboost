@@ -114,6 +114,33 @@ The features of a model trained on plain rows are @tt{f0}, @tt{f1} and so on.
 @racket[booster-set-feature-names!] gives the model names. The @racket[#:feature-names] and
 @racket[#:feature-types] of @racket[booster-dump], given together, are for that one dump.
 
+@section[#:tag "tree-picture"]{A picture of a tree}
+
+@racket[plot-tree] draws a tree without Graphviz. This model tells from the class, age and sex of
+the people on the Titanic who survived:
+
+@examples[#:eval ev #:label #f
+(require xgboost/plot)
+
+(define survival
+  (xgb-classifier-fit (load-dataset-table 'titanic) "survived"
+                      #:categorical #t
+                      #:sample-weight "frequency"
+                      #:n-estimators 10
+                      #:max-depth 3))
+(plot-tree survival)
+]
+
+People for whom the condition in a box is true take the branch @tt{yes}. The value of a leaf is
+added to the log-odds of the second class, @racket["Yes"].
+
+This is the next tree, with the gain and cover of its nodes, and drawn to the right, which is
+easier to read for trees deeper than three:
+
+@examples[#:eval ev #:label #f
+(plot-tree survival #:tree-idx 1 #:with-stats? #t #:rankdir "LR")
+]
+
 @section[#:tag '("importances" "Feature_importance")]{Feature importance}
 
 @racket[booster-feature-score] tells how much each feature is used. @racket["weight"], the
@@ -129,8 +156,6 @@ default, is the number of splits on it, and @racket["gain"] their mean gain:
 A feature without a split is not in the list. @racket[plot-importance] draws these scores:
 
 @examples[#:eval ev #:label #f
-(require xgboost/plot)
-
 (plot-importance model #:importance-type "gain")
 ]
 

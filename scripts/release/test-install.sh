@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #   scripts/release/test-install.sh DIST
 # Installs xgboost and this platform's DIST/xgboost-*.zip from a file://
-# catalog, trains a model, there and in a distributed program, and checks what
-# a missing native package says. On x86_64 Linux it also downloads the CUDA
+# catalog, trains a model, there and in a distributed program, draws a tree,
+# and checks what a missing native package says. On x86_64 Linux it also downloads the CUDA
 # library, which trains on the CPU where there is no GPU. Needs racket and
 # threading-lib, and docker on Linux; no nix.
 set -euo pipefail
@@ -42,6 +42,7 @@ echo "--- install from file://$work/catalog"
 raco pkg install --batch --auto --no-docs --scope user xgboost
 raco pkg show --all --scope user | grep -E '^ *xgboost'
 racket "$here/train.rkt"
+racket "$here/draw.rkt" "$work/tree.png"
 
 if [ "$native" = xgboost-x86_64-linux ]; then
   echo "--- a CUDA library that does not load"
