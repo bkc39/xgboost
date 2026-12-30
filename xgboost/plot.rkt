@@ -1,0 +1,37 @@
+#lang racket/base
+
+;; Facade of the plots. `xgboost` does not export them, so that it does not load the plot
+;; library.
+#|review: ignore|#
+
+(require (only-in pict pict?)
+         (only-in plot/no-gui renderer2d?)
+         racket/contract
+         (only-in "core/model-contracts.rkt" importance-type/c scored-model/c)
+         (only-in "plot/image.rkt" image-path/c)
+         (only-in "plot/importance.rkt" importance-renderers plot-importance))
+
+(provide
+ image-path/c
+ (contract-out
+  [importance-renderers
+   (->i ([model (scored-model/c 'importance-renderers)])
+        (#:importance-type [importance-type (model)
+                                            (importance-type/c 'importance-renderers model)]
+         #:max-num-features [max-num-features (or/c #f exact-positive-integer?)]
+         #:show-values? [show-values? any/c]
+         #:values-format [values-format (-> real? string?)])
+        [result (listof renderer2d?)])]
+  [plot-importance
+   (->i ([model (scored-model/c 'plot-importance)])
+        (#:importance-type [importance-type (model) (importance-type/c 'plot-importance model)]
+         #:max-num-features [max-num-features (or/c #f exact-positive-integer?)]
+         #:show-values? [show-values? any/c]
+         #:values-format [values-format (-> real? string?)]
+         #:title [title (or/c #f string?)]
+         #:x-label [x-label (or/c #f string?)]
+         #:y-label [y-label (or/c #f string?)]
+         #:width [width exact-positive-integer?]
+         #:height [height (or/c #f exact-positive-integer?)]
+         #:out-file [out-file (or/c #f image-path/c)])
+        [result pict?])]))

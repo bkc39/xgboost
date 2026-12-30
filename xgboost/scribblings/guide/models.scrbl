@@ -8,7 +8,8 @@
                      racket/base
                      racket/list
                      threading
-                     "../../main.rkt"))
+                     "../../main.rkt"
+                     "../../plot.rkt"))
 
 @(define ev (make-xgboost-eval))
 
@@ -125,8 +126,18 @@ default, is the number of splits on it, and @racket["gain"] their mean gain:
     (take 3))
 ]
 
-A feature without a split is not in the list. A fit has the mean gain of every feature,
-divided by the sum of these, in the order of the features:
+A feature without a split is not in the list. @racket[plot-importance] draws these scores:
+
+@examples[#:eval ev #:label #f
+(require xgboost/plot)
+
+(plot-importance model #:importance-type "gain")
+]
+
+With @racket[#:out-file "gain.png"] it also writes the picture to a file.
+
+A fit has the mean gain of every feature, divided by the sum of these, in the order of the
+features:
 
 @examples[#:eval ev #:label #f
 (define fit

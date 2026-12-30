@@ -45,7 +45,7 @@
       "guide-row-values" "inspection" "metric-functions" "objectives" "own-loop" "parameters"
       "prediction" "ranking" "recipes" "reference" "reference-callbacks" "reference-categories"
       "reference-cv" "reference-estimators" "reference-estimators-save" "reference-feature-names"
-      "reference-input" "reference-polars" "training" "user-guide"))
+      "reference-input" "reference-plots" "reference-polars" "training" "user-guide"))
 
   (define terms
     '("dataframe" "dmatrix" "literate program" "query group" "right censored" "snapshot"))
