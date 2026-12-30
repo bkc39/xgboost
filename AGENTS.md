@@ -227,10 +227,11 @@ in sub-collection modules (target ≤ 500 lines/file).
   default, contract and names in XGBoost; the tables of the ranker and the forests change
   some rows of the regressor's or the classifier's. The keywords, the contracts and the
   check of `#:params` come from it. `core/estimator.rkt` trains with `core/train.rkt`, whose
-  internal `#:who` puts the caller's name in the errors. `core/fit-matrix.rkt` alone decides
+  internal `#:who` puts the caller's name in the errors, and whose internal `#:own-bins?` skips
+  the comparison of the bins with the parameters. So `core/fit-matrix.rkt` alone decides
   whether a fit trains on a quantile DMatrix: only where the model and the scores are equal to
-  those of the values, bit for bit. The estimators predict in place where
-  Python's do, as `dart` rounds otherwise.
+  those of the values, bit for bit, and where enough cells have a value. The estimators predict
+  in place where Python's do, as `dart` rounds otherwise.
   The attribute `xgboost-rkt:estimator` keeps the classes and the missing marker.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.

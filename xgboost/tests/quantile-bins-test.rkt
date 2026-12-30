@@ -13,7 +13,7 @@
            (only-in racket/math nan?)
            rackunit
            (only-in threading ~>)
-           (only-in "../core/query-limits.rkt" check-known-bins)
+           (only-in "../core/query-limits.rkt" check-known-bins check-quantile-use)
            (prefix-in foreign: "../foreign.rkt")
            "../foreign/booster/bins.rkt"
            (only-in "../foreign/structs.rkt"
@@ -409,6 +409,8 @@
     (check-false (split-in-bin 'test b dtrain))
     (check-false (split-in-bin 'test b (quantile-dmatrix rows-other #:ref dtrain)))
     (check-not-exn (lambda () (check-known-bins 'test b dtrain)))
+    (check-not-exn (lambda () (check-quantile-use 'test b dtrain #:own-bins? #t)))
+    (check-exn exn:fail? (lambda () (check-quantile-use 'test b dtrain)))
     (check-exn exn:fail? (lambda () (split-in-bin 'test b other))))
 
   (test-case "what a call found out is kept until the trees change"

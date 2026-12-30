@@ -6,19 +6,28 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
+           (only-in compiler/find-exe find-exe)
            (only-in racket/dict in-dict)
-           (only-in racket/list append* make-list range)
+           (only-in racket/future processor-count)
+           (only-in racket/list append* first make-list range take)
            (only-in racket/match match-define)
+           (only-in racket/port with-output-to-string)
+           racket/runtime-path
+           (only-in racket/system system*)
            rackunit
+           (only-in "../foreign/structs.rkt" booster-impl-config-derived)
            "../main.rkt"
            (only-in "categorical-table.rkt" columns->table toy toy-labels)
            (only-in "estimator-data.rkt" booster-of)
+           (only-in "fixtures.rkt" call-with-temporary-directory write-program!)
            (only-in "quantile-data.rkt" random-rows row->label))
+
+  (define-runtime-path main "../main.rkt")
 
   (define on-values '((sparse_threshold . 0.2)))
 
   (define X (random-rows 300 #:seed 1))
-  (define X-test (random-rows 80 #:seed 2))
+  (define X-test (random-rows 300 #:seed 2))
   (define numbers (map row->label X))
   (define numbers-test (map row->label X-test))
   (define row-weights
@@ -116,7 +125,7 @@
   (define grades (map number->grade numbers))
   (define grades-test (map number->grade numbers-test))
   (define queries (make-list 30 10))
-  (define queries-test '(40 0 40))
+  (define queries-test '(150 0 150))
   (define query-weights (for/list ([i (in-range 30)]) (modulo i 3)))
 
   (define (fit-classes params)
@@ -210,17 +219,21 @@
   (test-case "an evaluation set with a value past the last bin is scored on its values"
     (check-as-on-values
      (lambda (params)
+       (define (with-value x)
+         (cons (list (list x) '(1.0) '(+nan.0)) '(0 0 1)))
        (fit-numbers seen-rows seen-labels params
-                    #:evals '((((1.5) (+nan.0)) . (0 1)) (((5.0) (+nan.0)) . (0 1)))))
+                    #:evals (map with-value '(1.5 5.0))))
      '(#t #t #f)))
 
   (test-case "so is one with an infinity, which a missing value of the other sign allows"
     (for ([infinity (in-list '(-inf.0 +inf.0))])
       (check-as-on-values
        (lambda (params)
+         (define (with-value x)
+           (cons `((,x) (2.0) (2.0) (3.0) (,(- infinity))) '(1 2 2 3 1)))
          (fit-numbers '((1.0) (2.0) (3.0)) '(1 2 3) params
                       #:missing (- infinity)
-                      #:evals `((((1.0) (,(- infinity))) . (1 2)) (((,infinity) (2.0)) . (1 2)))))
+                      #:evals (map with-value (list 1.0 infinity))))
        '(#t #t #f))))
 
   (test-case "so is one with a category that the training rows do not have"
@@ -271,4 +284,64 @@
                       #:eval-group (list sizes)
                       #:sample-weight-eval-set (list weights)))
     (check-equal? (map quantile-dmatrix? (matrices (fit rows))) '(#f #f))
-    (check-equal? (outcome (fit rows)) (outcome (fit (map values rows))))))
+    (check-equal? (outcome (fit rows)) (outcome (fit (map values rows)))))
+
+  (test-case "training data of mostly missing cells is trained on as values"
+    (for ([(missing on-bins) (in-dict '((1/2 . (#t #t)) (19/20 . (#f #f))))])
+      (define rows (random-rows 300 #:seed 3 #:missing missing))
+      (define sparse (for/list ([row (in-list rows)]) (take row 2)))
+      (check-as-on-values
+       (lambda (params)
+         (fit-numbers sparse numbers (cons '(max_bin . 16) params)
+                      #:evals (list (cons (map values sparse) numbers))))
+       on-bins)))
+
+  (test-case "an evaluation set with fewer cells than the training data has edges is scored on them"
+    (for ([(rows on-bins) (in-dict '((20 . (#t #f)) (300 . (#t #t))))])
+      (check-as-on-values
+       (lambda (params)
+         (fit-numbers X numbers params
+                      #:evals (list (cons (take X-test rows) (take numbers-test rows)))))
+       on-bins)))
+
+  (define (configuration-kept? b)
+    (and (unbox (booster-impl-config-derived b)) #t))
+
+  (test-case "a fit does not read the configuration to compare its own bins, and train does"
+    (define fitted (booster-of (fit-numbers X numbers '())))
+    (check-pred quantile-dmatrix? (first (booster-cache fitted)))
+    (check-false (configuration-kept? fitted))
+    (check-true (configuration-kept? (train (quantile-dmatrix X #:labels numbers) #:rounds 12))))
+
+  ;; OpenMP keeps its threads, so a program of its own counts them.
+  (define threads "/proc/self/task")
+
+  (define (threads-of-fit jobs)
+    `((require (file ,(path->string main)))
+      (define (count-threads) (length (directory-list ,threads)))
+      (define before (count-threads))
+      (void (xgb-regressor-fit ',X ',numbers
+                               #:n-jobs ,jobs
+                               #:n-estimators 2
+                               #:eval-set (list (cons ',X-test ',numbers-test))
+                               #:verbose-eval #f))
+      (write (- (count-threads) before))))
+
+  (define (run program)
+    (call-with-temporary-directory
+     (lambda (dir)
+       (define file (build-path dir "fit.rkt"))
+       (apply write-program! file program)
+       (define printed
+         (with-output-to-string
+          (lambda ()
+            (parameterize ([current-environment-variables
+                            (environment-variables-copy (current-environment-variables))])
+              (putenv "OMP_NUM_THREADS" "4")
+              (check-true (system* (find-exe) file))))))
+       (read (open-input-string printed)))))
+
+  (when (and (directory-exists? threads) (> (processor-count) 1))
+    (test-case "#:n-jobs holds for the making of the bins too"
+      (check-equal? (run (threads-of-fit 1)) 0)
+      (check > (run (threads-of-fit 2)) 0))))

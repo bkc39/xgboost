@@ -192,13 +192,14 @@
 (define (round-procedures who b dtrain named-sets
                           #:objective-fn objective-fn
                           #:metric-fn metric-fn
-                          #:early-stopping-rounds early-stopping-rounds)
+                          #:early-stopping-rounds early-stopping-rounds
+                          #:own-bins? [own-bins? #f])
   (define (update! round)
     (when (zero? round)
       (unless objective-fn
         (check-labels who b dtrain))
       (check-queries who b dtrain #:own-objective? objective-fn))
-    (check-quantile-use who b dtrain)
+    (check-quantile-use who b dtrain #:own-bins? own-bins?)
     (when (zero? round)
       (for ([(name dm) (in-dict named-sets)])
         (check-evaluation-bins who name dtrain dm)))
@@ -236,6 +237,7 @@
     all)
   (values update! scores))
 
+;; own-bins?: whether the caller made the bins of X, if it has any, for these parameters.
 (define (train X
                #:labels [labels #f]
                #:weights [weights #f]
@@ -260,6 +262,7 @@
                #:num-class [num-class #f]
                #:eval-metric [eval-metric #f]
                #:verbosity [verbosity #f]
+               #:own-bins? [own-bins? #f]
                #:who [who 'train])
   (define s (subject who "X" '()))
   (define start
@@ -327,7 +330,8 @@
     (round-procedures who b dtrain (map cons eval-names eval-sets)
                       #:objective-fn objective-fn
                       #:metric-fn metric-fn
-                      #:early-stopping-rounds early-stopping-rounds))
+                      #:early-stopping-rounds early-stopping-rounds
+                      #:own-bins? own-bins?))
   (define evaluates? (pair? evals))
   (define callbacks
     (append own-callbacks

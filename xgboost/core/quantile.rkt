@@ -25,6 +25,7 @@
          csc->quantile-dmatrix
          csr->quantile-dmatrix
          dense->quantile-dmatrix
+         edge-count
          largest-max-bin
          last-edges
          max-bin?
@@ -53,6 +54,11 @@
 
 (define (ref-types ref)
   (and ref (own-or-false (dmatrix-feature-types ref))))
+
+;; Of all features.
+(define (edge-count dm)
+  (define-values (_starts edges) (foreign:dmatrix-get-quantile-cut dm))
+  (f32vector-length edges))
 
 ;; -> a vector with the last edge of the bins of each feature.
 (define (last-edges dm)

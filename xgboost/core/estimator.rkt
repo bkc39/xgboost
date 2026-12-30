@@ -239,6 +239,7 @@
            #:eval-metric eval-metric
            #:early-stopping-rounds early-stopping-rounds
            #:verbose-eval verbose-eval
+           #:own-bins? #t
            #:who who))
   (define own (estimator kind (real->double-flonum missing) classes))
   (set-estimator! b own)

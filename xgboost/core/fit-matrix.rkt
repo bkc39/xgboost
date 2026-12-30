@@ -1,7 +1,8 @@
 #lang racket/base
 
-;; The matrices that an estimator trains with and scores. They are of bins where XGBoost
-;; gives the same trees and scores for them as for the values, and else of the values.
+;; The matrices that an estimator trains with and scores. They are of bins where that saves
+;; memory and XGBoost gives the same trees and scores for them as for the values, and else of
+;; the values.
 
 (require (only-in ffi/vector f32vector-length f32vector-ref u32vector-length)
          (only-in racket/dict in-dict)
@@ -9,6 +10,7 @@
          (only-in racket/match match match-define)
          (only-in "../foreign.rkt" dmatrix-cols dmatrix-get-uint-info dmatrix-rows)
          (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-float-info-length)
+         (only-in "../foreign/scan.rkt" f32vector-has-values?)
          (only-in "booster.rkt" param-key->string param-value->string)
          "categories.rkt"
          "constructor.rkt"
@@ -73,6 +75,18 @@
       (and (or (zero? queries) (not (= weights (dmatrix-rows dm))))
            (within-bins? data dm))))
 
+;; Of the cells that have a value. With fewer, bins save little memory, and to make them may
+;; take as long as the training.
+(define least-share 1/5)
+
+;; ref: the matrix whose bins the data would get, all of them, or #f.
+(define (worth-bins? data ref)
+  (define values (dense-values data))
+  (define least (ceiling (* least-share (f32vector-length values))))
+  (f32vector-has-values? values
+                         (if ref (max least (edge-count ref)) least)
+                         (dense-missing data)))
+
 ;; ref: for an evaluation set, the matrix of the training data.
 (define-constructor (fit-matrix X
                                 #:params params
@@ -109,9 +123,11 @@
     (define (sound dm)
       (and (sound-weights? data dm) dm))
     (define max-bin (params->max-bin params))
-    (or (cond
-          [(not ref) (and max-bin (sound (from-bins max-bin)))]
-          [(quantile-dmatrix? ref) (and (within-bins? data ref) (from-bins max-bin))]
-          [else #f])
+    (or (and max-bin
+             (or (not ref) (quantile-dmatrix? ref))
+             (worth-bins? data ref)
+             (if ref
+                 (and (within-bins? data ref) (from-bins max-bin))
+                 (sound (from-bins max-bin))))
         (from-values)))
   (creation create (dense-names data) (dense-types data)))
