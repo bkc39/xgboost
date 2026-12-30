@@ -32,7 +32,6 @@
                   booster-boosted-rounds
                   booster-kind
                   booster-num-feature
-                  booster-outputs
                   booster-set-params!
                   params->pairs)
          "callback.rkt"
@@ -43,7 +42,12 @@
          "features.rkt"
          "input.rkt"
          (only-in "persist.rkt" read-booster)
-         (only-in "query-limits.rkt" check-labels check-queries labeled? matrix-labels-per-row)
+         (only-in "query-limits.rkt"
+                  check-label-width
+                  check-labels
+                  check-queries
+                  check-scored-labels
+                  labeled?)
          (only-in "row-values.rkt" row-values->f32vector))
 
 (provide as-dmatrix
@@ -115,7 +119,8 @@
                         #:missing missing
                         #:unseen-category unseen-category)
   (unless (foreign:dmatrix? data)
-    (check-names s (matrix-names dtrain) (feature-names data columns (used-columns labels weights))))
+    (check-names s (matrix-names dtrain)
+                 (feature-names data columns (used-columns #:labels labels weights))))
   (as-dmatrix s data
               #:labels labels
               #:weights weights
@@ -134,6 +139,7 @@
     (case who
       [(train) "#:evals"]
       [(booster-eval-one-iter) "evals"]
+      [(cv) "X"]
       [else "#:eval-set"]))
   (subject who what (list "evaluation set" name)))
 
@@ -141,7 +147,8 @@
 (define (features-to-continue s model X labels weights columns missing)
   (check-raw-data 'train model missing)
   (when (named-data? X)
-    (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
+    (check-names s (model-names model)
+                 (feature-names X columns (used-columns #:labels labels weights))))
   (model-coding 'train model))
 
 ;; XGBoost makes a booster of another kind anew, without the rounds that it has.
@@ -156,18 +163,6 @@
                            "booster of #:from" kind
                            "booster of the parameters" new-kind
                            "rounds of #:from" rounds)))
-
-;; One label may go with several outputs, as for quantiles; XGBoost checks that. Some
-;; metrics would read as many predictions as there are labels, past their end.
-(define (check-label-width s b dm)
-  (define labels (matrix-labels-per-row dm))
-  (when (and labels (> labels 1))
-    (define outputs (booster-outputs b #:who (subject-who s)))
-    (unless (= labels outputs)
-      (refuse s
-              (format "has ~a labels for each row, the model ~a"
-                      labels
-                      (counted outputs "output" "outputs"))))))
 
 ;; Does not call the hooks after the training. -> #t if a hook stopped it after a round,
 ;; not before one.
@@ -233,6 +228,8 @@
   (define names (dict-keys named-sets))
   (define first-scores #f)
   (define (scores round)
+    (for ([(name dm) (in-dict named-sets)])
+      (check-scored-labels (evals-subject who name) b dm))
     (define built-in
       (~> b (foreign:booster-eval-one-iter round named-sets #:who who) (parse-scores names)))
     (define all (if metric-fn (add-scores who built-in (own-scores)) built-in))
@@ -381,5 +378,5 @@
     (define s (evals-subject who name))
     (check-evaluation-set s (trained-coding who b) b dm)
     (check-evaluation-width s (booster-num-feature b #:who who) dm)
-    (check-label-width s b dm))
+    (check-scored-labels s b dm))
   (foreign:booster-eval-one-iter b iter evals))

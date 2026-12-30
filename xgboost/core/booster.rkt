@@ -44,6 +44,7 @@
          booster-best-score
          booster-set-best!
          booster-kind
+         booster-metrics
          booster-objective
          booster-outputs
          gblinear?
@@ -206,6 +207,16 @@
 
 (define (booster-objective b #:who who)
   (~> b (booster-config #:who who) learner (hash-ref 'objective) (hash-ref 'name)))
+
+;; The names of the metrics that score a DMatrix.
+(define (booster-metrics b #:who who)
+  (match (~> b (booster-config #:who who) learner)
+    [(hash* ['metrics '()]
+            ['objective (hash* ['name "survival:cox"])]
+            ['learner_train_param (hash* ['disable_default_eval_metric "0"])])
+     '("cox-nloglik")]
+    [(hash* ['metrics metrics])
+     (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))]))
 
 (define (booster-outputs b #:who who)
   (config-outputs (booster-config b #:who who)))

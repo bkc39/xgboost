@@ -77,6 +77,7 @@
     ("tests/python-test.rkt" 300)
     ("tests/ranker-test.rkt" 300)
     ("tests/saved-models-test.rkt" 300)
+    ("tests/scored-labels-test.rkt" 300)
     ("tests/sparse-input-test.rkt" 300)
     ("tests/time-limits-test.rkt" 300)
     ("tests/training-error-test.rkt" 300)

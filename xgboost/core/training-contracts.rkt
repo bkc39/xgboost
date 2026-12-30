@@ -29,8 +29,8 @@
                   column-name->string
                   counted
                   data-names
-                  named-columns
                   named-data?
+                  named-label-columns
                   numbers?
                   used-columns))
 
@@ -54,12 +54,12 @@
       "#:labels is missing: raw data needs it, or an #:objective-fn"))
 
 (define (evals/c X labels weights columns)
-  (define used (used-columns labels weights))
+  (define used (used-columns #:labels labels weights))
   (define width (labels-per-row X (given labels)))
   (define (named-set-problem set)
     (cond
       [(not (named-data? X)) "can be a table or a DataFrame only when X is one; make it a DMatrix"]
-      [(null? (named-columns labels))
+      [(null? (named-label-columns labels))
        "needs #:labels to name a column; or make it a DMatrix, with its labels"]
       [(numbers? (given weights))
        "needs #:weights to name a column; or make it a DMatrix, with its weights"]

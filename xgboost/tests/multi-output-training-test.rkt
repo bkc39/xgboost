@@ -1,14 +1,13 @@
 #lang racket/base
 
-;; Training on several labels for each row. `python-test.rkt` has the predictions, scores,
-;; early stopping and cross-validation of the same data.
-
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            ffi/vector
            (only-in racket/list first flatten make-list range second)
+           (only-in racket/match match-define)
            rackunit
+           (only-in threading ~>)
            "../main.rkt"
            "fixtures.rkt"
            "input-kinds.rkt"
@@ -34,7 +33,7 @@
     (train dm #:rounds rounds #:params params #:from from))
 
   (define (shape-of output b)
-    (predictions-shape (predict b two #:output output #:as 'predictions)))
+    (~> b (predict two #:output output #:as 'predictions) predictions-shape))
 
   (test-case "predictions have a value for each label"
     (for ([params (in-list (list quiet one-tree))])
@@ -49,8 +48,8 @@
       (check-equal? (inplace-predict b rows) by-row)))
 
   (test-case "a round has a tree for each label, or one for all"
-    (check-equal? (length (booster-dump (fit two))) 6)
-    (check-equal? (length (booster-dump (fit two #:params one-tree))) 3))
+    (check-equal? (~> (fit two) booster-dump length) 6)
+    (check-equal? (~> (fit two #:params one-tree) booster-dump length) 3))
 
   (test-case "with a tree for each target, a target is learnt as if it were alone"
     (define fixture (read-fixture "two-targets"))
@@ -58,9 +57,9 @@
     (define targets (fixture-ref fixture 'train 'labels))
     (for ([weights (in-list (list #f (fixture-weights fixture 'train)))])
       (define (predictions-from labels)
-        (define dm (dmatrix X #:labels labels #:weights weights))
-        (predict (train dm #:params (fixture-params fixture) #:rounds 12)
-                 (fixture-ref fixture 'eval 'rows)))
+        (~> (dmatrix X #:labels labels #:weights weights)
+            (train #:params (fixture-params fixture) #:rounds 12)
+            (predict (fixture-ref fixture 'eval 'rows))))
       (define together (predictions-from targets))
       (for ([target (in-list (list first second))])
         (check-false (python-difference "alone"
@@ -102,20 +101,18 @@
     (refused read cv
              ("#:stratified? needs one label for each row" "labels for each row: 2" "rows: 24")
              (cv two #:stratified? #t #:params quiet))
-    (check-equal? (length (cv-result-folds (cv two #:params quiet #:rounds 1))) 3))
+    (check-equal? (~> (cv two #:params quiet #:rounds 1) cv-result-folds length) 3))
 
   (test-case "an evaluation set has as many labels for each row as the training data"
     (define unscored (cons '(disable_default_eval_metric . 1) quiet))
-    (define (train-with X set #:metric-fn [metric-fn #f] . more)
-      (keyword-apply train
-                     '(#:evals #:metric-fn #:params #:verbose-eval)
-                     (list (list (cons "same" two) (cons "valid" set))
-                           metric-fn
-                           (if metric-fn unscored quiet)
-                           #f)
-                     (list X)
-                     #:rounds 1
-                     #:labels (and (pair? more) (first more))))
+    (define (train-with X set #:labels [labels #f] #:metric-fn [metric-fn #f])
+      (train X
+             #:labels labels
+             #:evals (list (cons "same" two) (cons "valid" set))
+             #:metric-fn metric-fn
+             #:params (if metric-fn unscored quiet)
+             #:rounds 1
+             #:verbose-eval #f))
     (define (metric _predictions _dm)
       '("zero" . 0))
     (define (problem own trained)
@@ -129,7 +126,7 @@
     (define label-frame (rows->dataframe (labels-of 2)))
     (for ([X (in-list (list rows table rows))]
           [labels (in-list (list (labels-of 2) '("y" "z") label-frame))])
-      (refused contract train ((problem "1 label" 2)) (train-with X (data 1) labels)))
+      (refused contract train ((problem "1 label" 2)) (train-with X (data 1) #:labels labels)))
     (define (train-on-one set)
       (train rows #:labels (map first (labels-of 1)) #:params quiet
              #:evals (list (cons "valid" set))))
@@ -138,24 +135,26 @@
     (define none (dmatrix (f32vector) #:ncol 4 #:labels '()))
     (check-pred booster? (train-with two none #:metric-fn metric)))
 
-  ;; XGBoost would read past the end of the predictions with "ams@0.5" and "cox-nloglik", and
-  ;; end the process with "mphe".
   (test-case "a scored set has a label for each row, or as many as the model has outputs"
-    (define metrics (list "mphe" "ams@0.5" "cox-nloglik" "rmse"))
     (define (problem labels outputs)
       (format "evals has ~a labels for each row, the model ~a" labels outputs))
+    (define (one-label-problem metric)
+      (format "evals has 2 labels for each row, and the metric ~a takes one" metric))
     (define (score b set)
-      (booster-eval-one-iter b 1 (list (cons "same" (data 2)) (cons "valid" set))))
-    (for* ([metric (in-list metrics)]
+      (booster-eval-one-iter b 1 (list (cons "valid" set))))
+    (for* ([metric (in-list '("mphe" "ams@0.5" "cox-nloglik" "rmse"))]
            [rounds (in-list '(0 1))]
            [params (in-list (list quiet one-tree))])
       (define b (fit two #:rounds rounds #:params (cons (cons 'eval_metric metric) params)))
       (refused read booster-eval-one-iter ((problem 3 "2 outputs") "evaluation set: \"valid\"")
                (score b (data 3)))
-      (check-pred string? (score b (data 2))))
+      (if (member metric '("ams@0.5" "cox-nloglik"))
+          (refused read booster-eval-one-iter ((one-label-problem metric) "evaluation set: \"valid\"")
+                   (score b (data 2)))
+          (check-pred string? (score b (data 2)))))
     (define of-one (fit (data 1) #:params (cons '(eval_metric . "mphe") quiet)))
     (refused read booster-eval-one-iter ((problem 2 "1 output"))
-             (booster-eval-one-iter of-one 1 (list (cons "valid" two))))
+             (score of-one two))
     (define set (data 2))
     (check-exn #rx"^train: .*Inconsistent labels"
                (lambda ()
@@ -185,7 +184,7 @@
     (define bytes (booster->model-bytes b))
     (define expected (predict b two))
     (define (trees from params)
-      (length (booster-dump (fit two #:rounds 2 #:params params #:from from))))
+      (~> (fit two #:rounds 2 #:params params #:from from) booster-dump length))
     (call-with-temporary-directory
      (lambda (dir)
        (for ([name (in-list '("model.json" "model.ubj"))])
@@ -208,8 +207,8 @@
                                        ("survival:cox")
                                        ("rank:ndcg")
                                        ("rank:pairwise")))])
-      (define params (append (cdr objective+params) quiet))
-      (define objective (car objective+params))
+      (match-define (cons objective own-params) objective+params)
+      (define params (append own-params quiet))
       (with-check-info (['objective objective])
         (check-exn #rx"^train: "
                    (lambda () (train zeros-and-ones #:objective objective #:params params)))

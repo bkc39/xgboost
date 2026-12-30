@@ -70,6 +70,7 @@ These calls raise an exception now:
        @racket[(booster)];}
  @item{another number of outputs after the first round;}
  @item{an evaluation set with another number of labels for each row than the training data;}
+ @item{the metric @tt{ams@"@"} or @racket["cox-nloglik"] with several labels for each row;}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
 A model that is cut off, or whose sizes are wrong, could end the process, and is an error

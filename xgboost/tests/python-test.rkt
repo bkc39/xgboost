@@ -216,7 +216,8 @@
 
   (define (label-errors predictions dm)
     (define errors
-      (for/list ([prediction (in-list (f32vector->list predictions))] [label (in-list (flatten (dmatrix-label dm)))])
+      (for/list ([prediction (in-list (f32vector->list predictions))]
+                 [label (in-list (flatten (dmatrix-label dm)))])
         (abs (- prediction label))))
     (list (cons "brier" (mean (map (λ (error) (* error error)) errors)))
           (cons "worst" (apply max errors))))

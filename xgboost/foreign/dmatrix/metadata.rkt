@@ -14,6 +14,7 @@
          dmatrix-set-info-from-interface!
          dmatrix-set-feature-info!
          dmatrix-get-float-info
+         dmatrix-float-info-length
          dmatrix-get-uint-info
          dmatrix-get-feature-info)
 
@@ -57,6 +58,11 @@
   (xgb-check 'dmatrix-get-float-info
              (with-borrowed h ([(rc len ptr) (xgb-dmatrix-get-float-info/raw h field)])
                (values rc (and (= rc xgb-ok) (cblock->f32vector ptr len))))))
+
+(define (dmatrix-float-info-length h field)
+  (xgb-check 'dmatrix-get-float-info
+             (with-borrowed h ([(rc len _ptr) (xgb-dmatrix-get-float-info/raw h field)])
+               (values rc len))))
 
 (define (dmatrix-get-uint-info h field)
   (xgb-check 'dmatrix-get-uint-info

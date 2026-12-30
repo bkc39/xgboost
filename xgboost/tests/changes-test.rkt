@@ -4,7 +4,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in racket/dict dict-keys dict-ref in-dict)
-           (only-in racket/list append-map filter-map first flatten second)
+           (only-in racket/list append-map filter-map flatten)
            (only-in racket/match match match-define match-lambda)
            (only-in racket/string string-prefix?)
            rackunit
@@ -111,8 +111,8 @@
        (define two-targets
          (item-with '(racket (dmatrix-set-label! dm '((1.0 2.0) (3.0 4.0))))))
        (ev '(define dm (dmatrix '((1.0) (2.0)))))
-       (check-pred pair? two-targets)
-       (ev (second (first (filter pair? (cdr two-targets)))))
+       (match-define `(item ,_ ... (racket ,set-two-labels) . ,_) two-targets)
+       (ev set-two-labels)
        (check-equal? (ev '(map length (predict (train dm) dm))) '(2 2)))))
 
   (define errors

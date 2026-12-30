@@ -67,8 +67,9 @@
          missing->flonum
          missing?
          name-problem
-         named-columns
+         named-column
          named-data?
+         named-label-columns
          not-real
          numbers-length
          numbers?
@@ -143,12 +144,13 @@
 (define (column-name->string name)
   (if (symbol? name) (symbol->string name) name))
 
-;; The columns that an argument names: the one, or those of a list; '() if it names none.
-(define (named-columns v)
-  (cond
-    [(column-name? v) (list (column-name->string v))]
-    [(and (pair? v) (list? v) (andmap column-name? v)) (map column-name->string v)]
-    [else '()]))
+(define (named-column v)
+  (if (column-name? v) (list (column-name->string v)) '()))
+
+(define (named-label-columns v)
+  (if (and (pair? v) (list? v) (andmap column-name? v))
+      (map column-name->string v)
+      (named-column v)))
 
 ;; Why XGBoost cannot have a feature of this name, or #f.
 (define (name-problem name)
@@ -178,8 +180,8 @@
         name)))
 
 ;; The columns that these arguments name, which are not features.
-(define (used-columns . arguments)
-  (append-map named-columns arguments))
+(define (used-columns #:labels [labels #f] . arguments)
+  (append (named-label-columns labels) (append-map named-column arguments)))
 
 ;; A table's column is a vector of cells, a DataFrame's a series.
 (define (column-cells X name)

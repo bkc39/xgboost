@@ -98,7 +98,7 @@
                 #:feature-types [types #f]
                 #:feature-weights [feature-weights #f])
     (define-values (dm column-names column-types)
-      (~? (let ([used (used-columns labels weights base-margin qid lower upper)]) ;; noqa
+      (~? (let ([used (used-columns #:labels labels weights base-margin qid lower upper)]) ;; noqa
             create ...)
           (values (let () create ...) #f #f)))
     (define data (~? X #f))
@@ -268,7 +268,6 @@
 (define (get-float-info-list dm field)
   (f32vector->list (foreign:dmatrix-get-float-info dm field)))
 
-;; A number for each row, or a list of them where each row has several.
 (define (get-rows dm field)
   (define numbers (foreign:dmatrix-get-float-info dm field))
   (define n (f32vector-length numbers))

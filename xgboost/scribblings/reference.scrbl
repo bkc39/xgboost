@@ -59,9 +59,11 @@ there, as in Python:
   query, so the model is wrong and differs from run to run.}
  @item{An evaluation set with fewer features than the model is scored as if they were
   missing.}
- @item{@racketidfont{booster-eval-one-iter} with more labels for each row than the model has
-  outputs reads past the end of the predictions for @tt{ams@"@"} and @racket["cox-nloglik"],
-  and ends the process for @racket["mphe"].}]
+ @item{The metrics @tt{ams@"@"} and @racket["cox-nloglik"] read past the end of the labels
+  and the weights of a set with several labels for each row, and give a wrong score. The
+  second is the default metric of @racket["survival:cox"].}
+ @item{The metric @racket["mphe"] ends the process for a set with more labels for each row
+  than the model has outputs.}]
 
 @section{Example}
 
@@ -551,7 +553,8 @@ which has its data already. Ranking data, bounds and margins need a DMatrix.
 An evaluation set in @racket[evals] is a name paired with a DMatrix. It may be a
 table or DataFrame when @racket[X] is one and @racket[labels] names its columns; it is
 then read as @racket[X] is. It needs labels, as many per row as the training data has, or
-for a survival metric the bounds, even with @racket[#:verbose-eval #f].
+for a survival metric the bounds, even with @racket[#:verbose-eval #f]. The metrics
+@tt{ams@"@"} and @racket["cox-nloglik"] take one label per row.
 
 @racketblock[
 (train (load-dataset-table 'mtcars) #:labels "mpg" #:columns '("wt" "hp"))

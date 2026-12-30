@@ -273,9 +273,12 @@
      (string-append "expected a sequence with one entry per row"
                     (if (source-names src) ", or a column name" ""))]))
 
-(define (row-values/c src #:ids? [accept-ids? #f])
+(define (row-values/c src #:ids? [accept-ids? #f] #:optional? [optional? #t])
   (explained 'row-values/c
-             (lambda (v) (row-values-problem src v #:valid? (if accept-ids? ids? numbers?)))))
+             (lambda (v)
+               (row-values-problem src v
+                                   #:valid? (if accept-ids? ids? numbers?)
+                                   #:optional? optional?))))
 
 (define (row-count-problem n rows cells)
   (and rows (not (= n rows)) (~a n " rows of " cells " for " rows " rows")))
@@ -300,8 +303,8 @@
     [(rows? v) (equal-rows-problem v rows "labels")]
     [else (row-values-problem src v #:optional? optional?)]))
 
-(define (labels/c src)
-  (explained 'labels/c (lambda (v) (label-rows-problem src v))))
+(define (labels/c src #:optional? [optional? #t])
+  (explained 'labels/c (lambda (v) (label-rows-problem src v #:optional? optional?))))
 
 ;; How many labels each row of X has, or #f without them. `labels` fits `labels/c`, and is
 ;; #f for a DMatrix, which has its own.
@@ -315,7 +318,7 @@
     [(rows? labels) (row-length (first-row labels))]
     [else (and labels (positive? (numbers-length labels)) 1)]))
 
-(define (base-margin/c src)
+(define (base-margin/c src #:optional? [optional? #t])
   (explained 'base-margin/c
              (lambda (v)
                (define rows (source-rows src))
@@ -323,7 +326,7 @@
                (cond
                  [(and rows (rows? v)) (equal-rows-problem v rows "values")]
                  [(and rows n (positive? rows) (positive? n) (zero? (remainder n rows))) #f]
-                 [else (row-values-problem src v)]))))
+                 [else (row-values-problem src v #:optional? optional?)]))))
 
 ;; used: the names of the columns that are not features.
 (define (feature-count src used)
@@ -340,7 +343,9 @@
 ;; named: the arguments that may name columns, by keyword. -> the keyword by column.
 (define (column-arguments named)
   (for*/list ([(keyword v) (in-dict named)]
-              [name (in-list (named-columns v))])
+              [name (in-list (if (member keyword '("#:labels" "y"))
+                                 (named-label-columns v)
+                                 (named-column v)))])
     (cons name keyword)))
 
 (define (input-agrees src

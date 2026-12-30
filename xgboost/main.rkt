@@ -112,7 +112,9 @@
 
 (define (weights-of/c dm)
   (define group-ptr (u32vector-length (dmatrix-get-uint-info dm "group_ptr")))
-  (weights/c (data-source dm) #:groups (and (positive? group-ptr) (sub1 group-ptr))))
+  (weights/c (data-source dm)
+             #:groups (and (positive? group-ptr) (sub1 group-ptr))
+             #:optional? #f))
 
 (define objective/c
   (->i ([margins f32vector?] [dm dmatrix?])
@@ -253,15 +255,17 @@
         dmatrix?)]
   [dmatrix-save-binary!
    (->* (dmatrix? path-string?) (#:silent? any/c) void?)]
-  [dmatrix-set-label! (setter/c dmatrix-set-label! (dm xs) (labels/c (data-source dm)))]
+  [dmatrix-set-label!
+   (setter/c dmatrix-set-label! (dm xs) (labels/c (data-source dm) #:optional? #f))]
   [dmatrix-set-weight! (setter/c dmatrix-set-weight! (dm xs) (weights-of/c dm))]
   [dmatrix-set-base-margin!
-   (setter/c dmatrix-set-base-margin! (dm xs) (base-margin/c (data-source dm)))]
+   (setter/c dmatrix-set-base-margin! (dm xs) (base-margin/c (data-source dm) #:optional? #f))]
   [dmatrix-set-label-lower-bound!
-   (setter/c dmatrix-set-label-lower-bound! (dm xs) (row-values/c (data-source dm)))]
+   (setter/c dmatrix-set-label-lower-bound! (dm xs) (row-values/c (data-source dm) #:optional? #f))]
   [dmatrix-set-label-upper-bound!
-   (setter/c dmatrix-set-label-upper-bound! (dm xs) (row-values/c (data-source dm)))]
-  [dmatrix-set-group! (setter/c dmatrix-set-group! (dm sizes) (group/c (data-source dm)))]
+   (setter/c dmatrix-set-label-upper-bound! (dm xs) (row-values/c (data-source dm) #:optional? #f))]
+  [dmatrix-set-group!
+   (setter/c dmatrix-set-group! (dm sizes) (group/c (data-source dm) #:optional? #f))]
   [dmatrix-set-feature-names!
    (setter/c dmatrix-set-feature-names! (dm names) (feature-names/c (dmatrix-cols dm)))]
   [dmatrix-set-feature-types!

@@ -169,7 +169,9 @@
              (and (named-data? X)
                   (feature-names X
                                  columns
-                                 (used-columns (label-columns y X #:text? #t) sample-weight qid)))
+                                 (used-columns #:labels (label-columns y X #:text? #t)
+                                               sample-weight
+                                               qid)))
              #:missing missing
              #:categorical categorical
              #:unseen-category unseen-category

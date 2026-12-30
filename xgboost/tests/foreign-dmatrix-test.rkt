@@ -12,7 +12,9 @@
            rackunit
            "../foreign.rkt"
            (submod "../foreign.rkt" unsafe)
-           (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces))
+           (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces)
+           ;; XGBoost lists the directory of a text file, which must not change meanwhile.
+           (only-in "fixtures.rkt" call-with-temporary-directory put!))
 
   ;; --- Global APIs --------------------------------------------------------
   (check-regexp-match #rx"^[0-9]+\\.[0-9]+\\.[0-9]+$" (xgboost-version))
@@ -124,23 +126,15 @@
         (check-false (member (exact->inexact missing) (apply append (dmatrix->list dm)))))))
 
   (test-case "dmatrix-create-from-uri loads libsvm"
-    (define tmp (make-temporary-file "xgboost-uri-~a.libsvm"))
-    (dynamic-wind
-      void
-      (lambda ()
-        (call-with-output-file tmp
-          (lambda (out)
-            (displayln "0 1:1 3:3" out)
-            (displayln "1 2:5 3:6" out))
-          #:exists 'truncate)
-        (define dm
-          (dmatrix-create-from-uri
-           (format "{\"uri\":\"~a?format=libsvm\",\"silent\":1}"
-                   (path->string tmp))))
-        (check-equal? (dmatrix-nrow dm) 2)
-        (check-equal? (dmatrix-ncol dm) 4)
-        (dmatrix-free! dm))
-      (lambda () (when (file-exists? tmp) (delete-file tmp)))))
+    (call-with-temporary-directory
+     (lambda (dir)
+       (define file (build-path dir "rows.libsvm"))
+       (put! "0 1:1 3:3\n1 2:5 3:6\n" file)
+       (define dm
+         (dmatrix-create-from-uri (format "{\"uri\":\"~a?format=libsvm\",\"silent\":1}" file)))
+       (check-equal? (dmatrix-nrow dm) 2)
+       (check-equal? (dmatrix-ncol dm) 4)
+       (dmatrix-free! dm))))
 
   (test-case "dmatrix finalizer path: drop reference, collect-garbage"
     (let loop ([i 0])

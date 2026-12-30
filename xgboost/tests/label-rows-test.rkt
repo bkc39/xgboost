@@ -8,10 +8,13 @@
            (only-in datasets/core dataset-missing dataset-table)
            ffi/vector
            (only-in polars dataframe series)
+           (only-in racket/dict in-dict)
            (only-in racket/flonum flvector)
+           (only-in racket/format ~a)
            (only-in racket/list append* range)
            (only-in racket/match match-define)
            rackunit
+           (only-in threading ~>)
            (only-in "../core/input-contracts.rkt" data-source label-rows-problem)
            "../main.rkt"
            "fixtures.rkt"
@@ -23,7 +26,6 @@
   (define three (map (lambda (row) (cons 9.0 row)) two))
   (define one '((0.5) (1.5) (2.5) (3.5)))
 
-  ;; The forms of rows of labels, each as a pair of its name and the labels.
   (define (label-forms labels)
     (append (for/list ([k (in-list data-kinds)]
                        #:unless (kind-flat? k))
@@ -44,9 +46,9 @@
 
   (test-case "the labels of a matrix are the rows that it was given"
     (for* ([labels (in-list (list two three))]
-           [form (in-list (label-forms labels))])
+           [(form given) (in-dict (label-forms labels))])
       (with-check-info (['form form])
-        (check-equal? (dmatrix-label (dmatrix rows #:labels (cdr form))) labels)))
+        (check-equal? (~> rows (dmatrix #:labels given) dmatrix-label) labels)))
     (check-equal? (dmatrix-label (dmatrix rows #:labels '#(#(1 2) (3 4) #(1/2 6) (7 8))))
                   '((1.0 2.0) (3.0 4.0) (0.5 6.0) (7.0 8.0)))
     (check-equal? (dmatrix-label (dmatrix '((1 2)) #:labels '((1 2)))) '((1.0 2.0)))
@@ -71,6 +73,16 @@
       (define other (dmatrix X #:labels '("y1" "y2") #:columns '("b")))
       (check-equal? (predict model X #:columns '("b")) (predict model other))))
 
+  (test-case "an evaluation table, and a table to go on with, have no feature of a label's column"
+    (define labels '("y0" "y1" "y2"))
+    (define (train-on X #:from [from #f])
+      (train X #:labels labels #:rounds 1 #:from from #:evals (list (cons "same" X))
+             #:verbosity 0 #:verbose-eval #f))
+    (for ([X (in-list (named-tables three))])
+      (define model (train-on X))
+      (check-equal? (booster-feature-names model) '("a" "b"))
+      (check-equal? (booster-boosted-rounds (train-on X #:from model)) 2)))
+
   (test-case "one column of labels is a label for each row"
     (define flat (append* one))
     (define (model-bytes X labels)
@@ -79,9 +91,9 @@
       (booster->model-bytes
        (train dm #:rounds 3 #:params '((min_child_weight . 0)) #:verbosity 0)))
     (define expected (model-bytes rows flat))
-    (for ([form (in-list (label-forms one))])
+    (for ([(form given) (in-dict (label-forms one))])
       (with-check-info (['form form])
-        (check-equal? (model-bytes rows (cdr form)) expected)))
+        (check-equal? (model-bytes rows given) expected)))
     (for ([X (in-list (named-tables one))])
       (define of-names (model-bytes X "y0"))
       (for ([names (in-list '(y0 ("y0") (y0)))])
@@ -125,13 +137,11 @@
     (for ([dm (in-list (list (dmatrix none #:labels '("y" "z")) (dmatrix none #:labels labels)))])
       (check-equal? (dmatrix-label dm) '())))
 
-  ;; The refusal of the same labels by each function that takes them.
   (define (check-every kind patterns labels #:X [X rows])
-    (define (check who thunk)
-      (check-refused kind who patterns thunk))
-    (define in-labels
-      (if (eq? kind 'contract) "the #:labels argument of" "#:labels"))
-    (set! patterns (cons in-labels patterns))
+    (define (check who thunk #:argument [argument "#:labels"])
+      (define named
+        (if (eq? kind 'contract) (format "the ~a argument of" argument) argument))
+      (check-refused kind who (cons named patterns) thunk))
     (check 'dmatrix (lambda () (dmatrix X #:labels labels)))
     (check 'train (lambda () (train X #:labels labels #:rounds 1)))
     (check 'cv (lambda () (cv X #:labels labels #:rounds 1)))
@@ -142,8 +152,8 @@
                (csc->dmatrix column-indptr row-indices column-entries 4 #:labels labels)))
       (check 'columns->dmatrix
              (lambda () (columns->dmatrix (rows->columns rows) #:labels labels)))
-      (set! patterns (cons (if (eq? kind 'contract) "argument of" "xs") (cdr patterns)))
-      (check 'dmatrix-set-label! (lambda () (dmatrix-set-label! (dmatrix rows) labels)))))
+      (check 'dmatrix-set-label! #:argument "xs"
+             (lambda () (dmatrix-set-label! (dmatrix rows) labels)))))
 
   (test-case "labels that do not fit the rows are refused"
     (check-every 'contract '("row 2 has 1 labels, row 0 has 2") '((1 2) (3 4) (5) (7 8)))
@@ -186,6 +196,46 @@
     (define words
       (dataframe (list (series '(1 2 3 4) #:name "y") (series '("a" "b" "c" "d") #:name "z"))))
     (check-every 'read '("has a column that is not numeric" "column: \"z\"") words))
+
+  (test-case "only labels may be a list of columns"
+    (define X (dataset-table '("a" "b" "y") '((1 2) (4 1) (0 1))))
+    (define names '("a" "b"))
+    (define text "has an element that is not a real number")
+    (define (complaint keyword problem)
+      (list (~a keyword " " problem) "row: 0" "element: \"a\""))
+    (check-refused 'read 'dmatrix (complaint "#:weights" text)
+                   (lambda () (dmatrix X #:weights names)))
+    (check-refused 'read 'dmatrix (complaint "#:base-margin" text)
+                   (lambda () (dmatrix X #:base-margin names)))
+    (check-refused 'read 'dmatrix (complaint "#:qid" "has an element that is not an integer")
+                   (lambda () (dmatrix X #:qid names)))
+    (check-refused 'read 'dmatrix (complaint "#:label-lower-bound" text)
+                   (lambda () (dmatrix X #:label-lower-bound names)))
+    (check-refused 'read 'dmatrix (complaint "#:label-upper-bound" text)
+                   (lambda () (dmatrix X #:label-upper-bound names)))
+    (check-refused 'read 'train (complaint "#:weights" text)
+                   (lambda () (train X #:labels "y" #:weights names)))
+    (check-refused 'read 'xgb-regressor-fit (complaint "#:sample-weight" text)
+                   (lambda () (xgb-regressor-fit X "y" #:sample-weight names)))
+    (refused contract train ("evaluation set \"same\" needs #:weights to name a column")
+             (train X #:labels "y" #:weights names #:evals (list (cons "same" X)))))
+
+  (test-case "the values of a matrix are replaced, not taken away"
+    (define dm (dmatrix rows #:labels two))
+    (define ranked (dmatrix rows #:group '(3 1)))
+    (define-values (per-row per-group sizes)
+      (values "expected a sequence with one entry per row"
+              "expected a sequence with one weight per group"
+              "expected a sequence of group sizes"))
+    (refused contract dmatrix-set-label! (per-row) (dmatrix-set-label! dm #f))
+    (refused contract dmatrix-set-weight! (per-row) (dmatrix-set-weight! dm #f))
+    (refused contract dmatrix-set-weight! (per-group) (dmatrix-set-weight! ranked #f))
+    (refused contract dmatrix-set-base-margin! (per-row) (dmatrix-set-base-margin! dm #f))
+    (refused contract dmatrix-set-label-lower-bound! (per-row)
+             (dmatrix-set-label-lower-bound! dm #f))
+    (refused contract dmatrix-set-label-upper-bound! (per-row)
+             (dmatrix-set-label-upper-bound! dm #f))
+    (refused contract dmatrix-set-group! (sizes) (dmatrix-set-group! dm #f)))
 
   (test-case "a column of labels is no feature"
     (for ([X (in-list (named-tables two))])

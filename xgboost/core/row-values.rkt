@@ -1,7 +1,5 @@
 #lang racket/base
 
-;; The arguments with values for each row are read here, as `input.rkt` reads the features.
-
 (require ffi/vector
          (only-in polars column-names dtype ref series->vector series?)
          (only-in racket/flonum fl< flabs)
@@ -55,9 +53,9 @@
 
 ;; proc: ((at row column cell) -> any) -> any, which calls it for every cell, `at` row-major.
 ;; what: the field of an error that has the column.
-(define (cells-by-row->f32vector s nrow ncol what for-each)
+(define (cells-by-row->f32vector s nrow ncol what visit-cells)
   (define out (make-f32vector (* nrow ncol)))
-  (for-each
+  (visit-cells
    (lambda (at row column cell)
      (define x (cell->flonum cell))
      (define problem (number-problem x 'finite))
@@ -80,23 +78,22 @@
 ;; The columns of X that labels name, or #f. text?: labels may be text too, so a list with
 ;; one for each row has the labels.
 (define (label-columns v X #:text? [text? #f])
-  (define names (if (named-data? X) (named-columns v) '()))
+  (define names (if (named-data? X) (named-label-columns v) '()))
   (and (pair? names)
        (not (and text? (list? v) (= (length v) (data-rows X #f))))
        names))
 
 (define (columns->f32vector s names X)
   (define ncol (length names))
-  (define (for-each write!)
+  (define (visit-cells write!)
     (for ([name (in-list names)]
           [j (in-naturals)])
       (define cells (column-cells X name))
       (define type (if (series? cells) (dtype cells) 'real))
       (for-each-cell (lambda (i cell) (write! (+ (* i ncol) j) i name cell))
                      (numeric-cells s name cells type))))
-  (cells-by-row->f32vector s (data-rows X #f) ncol "label" for-each))
+  (cells-by-row->f32vector s (data-rows X #f) ncol "label" visit-cells))
 
-;; Labels: a number per row, or several: rows of them, a table of them, or columns of X.
 (define (labels->f32vector s v X)
   (define (read-columns names table)
     (match names
@@ -108,7 +105,6 @@
     [(rows? v) (rows->f32vector s v "label")]
     [else (row-values->f32vector s v X 'finite)]))
 
-;; Lists in lists, of the lengths in `shape`.
 (define (nested vector shape [start 0])
   (match shape
     [(list n)

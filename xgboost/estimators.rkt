@@ -42,8 +42,9 @@
                                                   #:objective objective-argument:id))
                                  #:result result/c:expr)
   #:with (query ...) #'(~? (qid) ())
-  #:with used #'(used-columns (label-columns y X #:text? #t) |#:sample-weight| query ...)
-  #:with named #'`(("y" . ,(label-columns y X #:text? #t))
+  #:with labels #'(label-columns y X #:text? #t)
+  #:with used #'(used-columns #:labels labels |#:sample-weight| query ...)
+  #:with named #'`(("y" . ,labels)
                    ("#:sample-weight" . ,|#:sample-weight|) ("#:qid" . ,query) ...)
   (rename-contract
    (->i ([X data/c]

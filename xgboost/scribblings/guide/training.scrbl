@@ -282,8 +282,9 @@ gives them all:
 (map (compose1 length booster-dump) (list by-target at-once))
 ]
 
-An evaluation set must have as many labels for each row. An @racket[#:objective-fn] or
-@racket[#:metric-fn] gets the predictions row by row: see @racket[train].
+An evaluation set must have as many labels for each row as the training data. An
+@racket[#:objective-fn] or @racket[#:metric-fn] gets the predictions row by row: see
+@racket[train].
 
 @section[#:tag "own-loop"]{Your own loop}
 

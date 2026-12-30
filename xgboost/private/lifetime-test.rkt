@@ -6,6 +6,7 @@
            (only-in racket/file display-to-file)
            racket/list
            rackunit
+           (only-in threading ~>)
            (prefix-in ffi: "../foreign.rkt")
            (only-in "../foreign/array-interface.rkt" pinned-buffer-count)
            "../main.rkt"
@@ -149,7 +150,8 @@
       (define matrices (append* (for/list ([_ (in-range 4)]) (make-and-drop 100))))
       (check-equal? (count weak-box-value matrices) 0)
       (check-equal? (pinned-buffer-count) buffers)
-      (define size-of-labels (quotient (* 4 nrow (length (flatten (vector-ref labels 0)))) 1024))
+      (define labels-per-row (~> labels (vector-ref 0) flatten length))
+      (define size-of-labels (quotient (* 4 nrow labels-per-row) 1024))
       (when memory
         (check < (- (process-memory "VmRSS:") memory) (* 100 size-of-labels)))))
 
