@@ -105,7 +105,7 @@ read the same data. The contracts of this chapter use these names, which
   @racket[#t] or a list whose elements are names of columns, or pairs of such a name
   and the list of its categories: see @secref["reference-categories"].}
  @item{@racketidfont{param-value/c}: the value of a parameter of XGBoost: a string,
-  symbol, keyword, boolean, real number but NaN, or list of two or more real numbers.}]
+  symbol, keyword, boolean, real number except NaN, or list of two or more real numbers.}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as

@@ -179,7 +179,8 @@
     (booster-set-param! model 'objective "multi:softprob")
     (booster-update-one-iter! model 0 classes)
     (check-equal? (length (car (predict model classes))) 3)
-    (check-kept 'booster-set-param! (expectiles #:rounds 0) 3 2 (setting 'expectile_alpha '(0.1 0.9)))
+    (check-kept 'booster-set-param! (expectiles #:rounds 0) 3 2
+                (setting 'expectile_alpha '(0.1 0.9)))
     (define untrained (booster))
     (booster-set-param! untrained 'num_class 4)
     (booster-set-param! untrained 'num_class 3)

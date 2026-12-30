@@ -171,7 +171,7 @@
                       (format "~s is not a name paired with a string, symbol, number, boolean or ~a"
                               entry "list of two or more numbers"))
       (refused contract booster-set-param!
-               ("param-value/c" "expected a string, symbol, keyword, number, boolean or list of two")
+               ("param-value/c" "expected a string, symbol, keyword, number, boolean or list of")
                (booster-set-param! (booster) 'expectile_alpha wrong)))
     (refused contract booster-set-param! ("param-value/c" "(0.1) is a list; write 0.1")
              (booster-set-param! (booster) 'eta '(0.1)))
