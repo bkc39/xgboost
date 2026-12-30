@@ -201,10 +201,10 @@
 
 ;; Python predicts with the others from a DMatrix; for a model on a GPU, after a warning.
 (define (predicts-in-place? b #:who who)
-  (match (~> b (booster-config #:who who) learner)
-    [(hash* ['gradient_booster (hash* ['name kind])]
-            ['generic_param (hash* ['device device])])
-     (and (equal? device "cpu") (not (equal? kind "gblinear")))]))
+  (match-define (hash* ['gradient_booster (hash* ['name kind])]
+                       ['generic_param (hash* ['device device])])
+    (~> b (booster-config #:who who) learner))
+  (and (equal? device "cpu") (not (equal? kind "gblinear"))))
 
 (define (booster-objective b #:who who)
   (~> b (booster-config #:who who) learner (hash-ref 'objective) (hash-ref 'name)))
