@@ -96,11 +96,15 @@
     [(symbol? v) (symbol->string v)]
     [(keyword? v) (keyword->string v)]
     [(boolean? v) (if v "true" "false")]
-    [(exact-integer? v) (number->string v)]
+    [(int64? v) (number->string v)]
     [(real? v) (real->param-string (real->double-flonum v))]
     [(and (list? v) (andmap real? v))
      (string-join (map param-value->string v) "," #:before-first "(" #:after-last ")")]
     [else (format "~a" v)]))
+
+;; XGBoost misreads the digits of a larger one, but not a float.
+(define (int64? v)
+  (and (exact-integer? v) (<= (- (expt 2 63)) v (sub1 (expt 2 63)))))
 
 ;; XGBoost reads some parameters as JSON, where these are its names for what JSON does not
 ;; have, and takes "-inf" for a number.

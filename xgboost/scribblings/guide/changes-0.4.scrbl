@@ -77,6 +77,10 @@ These calls raise an exception now:
  @item{@racket[booster-set-param!], @racket[booster-set-config!] or @racket[#:from] with
        parameters that give a model with rounds another number of outputs, such as another
        @tt{num_class}, or another number of numbers in @tt{quantile_alpha};}
+ @item{@racket[booster-set-config!] with the configuration of another objective than the
+       model's;}
+ @item{an infinite parameter, such as @racket['(eta . +inf.0)], unless it is @tt{gamma},
+       @tt{lambda}, @tt{alpha} or @tt{min_child_weight};}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
 A model that is cut off, or whose sizes are wrong, could end the process, and is an error

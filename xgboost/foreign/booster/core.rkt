@@ -4,13 +4,11 @@
 ;; shape queries, parameter setting, and the per-iteration update calls.
 
 (require ffi/vector
-         (only-in racket/dict in-dict)
          "../error.rkt"
          "../raw/booster.rkt"
          "../structs.rkt"
-         (only-in "kept-outputs.rkt" check-param-outputs params->json)
+         (only-in "kept-outputs.rkt" set-params!)
          (only-in "kept-predictions.rkt"
-                  change-params!
                   count-version!
                   create-booster
                   follow-margin!
@@ -57,26 +55,11 @@
 (define (booster-num-feature h #:who [who 'booster-num-feature])
   (xgb-check who (xgb-booster-num-feature/raw h)))
 
-;; A learning rate may change in every round, and to learn the widths again is slow.
-(define (rate? key)
-  (member key '("eta" "learning_rate")))
-
 (define (booster-set-param! h key value #:who [who 'booster-set-param!])
-  (define (raw)
-    (xgb-booster-set-param/raw h key value))
-  (check-param-outputs who h (list (cons key value)))
-  (xgb-check who
-             (change-params! h raw #:outputs? (not (rate? key)))))
+  (set-params! who h (list (cons key value))))
 
 (define (booster-set-params! h params #:who [who 'booster-set-params!])
-  (define config (params->json params))
-  (define (raw)
-    (xgb-booster-set-params/raw h config))
-  (define only-rates?
-    (for/and ([(key _value) (in-dict params)])
-      (rate? key)))
-  (check-param-outputs who h params)
-  (xgb-check who (change-params! h raw #:outputs? (not only-rates?))))
+  (set-params! who h params))
 
 (define (booster-update-one-iter! h iter dtrain #:who [who 'booster-update-one-iter!])
   (define (raw)

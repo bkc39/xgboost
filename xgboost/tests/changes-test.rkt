@@ -175,7 +175,9 @@
       [(booster-set-param! model 'expectile_alpha '(0.5)) #rx"param-value/c"]
       [(booster-set-param! model 'num_class 2) #rx"another number of outputs"]
       [(booster-set-config! model (booster-config (train data #:objective "reg:normal")))
-       #rx"another number of outputs"]
+       #rx"another objective than the model"]
+      [(booster-set-param! model 'eta +inf.0) #rx"param-value/c"]
+      [(xgb-regressor-fit rows '(1.0 2.0) #:learning-rate +inf.0) #rx"contract violation"]
       [(train data
               #:from (train data
                             #:objective "reg:quantileerror"

@@ -105,7 +105,9 @@ read the same data. The contracts of this chapter use these names, which
   @racket[#t] or a list whose elements are names of columns, or pairs of such a name
   and the list of its categories: see @secref["reference-categories"].}
  @item{@racketidfont{param-value/c}: the value of a parameter of XGBoost: a string,
-  symbol, keyword, boolean, real number except NaN, or list of two or more real numbers.}]
+  symbol, keyword, boolean, real number except NaN, or list of two or more real numbers.
+  A number must have a finite float. Only @tt{gamma}, @tt{lambda}, @tt{alpha} and
+  @tt{min_child_weight}, by any of their names, can be @racket[+inf.0].}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
@@ -748,9 +750,15 @@ set: set @tt{num_class} before an objective for classes. Give
 @racket["reg:quantileerror"] and @racket["reg:expectileerror"] to @racket[train], with their
 alphas: XGBoost forgets the alphas that are set before the objective.
 
-A value that gives a model with rounds another number of outputs is an error, here and in
-@racket[train] with @racket[#:from]: another number of classes or alphas, or an objective
-with other outputs. Other alphas of the same number are not.
+After an error the model is as it was: it predicts the same and saves as the same bytes. A
+parameter that does not fit a model with rounds is an error, here and in @racket[train] with
+@racket[#:from]:
+
+@itemlist[
+ @item{another number of classes or alphas, though not other alphas of the same number;}
+ @item{an objective with other outputs, such as @racket["reg:squarederror"] for a model of
+       three classes or of @racket["reg:normal"];}
+ @item{another kind of booster.}]
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]
@@ -1051,8 +1059,9 @@ XGBoost's wire format; treat it as opaque.
 }
 
 @defproc[(booster-set-config! [booster booster?] [config string?]) void?]{
-Loads a JSON configuration produced by @racket[booster-config]. One that gives a model with
-rounds another number of outputs is an error.
+Loads a JSON configuration produced by @racket[booster-config]. For a model that
+has trained or was loaded, one of another objective or another number of outputs is an error.
+After an error the model is as it was.
 }
 
 @defproc[(booster-dump [booster booster?]

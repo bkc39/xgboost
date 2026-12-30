@@ -115,7 +115,7 @@
   (test-case "a first score for each output"
     (check-equal? (predict (fit "reg:normal" '(base_score . (1 0.5)) #:rounds 0) '((0 0 0)))
                   '((1.0 0.5)))
-    (for ([score (in-list '((1 +nan.0) (1 +inf.0) (1 0.5 3)))])
+    (for ([score (in-list '((1 +nan.0) (1 +inf.0) (1 -inf.0) (1 0.5 3)))])
       (check-exn #rx"^train: .*base_score"
                  (lambda () (fit "reg:normal" (cons 'base_score score) #:rounds 1))))
     (define (first-scores base-score)
@@ -127,24 +127,53 @@
     (check-equal? (first-scores '(1 2 3)) '((1.0 2.0 3.0)))
     (check-near (flatten (first-scores '(3 2 1))) '(3 3 3) 1e-5))
 
-  (test-case "an infinite parameter is right or refused, and none is NaN"
-    (define (scores-with name value)
-      (predict (fit "reg:squarederror" (cons name value)) '((0 0 0) (1 1 1))))
-    (for ([name (in-list '(gamma lambda min_child_weight))])
-      (check-true (apply = (scores-with name +inf.0)) (symbol->string name)))
-    (check-exn #rx"^train: .*learning_rate" (lambda () (scores-with 'eta -inf.0)))
-    (for ([score (in-list '(+inf.0 -inf.0))])
-      (check-exn #rx"^train: .*base_score" (lambda () (scores-with 'base_score score))))
-    (define problem "a parameter cannot be NaN")
+  (define-syntax-parse-rule (refused-value name value problem)
+    (let* ([key name] [v value] [params (list (cons key v))])
+      (refused contract train ("the #:params argument of" problem) (train dm #:params params))
+      (refused contract cv ("the #:params argument of" problem) (cv dm #:params params))
+      (refused contract xgb-regressor-fit ("the #:params argument of" problem)
+               (xgb-regressor-fit X numbers #:params params))
+      (refused contract booster-set-param! (problem) (booster-set-param! (booster) key v))))
+
+  (define (bytes-with name value)
+    (booster->model-bytes (fit "reg:squarederror" (cons name value) #:rounds 3)))
+
+  (test-case "infinity is right for a parameter that limits a tree: one value for every row"
+    (for ([name (in-list '(gamma min_split_loss lambda reg-lambda alpha #:reg_alpha
+                                 "min_child_weight"))])
+      (with-check-info (['name name])
+        (define scores (predict (fit "reg:squarederror" (cons name +inf.0)) dm))
+        (check-true (andmap rational? scores))
+        (check-true (apply = scores))
+        (check-not-exn (lambda () (booster-set-param! (booster) name +inf.0))))))
+
+  (test-case "infinity is refused for every other parameter, and -inf.0 and NaN for all"
+    (define infinite "this parameter cannot be infinite")
+    (for ([name (in-list '(eta learning-rate #:learning_rate "base_score" max_delta_step
+                               scale_pos_weight huber_slope subsample max_depth))])
+      (refused-value name +inf.0 infinite)
+      (refused-value name -inf.0 infinite))
+    (refused-value 'gamma -inf.0 infinite)
     (for ([name (in-list '(eta gamma subsample max_delta_step))])
-      (define params (list (cons name +nan.0)))
-      (refused contract train ("#:params" (format "(~a . +nan.0): ~a" name problem))
-               (train dm #:params params))
-      (refused contract cv (problem) (cv dm #:params params))
-      (refused contract xgb-regressor-fit (problem) (xgb-regressor-fit X numbers #:params params))
-      (refused contract booster-set-param! (problem) (booster-set-param! (booster) name +nan.0)))
-    (refused contract train ("#:eta" problem) (train dm #:eta +nan.0))
-    (refused contract cv ("#:eta" problem) (cv dm #:eta +nan.0)))
+      (refused-value name +nan.0 "a parameter cannot be NaN"))
+    (refused contract train ("#:params" "(eta . +inf.0): this parameter cannot be infinite")
+             (train dm #:params '((eta . +inf.0))))
+    (for ([(eta problem) (in-hash (hash +inf.0 infinite
+                                        -inf.0 infinite
+                                        +nan.0 "a parameter cannot be NaN"
+                                        (expt 10 400) "the number has no finite float"))])
+      (refused contract train ("#:eta" problem) (train dm #:eta eta))
+      (refused contract cv ("#:eta" problem) (cv dm #:eta eta)))
+    (refused contract xgb-regressor-fit ("#:learning-rate" "rational?")
+             (xgb-regressor-fit X numbers #:learning-rate +inf.0)))
+
+  (test-case "an exact integer is its float, however large"
+    (for ([n (in-list (list 5 (expt 2 63) (- (expt 2 64) 1) (expt 10 30)))])
+      (check-equal? (bytes-with 'gamma n) (bytes-with 'gamma (exact->inexact n))))
+    (check-not-equal? (bytes-with 'lambda (expt 10 30)) (bytes-with 'lambda 0))
+    (for ([n (in-list (list (expt 10 400) (- (expt 10 400)) (/ (expt 10 400) 3)))])
+      (refused-value 'gamma n "the number has no finite float")
+      (refused-value 'expectile_alpha (list 0.1 n) "a number has no finite float")))
 
   (test-case "an objective with alphas cannot be set by itself, as XGBoost forgets the alphas"
     (for ([(objective alpha) (in-hash (hash "reg:expectileerror" "expectile_alpha"

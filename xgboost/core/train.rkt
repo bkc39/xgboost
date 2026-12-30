@@ -29,8 +29,6 @@
                   set-booster-impl-cache!
                   set-booster-impl-log!)
          (only-in "booster.rkt"
-                  booster-boosted-rounds
-                  booster-kind
                   booster-num-feature
                   booster-set-params!
                   params->pairs)
@@ -141,19 +139,6 @@
   (when (named-data? X)
     (check-names s (model-names model) (feature-names X columns (used-columns labels weights))))
   (model-coding 'train model))
-
-;; XGBoost makes a booster of another kind anew, without the rounds that it has.
-(define (call-keeping-rounds b change-params!)
-  (define rounds (booster-boosted-rounds b))
-  (define kind (booster-kind b #:who 'train))
-  (change-params!)
-  (define new-kind (booster-kind b #:who 'train))
-  (unless (or (zero? rounds) (equal? new-kind kind))
-    (raise-arguments-error 'train
-                           "#:from has rounds of another kind of booster, which would be dropped"
-                           "booster of #:from" kind
-                           "booster of the parameters" new-kind
-                           "rounds of #:from" rounds)))
 
 ;; Does not call the hooks after the training. -> #t if a hook stopped it after a round,
 ;; not before one.
@@ -317,9 +302,7 @@
                      #:num-class num-class
                      #:eval-metric eval-metric
                      #:verbosity verbosity))
-  (if from
-      (call-keeping-rounds b (lambda () (booster-set-params! b pairs #:who who)))
-      (booster-set-params! b pairs #:who who))
+  (booster-set-params! b pairs #:who who)
   (define-values (update! scores)
     (round-procedures who b dtrain (map cons eval-names eval-sets)
                       #:objective-fn objective-fn

@@ -185,7 +185,7 @@
          #:rounds [|#:rounds| exact-nonnegative-integer?]
          #:objective [|#:objective| any/c]
          #:objective-fn [|#:objective-fn| (or/c #f objective/c)]
-         #:eta [|#:eta| optional-param-value/c]
+         #:eta [|#:eta| eta/c]
          #:max-depth [|#:max-depth| any/c]
          #:num-class [|#:num-class| any/c]
          #:eval-metric [|#:eval-metric| eval-metric/c]
@@ -367,7 +367,10 @@
    (->* (path-string?)
         (#:name checkpoint-name/c #:interval exact-positive-integer?)
         training-callback?)]
-  [booster-set-param! (-> booster? any/c param-value/c void?)]
+  [booster-set-param!
+   (rename-contract (->i ([b booster?] [key any/c] [value (key) (param-value/c key)])
+                         [_result void?])
+                    '(-> booster? any/c param-value/c void?))]
   [booster-update-one-iter! (-> booster? exact-integer? dmatrix? void?)]
   [booster-train-one-iter!
    (-> booster? exact-integer? dmatrix? numbers/c numbers/c void?)]

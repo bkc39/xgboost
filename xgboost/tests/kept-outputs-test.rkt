@@ -13,6 +13,7 @@
                                booster-set-params!))
            "../main.rkt"
            (only-in "estimator-data.rkt" X numbers)
+           (only-in "log-lines.rkt" call-with-log-callback)
            "refusal.rkt")
 
   (define dm (dmatrix X #:labels numbers))
@@ -29,23 +30,38 @@
 
   (define (expectiles [alphas '(0.1 0.5 0.9)] #:rounds [rounds 3])
     (fit "reg:expectileerror" (cons 'expectile_alpha alphas) #:rounds rounds))
-  (define (quantiles) (fit "reg:quantileerror" '(quantile_alpha 0.1 0.5 0.9)))
-  (define (squared) (fit "reg:squarederror"))
+  (define (quantiles [alphas '(0.1 0.5 0.9)])
+    (fit "reg:quantileerror" (cons 'quantile_alpha alphas)))
+  (define (squared . params) (apply fit "reg:squarederror" params))
+  (define (normal) (fit "reg:normal"))
   (define (three-classes [rounds 3])
     (fit "multi:softprob" '(num_class . 3) #:data classes #:rounds rounds))
   (define (two-classes) (fit "binary:logistic" #:data sides))
 
-  ;; Checks that `change!` is refused by `who` and leaves the model as it was.
-  (define (check-kept who model outputs new-outputs change!)
+  (define (check-unchanged model change!)
     (define bytes (booster->model-bytes model))
     (define predictions (predict model X))
-    (check-refused 'read who
-                   (list "the parameters give another number of outputs than the model has"
-                         (format "outputs of the model: ~a" outputs)
-                         (format "outputs of the parameters: ~a" new-outputs))
-                   (lambda () (change! model)))
+    (define globals (xgboost-global-config))
+    (change!)
+    (check-equal? (predict model (dmatrix X)) predictions)
     (check-equal? (predict model X) predictions)
-    (check-equal? (booster->model-bytes model) bytes))
+    (check-equal? (booster->model-bytes model) bytes)
+    (check-equal? (predict (model-bytes->booster bytes) X) predictions)
+    (check-equal? (xgboost-global-config) globals))
+
+  ;; Checks that `change!` is refused by `who` and leaves the model as it was.
+  (define (check-kept who model outputs new-outputs change!)
+    (check-unchanged
+     model
+     (lambda ()
+       (check-refused 'read who
+                      (list "the parameters give another number of outputs than the model has"
+                            (format "outputs of the model: ~a\n" outputs)
+                            (regexp (format "outputs of the parameters: ~a$" new-outputs)))
+                      (lambda () (change! model))))))
+
+  (define (check-error-keeps model pattern change!)
+    (check-unchanged model (lambda () (check-exn pattern (lambda () (change! model))))))
 
   (define ((setting key value) model)
     (booster-set-param! model key value))
@@ -135,26 +151,38 @@
                   changed))
 
   (test-case "a trained model keeps its number of classes and labels"
-    (for ([entry (in-list `((,squared 1 2 num_class 2)
+    (for ([entry (in-list `((,squared 1 "2 classes" num_class 2)
                             (,squared 1 2 num_target "2")
-                            (,two-classes 1 3 num_class 3)
-                            (,three-classes 3 2 num_class 2)
-                            (,three-classes 3 4 num_class 4)
+                            (,two-classes 1 "3 classes" num_class 3)
+                            (,three-classes "3 classes" "2 classes" num_class 2)
+                            (,three-classes "3 classes" "4 classes" num_class 4)
+                            (,expectiles 3 "3 classes" num_class 3)
+                            (,three-classes "3 classes" "3 classes of 3 labels" num_target 3)
                             (,expectiles 3 2 num_target 2)))])
       (match-define (list make outputs new-outputs key value) entry)
       (with-check-info (['key key] ['value value])
         (check-kept 'booster-set-param! (make) outputs new-outputs (setting key value))))
-    (check-kept 'train (two-classes) 1 3
+    (check-kept 'train (two-classes) 1 "3 classes"
                 (continuing #:data sides '(objective . "multi:softprob") '(num_class . 3))))
 
   (test-case "a trained model takes no objective with other outputs"
     (for ([make (in-list (list squared expectiles three-classes))]
-          [outputs (in-list '(1 3 3))])
+          [outputs (in-list '(1 3 "3 classes"))])
       (check-kept 'booster-set-param! (make) outputs 2 (setting 'objective "reg:normal")))
     (check-kept 'train (expectiles) 3 2
                 (continuing '(objective . "reg:quantileerror") '(quantile_alpha 0.1 0.9)))
     (check-kept 'train (squared) 1 3
-                (continuing '(objective . "reg:expectileerror") '(expectile_alpha 0.1 0.5 0.9))))
+                (continuing '(objective . "reg:expectileerror") '(expectile_alpha 0.1 0.5 0.9)))
+    (check-kept 'train (three-classes) "3 classes" 3
+                (continuing '(objective . "reg:quantileerror") '(quantile_alpha 0.1 0.5 0.9)))
+    (check-kept 'train (expectiles) 3 "3 classes"
+                (continuing '(objective . "multi:softprob") '(num_class . 3))))
+
+  (test-case "an objective with a number for each label takes no classes, alphas or variance"
+    (for ([make (in-list (list normal expectiles quantiles three-classes))]
+          [outputs (in-list '(2 3 3 "3 classes"))])
+      (check-kept 'booster-set-param! (make) outputs 1 (setting 'objective "reg:squarederror"))
+      (check-kept 'train (make) outputs 1 (continuing '(objective . "reg:absoluteerror")))))
 
   (test-case "an objective with the same outputs, and parameters that change none"
     (check-equal? (predictions-shape
@@ -166,7 +194,11 @@
                             #:as 'predictions))
                   (list (dmatrix-rows dm) 3))
     (for ([entry (in-list `((,(three-classes) objective "multi:softmax")
-                            (,(fit "reg:normal") objective "reg:squarederror")
+                            (,(fit "reg:expectileerror" '(expectile_alpha . 0.5))
+                             objective "reg:squarederror")
+                            (,(normal) objective "reg:normal")
+                            (,(squared) base_score 3)
+                            (,(quantiles) base_score (1 2 3))
                             (,(squared) num_class 1)
                             (,(squared) expectile_alpha (0.1 0.9))
                             (,(quantiles) max_depth 3)))])
@@ -186,4 +218,168 @@
     (booster-set-param! untrained 'num_class 3)
     (booster-set-param! untrained 'objective "multi:softprob")
     (booster-update-one-iter! untrained 0 classes)
-    (check-equal? (length (car (predict untrained classes))) 3)))
+    (check-equal? (length (car (predict untrained classes))) 3))
+
+  (define (reread model)
+    (model-bytes->booster (booster->model-bytes model)))
+
+  (define counts
+    (dmatrix X #:labels (for/list ([i (in-range (dmatrix-rows dm))]) (modulo i 5))))
+  (define many-alphas
+    (for/list ([i (in-range 1 401)])
+      (/ i 401)))
+
+  (define ((setting-all params) model)
+    (foreign:booster-set-params! model params))
+
+  (define error-of-set #rx"^booster-set-params?!: FFI call failed")
+
+  (test-case "a parameter that XGBoost refuses leaves a model of any kind as it was"
+    (for* ([make (in-list (list squared
+                                quantiles
+                                three-classes
+                                (lambda () (quantiles many-alphas))
+                                (lambda () (fit "multi:softprob" #:data classes
+                                                '(num_class . 3)
+                                                '(multi_strategy . "multi_output_tree")))
+                                (lambda () (squared '(booster . "gblinear")))
+                                (lambda () (squared '(booster . "dart") '(rate_drop . 0.5)))
+                                (lambda () (squared '(num_parallel_tree . 3)))
+                                (lambda () (expectiles #:rounds 0))
+                                (lambda () (three-classes 0))))]
+           [model (in-list (list (make) (reread (make))))]
+           [params (in-list '((("base_score" . "[1,2]"))
+                              (("base_score" . "inf"))
+                              (("objective" . "reg:nothing"))
+                              (("eval_metric" . "nothing"))
+                              (("device" . "nothing"))
+                              (("eta" . "-1"))
+                              (("base_score" . "0.25") ("eta" . "-1") ("verbosity" . "0"))
+                              (("base_score" . "0.25") ("verbosity" . "9"))))])
+      (with-check-info (['params params])
+        (check-error-keeps model error-of-set (setting-all params)))))
+
+  (test-case "a parameter that XGBoost refuses once it has changed the objective or the forest"
+    (for ([entry (in-list `((,(squared) "objective" "multi:softmax")
+                            (,(fit "count:poisson" #:data counts) "objective" "binary:logistic")
+                            (,(quantiles) "quantile_alpha" "[0.5,0.1,0.9]")
+                            (,(fit "reg:tweedie" #:data sides) "tweedie_variance_power" "3")
+                            (,(two-classes) "scale_pos_weight" "-1")
+                            (,(fit "reg:squarederror" #:rounds 0) "num_parallel_tree" "0")))])
+      (match-define (list model key value) entry)
+      (with-check-info (['key key] ['value value])
+        (check-error-keeps model error-of-set (setting-all (list (cons key value)))))))
+
+  (test-case "a refused value of a parameter of the rounds to come is not used in them"
+    (define (next-bytes model)
+      (booster-update-one-iter! model 3 dm)
+      (booster->model-bytes model))
+    (define expected (next-bytes (squared)))
+    (for* ([(key values) (in-hash (hash 'eta '("-1" "1e39" "1/2")
+                                        'gamma '("-1" "low")
+                                        'lambda '(-1)
+                                        'subsample '(-0.5 1.5)
+                                        'colsample_bytree '(1.5)
+                                        'max_depth '(-1 1.5 "3.0" "nope")
+                                        'max_leaves '("1e39")
+                                        'seed '("nope")
+                                        'verbosity '(4 "loud")))]
+           [value (in-list values)])
+      (define model (squared))
+      (with-check-info (['key key] ['value value])
+        (check-error-keeps model error-of-set (setting key value))
+        (check-not-exn (lambda () (booster-set-param! model 'objective "reg:squarederror")))
+        (check-equal? (booster-boosted-rounds (train dm #:from model #:rounds 1)) 4)
+        (check-equal? (next-bytes model) expected))))
+
+  (test-case "a trained model keeps its kind of booster, and its rounds"
+    (define model (squared))
+    (check-error-keeps model #rx"^booster-set-param!: the rounds .* another kind of booster"
+                       (setting 'booster "gblinear"))
+    (check-equal? (booster-boosted-rounds model) 3))
+
+  (define (check-config-refused model config pattern)
+    (check-error-keeps model (regexp (string-append "^booster-set-config!: " pattern))
+                       (lambda (b) (booster-set-config! b config)))
+    (check-error-keeps model (regexp (string-append "^booster-load-json-config!: " pattern))
+                       (lambda (b) (foreign:booster-load-json-config! b config))))
+
+  (test-case "a configuration of another objective is refused, and the objective can change later"
+    (define model (squared))
+    (for ([other (in-list (list two-classes three-classes expectiles))])
+      (check-config-refused model (booster-config (other)) ".*another objective than the model"))
+    (check-config-refused (three-classes) (booster-config (squared)) ".*another objective")
+    (define changed (reread model))
+    (booster-set-param! model 'objective "count:poisson")
+    (booster-set-param! changed 'objective "count:poisson")
+    (check-equal? (predict model X) (predict changed X))
+    (check-not-equal? (predict model X) (predict (squared) X)))
+
+  (test-case "a configuration of the same objective with other outputs, or that is damaged"
+    (define four-classes
+      (fit "multi:softprob" '(num_class . 4) #:data classes))
+    (check-config-refused (three-classes) (booster-config four-classes)
+                          ".*of the model: 3 classes\n.*of the parameters: 4 classes")
+    (define config (booster-config (squared)))
+    (check-config-refused (squared) (string-replace config "\"num_class\":\"0\"" "\"num_class\":\"3\"")
+                          ".*of the parameters: 3 classes")
+    (for ([damaged (in-list (list "" "nope" "[1]" "null" (substring config 0 200)
+                                  (string-replace config "\"max_depth\":\"" "\"max_depth\":\"x")
+                                  (string-replace config "\"generic_param\"" "\"parameters\"")))])
+      (check-config-refused (squared) damaged "FFI call failed")))
+
+  (define (warnings-of thunk)
+    (define lines '())
+    (call-with-log-callback (lambda (line) (set! lines (cons line lines))) thunk)
+    (reverse lines))
+
+  (define (call-with-verbosity verbosity thunk)
+    (define before (xgboost-global-config))
+    (dynamic-wind
+      (lambda () (xgboost-set-global-config! (format "{\"verbosity\":~a}" verbosity)))
+      thunk
+      (lambda () (xgboost-set-global-config! before))))
+
+  (test-case "XGBoost warns once of a change, and the verbosity is as before"
+    (define linear #rx"reg:linear is now deprecated")
+    (define (check-lines verbosity expected change!)
+      (define lines
+        (call-with-verbosity
+         verbosity
+         (lambda ()
+           (define before (xgboost-global-config))
+           (begin0 (warnings-of change!)
+                   (check-equal? (xgboost-global-config) before)))))
+      (check-equal? (length lines) (length expected))
+      (for ([line (in-list lines)] [pattern (in-list expected)])
+        (check-regexp-match pattern line)))
+    (define (set-linear! model . params)
+      (foreign:booster-set-params! model (cons '("objective" . "reg:linear") params)))
+    (define model (squared))
+    (define line (squared '(booster . "gblinear")))
+    (check-lines 1 (list linear) (lambda () (set-linear! (reread model))))
+    (check-lines 0 '() (lambda () (set-linear! (reread model))))
+    (check-lines 1 (list linear)
+                 (lambda ()
+                   (check-exn #rx"nothing"
+                              (lambda () (set-linear! model '("eval_metric" . "nothing"))))))
+    (check-lines 1 '(#rx"gblinear` is deprecated")
+                 (lambda () (booster-set-config! line (booster-config line))))
+    ;; XGBoost gives this one once in a process.
+    (check-lines 1 '(#rx"manually specified the `updater`")
+                 (lambda () (booster-set-param! model 'updater "grow_quantile_histmaker"))))
+
+  (test-case "a parameter for the verbosity holds for the rest of the change, and after it"
+    (define (verbosity-after verbosity)
+      (define model (squared))
+      (call-with-verbosity
+       1
+       (lambda ()
+         (define lines
+           (warnings-of
+            (lambda ()
+              (foreign:booster-set-params! model `(("objective" . "reg:linear")
+                                                   ("verbosity" . ,verbosity))))))
+         (list (length lines) (xgboost-global-config)))))
+    (check-match (verbosity-after "0") (list 0 (regexp #rx"\"verbosity\":0")))
+    (check-match (verbosity-after "1") (list 1 (regexp #rx"\"verbosity\":1")))))

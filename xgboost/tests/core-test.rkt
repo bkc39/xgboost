@@ -95,10 +95,7 @@
              #:params (list* '(min_child_weight . 0) '(reg_lambda . 0) params)
              #:rounds 1))
     (check-equal? (length (remove-duplicates (predict (fit) rows))) 4)
-    (for ([infinite (in-list (list +inf.0 (/ (expt 10 400) 3)))])
-      (check-equal? (length (remove-duplicates (predict (fit (cons 'gamma infinite)) rows))) 1))
-    (check-exn #rx"value -inf for Parameter max_delta_step"
-               (lambda () (fit '(max_delta_step . -inf.0)))))
+    (check-equal? (length (remove-duplicates (predict (fit '(gamma . +inf.0)) rows))) 1))
 
   (test-case "binary classification probabilities"
     (define dm

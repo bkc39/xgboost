@@ -6,32 +6,30 @@
          (only-in racket/contract/base
                   ->
                   ->i
-                  and/c
                   cons/c
                   flat-named-contract
                   if/c
                   listof
                   non-empty-listof
-                  not/c
                   or/c
                   rename-contract)
-         (only-in racket/format ~a ~s)
+         (only-in racket/format ~a ~e ~s)
          (only-in racket/list check-duplicates)
          (only-in racket/match match match-lambda)
-         (only-in racket/math nan?)
+         (only-in racket/math infinite? nan?)
          (only-in "../foreign.rkt" booster? dmatrix?)
-         (only-in "booster.rkt" params->pairs)
+         (only-in "booster.rkt" param-key->string params->pairs)
          (only-in "input-contracts.rkt" agrees data-source explained given input-agrees)
          (only-in "input.rkt" column-name->string column-name? data-names named-data? numbers?))
 
 (provide checkpoint-name/c
+         eta/c
          eval-history/c
          eval-metric/c
          evals/c
          hook/c
          metric-fn/c
          needs-evals
-         optional-param-value/c
          param-value/c
          params-problem
          params/c
@@ -134,32 +132,46 @@
   (flat-named-contract 'eval-history/c
                        (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
 
-;; Some parameters, as gamma, would take NaN and train another model without a word.
-(define nan-value? (and/c real? nan?))
-
 ;; A list of one is the slip (list key value) for (cons key value).
 (define param-value?
-  (or/c string? symbol? keyword? boolean?
-        (and/c real? (not/c nan?))
-        (cons/c real? (non-empty-listof real?))))
+  (or/c string? symbol? keyword? boolean? real? (cons/c real? (non-empty-listof real?))))
 
-(define (param-value-problem value)
+;; They limit or shrink a tree, so with infinity it has no splits, or its leaves are 0.
+;; XGBoost takes it for others too, as eta, and then predicts NaN.
+(define unlimited
+  '("gamma" "min_split_loss" "lambda" "reg_lambda" "alpha" "reg_alpha" "min_child_weight"))
+
+(define (too-large? v)
+  (and (rational? v) (infinite? (real->double-flonum v))))
+
+(define (number-problem key v)
+  (cond
+    [(nan? v) "a parameter cannot be NaN"]
+    [(too-large? v) "the number has no finite float"]
+    [(rational? v) #f]
+    [(and (positive? v) (member key unlimited)) #f]
+    [else "this parameter cannot be infinite"]))
+
+(define (value-problem key value)
   (match value
+    [(? real?) (number-problem key value)]
+    [(? pair? (? param-value?)) (and (ormap too-large? value) "a number has no finite float")]
     [(? param-value?) #f]
     [(list (? param-value? only)) (~a (~s value) " is a list; write " (~s only))]
-    [(? nan-value?) "a parameter cannot be NaN"]
     [_ "expected a string, symbol, keyword, number, boolean or list of two or more numbers"]))
 
-(define param-value/c (explained 'param-value/c param-value-problem))
+(define (param-value/c key)
+  (explained 'param-value/c (lambda (value) (value-problem (param-key->string key) value))))
 
-(define optional-param-value/c
-  (explained '(or/c #f param-value/c) (lambda (value) (and value (param-value-problem value)))))
+(define eta/c
+  (explained '(or/c #f param-value/c) (lambda (value) (and value (value-problem "eta" value)))))
 
 (define (param-problem entry)
   (match entry
-    [(cons (or (? string?) (? symbol?) (? keyword?)) (? param-value?)) #f]
+    [(cons (? (or/c string? symbol? keyword?) key) (? param-value? value))
+     (define problem (value-problem (param-key->string key) value))
+     (and problem (~a (~e entry) ": " problem))]
     [(list key value) (~a (~s entry) " is a list; write " (~s (cons key value)))]
-    [(cons _ (? nan-value?)) (~a (~s entry) ": a parameter cannot be NaN")]
     [_ (~a (~s entry) " is not a name paired with a string, symbol, number, boolean or list of "
            "two or more numbers")]))
 
