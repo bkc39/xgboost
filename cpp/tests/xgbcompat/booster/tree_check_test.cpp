@@ -461,10 +461,16 @@ TEST(XgbTreeCheckTest, ALinearModelHasItsWeights) {
 }
 
 TEST(XgbTreeCheckTest, IterationsAreGivenOrNot) {
+  const Model trained(kOneOutput);
+  EXPECT_EQ(
+      load(without_field(save(trained.booster, "json"), "iteration_indptr"),
+           "json"),
+      "");
   const Model m(Kind{.rounds = 0});
   ASSERT_EQ(xgb_booster_reset(m.booster), 0) << xgb_last_error();
   std::string saved = save(m.booster, "json");
-  EXPECT_EQ(load(without_field(saved, "iteration_indptr"), "json"), "");
+  expect_damaged(without_field(saved, "iteration_indptr"), "json",
+                 "there is no iteration_indptr, and it has no trees");
   const std::size_t at = places(saved, "iteration_indptr", true).at(0);
   saved.replace(at, 3, "[]");
   expect_damaged(saved, "json", "iteration_indptr is empty");
