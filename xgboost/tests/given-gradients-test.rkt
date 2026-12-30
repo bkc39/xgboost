@@ -257,7 +257,8 @@
     (for ([rounds (in-list '(0 4))])
       (define-values (b dtrain) (train-kind params #:rounds rounds))
       (predict-for-training b dtrain)
-      (booster-set-param! b "quantile_alpha" "[0.2, 0.8]")
+      (when (zero? rounds)
+        (booster-set-param! b "quantile_alpha" "[0.2, 0.8]"))
       (check-exn #rx"^booster-train-one-iter!: the gradient does not have one value .*outputs: 1$"
                  (lambda ()
                    (booster-train-one-iter! b rounds dtrain (margin 2) (make-f32vector 16 1.0))))

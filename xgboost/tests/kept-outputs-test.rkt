@@ -105,6 +105,8 @@
                           #:objective "reg:expectileerror"
                           #:params '((expectile_alpha 0.1 0.5 0.9)))))
     (check-kept 'train fitted 3 2 (continuing '(expectile_alpha 0.1 0.9)))
+    (check-kept 'booster-set-param! (booster-slice model 0 2) 3 2
+                (setting 'expectile_alpha '(0.1 0.9)))
     (booster-update-one-iter! model 3 dm)
     (check-kept 'booster-set-param! model 3 2 (setting 'expectile_alpha '(0.1 0.9))))
 

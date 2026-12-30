@@ -256,7 +256,10 @@
                          (keyword-apply xgb-classifier-fit (list keyword) (list value)
                                         (list rows words))))
         (check-refused 'contract 'xgb-classifier-params
-                       (list "the #:params argument of" (format "~a: expected " key))
+                       (list "the #:params argument of"
+                             (if (equal? value +nan.0)
+                                 (format "(~a . +nan.0): a parameter cannot be NaN" key)
+                                 (format "~a: expected " key)))
                        (lambda () (xgb-classifier-params #:params (list (cons key value))))))
       (for ([value (in-list inside)])
         (define params (dict-set '((n-estimators . 1) (verbosity . 0)) key value))

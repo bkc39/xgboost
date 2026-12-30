@@ -25,12 +25,12 @@
                              booster-num-feature
                              booster-set-param!
                              booster-set-params!))
-         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!))
          (only-in "../foreign/booster/inspect.rkt" string->score)
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-feature-score))
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
          (prefix-in foreign:
-                    (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config)))
+                    (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config))
+         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!)))
 
 (provide booster-num-feature
          booster-boosted-rounds

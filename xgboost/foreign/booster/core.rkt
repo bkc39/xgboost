@@ -11,6 +11,7 @@
          (only-in "kept-outputs.rkt" check-param-outputs params->json)
          (only-in "kept-predictions.rkt"
                   change-params!
+                  count-version!
                   create-booster
                   follow-margin!
                   replace-model!
@@ -43,9 +44,12 @@
   (xgb-check who (replace-model! b (lambda () (xgb-booster-reset/raw b)))))
 
 (define (booster-slice b begin-layer end-layer [step 1])
-  (wrap-booster (xgb-handle 'booster-slice
-                            (xgb-booster-slice/raw b begin-layer end-layer step))
-                '()))
+  (define slice
+    (wrap-booster (xgb-handle 'booster-slice
+                              (xgb-booster-slice/raw b begin-layer end-layer step))
+                  '()))
+  (count-version! slice)
+  slice)
 
 (define (booster-boosted-rounds h #:who [who 'booster-boosted-rounds])
   (xgb-check who (xgb-booster-boosted-rounds/raw h)))

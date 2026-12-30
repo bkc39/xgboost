@@ -9,7 +9,7 @@
          "../error.rkt"
          "../raw/booster.rkt"
          "../structs.rkt"
-         (only-in "kept-predictions.rkt" initialized? rounds?)
+         (only-in "kept-predictions.rkt" has-model? rounds?)
          (only-in "output-widths.rkt" booster-save-json-config config-outputs))
 
 (provide check-config-outputs
@@ -75,7 +75,7 @@
     (for/list ([(key value) (in-dict params)]
                #:when (member key output-keys))
       (cons key value)))
-  (when (and (pair? changes) (initialized? b))
+  (when (and (pair? changes) (has-model? b))
     (define config (booster-save-json-config b #:who who))
     (define now (output-params config))
     (unless (andmap (lambda (change) (member change now)) changes)
@@ -89,5 +89,5 @@
   (define new-outputs
     (with-handlers ([exn:fail? (lambda (_e) #f)])
       (objective-outputs config)))
-  (when (and new-outputs (initialized? b))
+  (when (and new-outputs (has-model? b))
     (check-outputs who (config-outputs (booster-save-json-config b #:who who)) new-outputs)))
