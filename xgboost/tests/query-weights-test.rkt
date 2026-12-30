@@ -122,7 +122,7 @@
     (for ([name (in-list names)]
           #:unless (regexp-match? #rx"^gpu:|^reg:linear$" name))
       (check-true (hash-has-key? objectives name) name))
-    (check-equal? (booster-objective (new-booster '((objective . "reg:linear"))) #:who 'test)
+    (check-equal? (booster-objective (new-booster (cons '(objective . "reg:linear") quiet)) #:who 'test)
                   "reg:squarederror"))
 
   (test-case "every objective but those that rank refuses a weight for each query"

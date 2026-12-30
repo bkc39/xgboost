@@ -208,6 +208,17 @@
       (dmatrix-set-group! dm two)
       (check-score-refused b (car (regexp-match #rx"^[a-z]+" metric)) dm)))
 
+  ;; The log goes nowhere, as CI fails a test that writes to the error port.
+  (define (make-talkative! b . params)
+    (call-with-log-callback void
+                            (lambda () (booster-set-params! b (append params '((verbosity . 2)))))))
+
+  (define (talkative-ranker . params)
+    (define b (booster))
+    (apply make-talkative! b '(objective . "rank:ndcg") '(tree_method . "exact") '(max_depth . 2)
+           params)
+    b)
+
   (test-case "a round or a scoring that the log broke off is noted"
     (define (check-breaks-off line use!)
       (define (stop text)
@@ -217,11 +228,8 @@
         (with-handlers ([symbol? values])
           (call-with-log-callback stop use!)))
       (check-equal? raised 'stop))
-    (define talkative '(verbosity . 3))
-    (define b (booster))
-    (booster-set-params! b (list '(objective . "rank:ndcg") '(updater . "grow_colmaker,prune")
-                                 '(tree_method . "exact") '(eval_metric . "ndcg")
-                                 '(eval_metric . "ams@0") talkative))
+    (define b (talkative-ranker '(updater . "grow_colmaker,prune")
+                                '(eval_metric . "ndcg") '(eval_metric . "ams@0")))
     (define dm (data sides #:group two))
     (check-breaks-off #rx"tree pruning end" (lambda () (booster-update-one-iter! b 0 dm)))
     (check-equal? (booster-boosted-rounds b) 1)
@@ -235,7 +243,7 @@
   (test-case "what the log changes after a scoring that failed is not taken for what was scored"
     ;; map refuses the grades.
     (define b (scoring "ndcg" "ams@0" "map"))
-    (booster-set-param! b "verbosity" 3)
+    (make-talkative! b)
     (define dm (data grades #:group two))
     (define (regroup! text)
       (when (regexp-match? #rx"best-ams-ratio" text)
@@ -243,6 +251,20 @@
     (check-failure (lambda () (call-with-log-callback regroup! (lambda () (score b dm)))))
     (check-equal? (dmatrix-group-ptr dm) '(0 4 8 12 16 20 24))
     (check-score-refused b "ndcg" dm))
+
+  (test-case "what the log changes after a round that failed is not taken for what was ranked"
+    (define dm (data grades #:group two))
+    ;; No updater grows a tree that has grown.
+    (define b (talkative-ranker '(updater . "grow_colmaker,prune,grow_colmaker")))
+    (define (relabel! text)
+      (when (regexp-match? #rx"tree pruning end" text)
+        (dmatrix-set-label! dm halves)))
+    (check-failure
+     (lambda () (call-with-log-callback relabel! (lambda () (booster-update-one-iter! b 0 dm)))))
+    (check-equal? (dmatrix-label dm) (map exact->inexact halves))
+    (dmatrix-set-label! dm grades)
+    (dmatrix-set-group! dm six)
+    (check-round-refused b 0 dm))
 
   (test-case "the sets before the one that failed are scored, and those after it are not"
     (define (check-pair first-labels second-labels check-first check-second)
