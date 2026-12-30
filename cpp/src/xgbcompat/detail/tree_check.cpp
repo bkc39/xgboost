@@ -283,7 +283,11 @@ void check_iterations(const Learner& learner, std::int64_t trees) {
   const std::int64_t parallel = learner.parallel_trees.value_or(1);
   if (parallel < 1)
     fail("num_parallel_tree is ", parallel);
-  if (!learner.iterations.given) {  // XGBoost makes them for an old model
+  // XGBoost makes them for an old model, but without trees it reads the last of
+  // none, out of bounds.
+  if (!learner.iterations.given) {
+    if (trees == 0)
+      fail("there is no iteration_indptr, and it has no trees");
     if (trees % parallel != 0)
       fail("it has ", trees, " trees, but num_parallel_tree is ", parallel);
     return;
