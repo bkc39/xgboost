@@ -205,7 +205,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `constructor`, `dmatrix`, `quantile`, `quantile-contracts`,
   `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
   `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
-  `estimator-contracts`, `estimator`, `ranker`, `model-contracts`, `trees`. `cv` trains with
+  `estimator-contracts`, `fit-matrix`, `estimator`, `ranker`, `model-contracts`, `trees`. `cv` trains with
   the loop of `train.rkt`.
   Every input to `dmatrix`, `train`, `cv`, `predict` and the setters goes through
   `core/input.rkt`, the labels, weights and margins of its rows through `core/row-values.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
@@ -227,8 +227,11 @@ in sub-collection modules (target ≤ 500 lines/file).
   default, contract and names in XGBoost; the tables of the ranker and the forests change
   some rows of the regressor's or the classifier's. The keywords, the contracts and the
   check of `#:params` come from it. `core/estimator.rkt` trains with `core/train.rkt`, whose
-  internal `#:who` puts the caller's name in the errors. It predicts in place where
-  Python's estimators do, as `dart` rounds otherwise.
+  internal `#:who` puts the caller's name in the errors, and whose internal `#:own-bins?` skips
+  the comparison of the bins with the parameters. So `core/fit-matrix.rkt` alone decides
+  whether a fit trains on a quantile DMatrix: only where the model and the scores are equal to
+  those of the values, bit for bit, and where enough cells have a value. The estimators predict
+  in place where Python's do, as `dart` rounds otherwise.
   The attribute `xgboost-rkt:estimator` keeps the classes and the missing marker.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.

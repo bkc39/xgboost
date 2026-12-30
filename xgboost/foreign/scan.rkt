@@ -1,12 +1,15 @@
 #lang racket/base
 
-;; Finds an infinity by its bytes: much faster than by reading the elements.
+;; Looks through many elements, and is much faster than `f32vector-ref`. An infinity is found
+;; by its bytes.
 
-(require (only-in ffi/unsafe _float memcpy)
+(require (only-in ffi/unsafe _float memcpy ptr-ref)
          (only-in ffi/vector f32vector->cpointer f32vector-length)
-         (only-in racket/fixnum fx+ fx- fx= fx>= fxand))
+         (only-in racket/fixnum fx+ fx- fx= fx>= fxand)
+         (only-in racket/flonum fl=))
 
-(provide f32vector-infinity-index)
+(provide f32vector-has-values?
+         f32vector-infinity-index)
 
 (define chunk-elements 16384)
 
@@ -31,9 +34,29 @@
         [(infinite-at? chunk i) (+ start (quotient i 4))]
         [else (loop (fx+ i 4))]))))
 
+;; Whether at least `least` elements are neither NaN nor `marker`. It stops at the last of them.
+(define (f32vector-has-values? v least marker)
+  (define n (f32vector-length v))
+  (define elements (f32vector->cpointer v))
+  (define (value? x)
+    (and (fl= x x) (not (fl= x marker))))
+  (let loop ([i 0] [wanted least])
+    (cond
+      [(zero? wanted) #t]
+      [(fx= i n) #f]
+      [else (loop (fx+ i 1) (if (value? (ptr-ref elements _float i)) (sub1 wanted) wanted))])))
+
 (module+ test
   (require (only-in ffi/vector f32vector f32vector-set! make-f32vector)
            rackunit)
+
+  (test-case "missing elements are no values"
+    (define v (f32vector 1.0 +nan.0 0.0 -5.0 +inf.0 2.0))
+    (for ([(marker values) (in-hash (hasheqv +nan.0 5 0.0 4 -0.0 4 +inf.0 4 7.0 5))])
+      (check-true (f32vector-has-values? v values marker))
+      (check-false (f32vector-has-values? v (add1 values) marker)))
+    (check-true (f32vector-has-values? (f32vector) 0 +nan.0))
+    (check-false (f32vector-has-values? (f32vector) 1 +nan.0)))
 
   (test-case "infinities are found at any place, and nothing else is"
     (check-false (f32vector-infinity-index (f32vector)))

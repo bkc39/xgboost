@@ -191,6 +191,17 @@
        #rx"has 1 label for each row, the model 2 outputs, and the metric mphe"]
       [(predict model data #:output 'approx-interactions) #rx"predict: contract violation"]))
 
+  (test-case "a matrix of a fit has bins in place of the values"
+    (call-with-xgboost-eval
+     (lambda (ev)
+       (prepare ev)
+       (ev '(define fit (xgb-regressor-fit rows '(1 2 3 5))))
+       (ev '(define fitted (car (booster-cache (xgb-regressor-result-booster fit)))))
+       (check-equal? (ev '(dmatrix->list fitted)) (ev '(dmatrix->list (quantile-dmatrix rows))))
+       (check-not-equal? (ev '(dmatrix->list fitted)) (ev 'rows))
+       (check-exn #rx"bins in place of its values, and cannot be sliced"
+                  (lambda () (ev '(dmatrix-slice fitted '(0))))))))
+
   (test-case "calls that are errors since 0.4, and what works instead"
     (call-with-xgboost-eval
      (lambda (ev)

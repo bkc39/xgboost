@@ -8,6 +8,7 @@
          (only-in racket/set list->set set-member?)
          syntax/parse/define
          (only-in "../foreign.rkt" dmatrix-cols)
+         (only-in "../foreign/structs.rkt" quantile-dmatrix?)
          (only-in "booster.rkt"
                   booster-best-iteration
                   booster-feature-score
@@ -16,14 +17,12 @@
                   booster-outputs
                   gblinear?
                   predicts-in-place?)
-         (only-in "categories.rkt" matrix-coding)
          (only-in "classes.rkt"
                   evaluation-text?
                   label-cells
                   label-places
                   labels->classes
                   labels->codes)
-         (only-in "dmatrix.rkt" dmatrix)
          (only-in "estimator-attribute.rkt"
                   booster-estimator
                   estimator
@@ -32,7 +31,8 @@
                   refuse-damaged
                   set-estimator!)
          (only-in "evaluation.rkt" evaluation-set-name)
-         (only-in "features.rkt" check-width matrix-names model-names)
+         (only-in "features.rkt" matrix-names model-names)
+         (only-in "fit-matrix.rkt" fit-matrix)
          (only-in "hyperparameters.rkt"
                   classifier-parameters
                   forest-classifier-parameters
@@ -175,44 +175,49 @@
         (labels->f32vector s target data)))
   (define (read-weights s weights data)
     (and weights (row-values->f32vector s weights data 'nonnegative)))
+  (define sent (sent-params params classes))
   (define dtrain
-    (dmatrix X
-             #:ncol ncol
-             #:columns
-             (and (named-data? X)
-                  (feature-names X
-                                 columns
-                                 (used-columns #:labels (label-columns y X #:text? classifier?)
-                                               sample-weight
-                                               qid)))
-             #:missing missing
-             #:categorical categorical
-             #:unseen-category unseen-category
-             #:labels (read-target (subject who "y" '()) y X #:text? #t)
-             #:group group
-             #:qid qid
-             #:weights (read-weights (subject who "#:sample-weight" '()) sample-weight X)
-             #:subject (subject who "X" '())))
+    (fit-matrix X
+                #:params sent
+                #:ncol ncol
+                #:columns
+                (and (named-data? X)
+                     (feature-names X
+                                    columns
+                                    (used-columns #:labels (label-columns y X #:text? classifier?)
+                                                  sample-weight
+                                                  qid)))
+                #:missing missing
+                #:categorical categorical
+                #:unseen-category unseen-category
+                #:labels (read-target (subject who "y" '()) y X #:text? #t)
+                #:group group
+                #:qid qid
+                #:weights (read-weights (subject who "#:sample-weight" '()) sample-weight X)
+                #:subject (subject who "X" '())))
   (define (evaluation-set name data target #:weights weights #:group sizes #:qid ids)
     (define s (evals-subject who name))
     (define (argument keyword)
       (struct-copy subject s [what keyword]))
-    (define dm
-      (dmatrix data
-               #:ncol (and (flat? data) (dmatrix-cols dtrain))
-               #:columns (columns-by-name s (matrix-names dtrain) data)
-               #:missing missing
-               #:unseen-category unseen-category
-               #:features (matrix-coding dtrain)
-               #:labels (read-target s target data #:text? (evaluation-text? y X))
-               #:group (and sizes (row-values->u32vector (argument "#:eval-group") sizes data))
-               #:qid (and ids
-                          (row-values->u32vector (argument "#:eval-qid") ids data
-                                                 #:nondecreasing? #t))
-               #:weights (read-weights (argument "#:sample-weight-eval-set") weights data)
-               #:subject s))
-    (check-width s (dmatrix-cols dtrain) (dmatrix-cols dm))
-    dm)
+    (fit-matrix data
+                #:params sent
+                #:ref dtrain
+                #:ncol (and (flat? data) (dmatrix-cols dtrain))
+                #:columns (columns-by-name s (matrix-names dtrain) data)
+                #:missing missing
+                #:unseen-category unseen-category
+                #:labels (read-target s target data #:text? (evaluation-text? y X))
+                #:group (and sizes (row-values->u32vector (argument "#:eval-group") sizes data))
+                #:qid (and ids
+                           (row-values->u32vector (argument "#:eval-qid") ids data
+                                                  #:nondecreasing? #t))
+                #:weights (read-weights (argument "#:sample-weight-eval-set") weights data)
+                #:subject s))
+  ;; XGBoost has put the values of a matrix of values into bins for the training, which may
+  ;; score a row otherwise than its values do.
+  (define (training-data? . arguments)
+    (and (quantile-dmatrix? dtrain)
+         (andmap eq? arguments (list X y sample-weight group qid))))
   (define (for-each-set per-set)
     (or per-set (make-list (length eval-set) #f)))
   (define evals
@@ -222,15 +227,19 @@
                [ids (in-list (for-each-set eval-qids))]
                [i (in-naturals)])
       (define name (evaluation-set-name i))
-      (cons name (evaluation-set name data target #:weights weights #:group sizes #:qid ids))))
+      (cons name
+            (if (training-data? data target weights sizes ids)
+                dtrain
+                (evaluation-set name data target #:weights weights #:group sizes #:qid ids)))))
   (define b
     (train dtrain
-           #:params (sent-params params classes)
+           #:params sent
            #:rounds rounds
            #:evals evals
            #:eval-metric eval-metric
            #:early-stopping-rounds early-stopping-rounds
            #:verbose-eval verbose-eval
+           #:own-bins? #t
            #:who who))
   (define own (estimator kind (real->double-flonum missing) classes))
   (set-estimator! b own)

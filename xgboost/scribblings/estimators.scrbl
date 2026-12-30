@@ -87,6 +87,22 @@ and may have other columns. The weights of the sets are only those of
 @racket[sample-weight-eval-set], one entry for each set. Metrics, output and early stopping
 are as for @racket[train]: the last metric of the last set decides.
 
+The fit keeps its data as bins, in a @racket[quantile-dmatrix], which takes much less memory
+than a @racket[dmatrix] and gives the same model and scores. It keeps the values as before for:
+
+@itemlist[
+ @item{the @racket[tree-method] @racket["exact"] or @racket["approx"], @tt{gblinear}, and a
+       @racket[params] with @tt{updater}, @tt{process_type} or @tt{sparse_threshold};}
+ @item{data with a value in less than a fifth of its cells, for which bins save little memory;}
+ @item{an evaluation set with fewer cells than the training data has edges of bins, which are at
+       most about @tt{max_bin} for each feature of numbers;}
+ @item{data that bins could score otherwise, such as an evaluation set with a category that the
+       training rows do not have. A training row of weight 0 can be such data if it has the largest
+       value of a feature: the fit makes the bins first then, and takes longer.}]
+
+On a GPU the CPU makes the bins, so a fit that keeps bins has the model of the CPU, and one that
+keeps the values has that of @racket[train] with a @racket[dmatrix].
+
 A hyperparameter that is @racket[#f] has XGBoost's default. @racket[device] is
 @racket["cpu"], @racket["cuda"] or @racket["gpu"], the last two also with a number, as
 @racket["cuda:0"]. @racket[objective] is any but a ranking one, and but

@@ -885,7 +885,9 @@ model: a prediction, an evaluation, a dump or @racket[save-model] raises
 
 @defproc[(booster-cache [booster booster?]) (listof dmatrix?)]{
 Returns the list of DMatrices the Booster retains alive (the training
-DMatrix followed by any @racket[#:evals] DMatrices).
+DMatrix followed by any @racket[#:evals] DMatrices). Those of a fit, such as
+@racket[xgb-regressor-fit], may be @racket[quantile-dmatrix]es, which have bins in place of the
+values and do not work with all functions.
 }
 
 @defproc[(booster-eval-history [booster booster?]) eval-history/c]{

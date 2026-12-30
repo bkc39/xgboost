@@ -82,7 +82,8 @@
        (check-equal? (ev '(predict by-bins dnew)) (ev '(predict by-bins new)))
        (ev '(define rows-model
               (train (dmatrix seen #:labels seen-temps) #:rounds 3 #:params '((max-bin . 16)))))
-       (check-equal? (ev '(booster-dump by-bins)) (ev '(booster-dump rows-model))))))
+       (check-equal? (ev '(booster-dump by-bins)) (ev '(booster-dump rows-model)))
+       (check-true (ev '(equal? (xgb-regressor-predict fit new) (predict by-bins new)))))))
 
   (test-case "Training"
     (call-with-chapter
