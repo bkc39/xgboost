@@ -98,6 +98,9 @@ is an error now. An error about a model that cannot be loaded names the function
 @racket[dmatrix-base-margin] and @racket[dmatrix-label] return a list for each row if a row
 has several numbers. It was one flat list.
 
+After a new @tt{base_score} or objective, a model predicts and scores a DMatrix that it has seen
+as any other. It kept the old first score.
+
 These work now: several labels for each row in @racket[#:labels], in
 @racket[dmatrix-set-label!] and in the @racket[y] of @racket[xgb-regressor-fit] and
 @racket[xgb-classifier-fit], such a model in @racket[booster->xgb-classifier-result],

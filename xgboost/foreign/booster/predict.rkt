@@ -14,7 +14,7 @@
          "../error.rkt"
          (only-in "../pointer.rkt" cblock->f32vector)
          "../raw/booster.rkt"
-         (only-in "kept-predictions.rkt" follow-margin! use-predictions!)
+         (only-in "kept-predictions.rkt" follow-scores! use-predictions!)
          (only-in "output-widths.rkt" keep-output-width! learn-output-width! output-width))
 
 (provide booster-predict
@@ -56,7 +56,7 @@
   (define rows (dmatrix-nrow dmat))
   (define ((raw drop-trees?) buf)
     (xgb-booster-predict/raw h output begin end dmat drop-trees? buf))
-  (follow-margin! who h dmat)
+  (follow-scores! who h dmat)
   (cond
     ;; XGBoost keeps these only.  Of these only, a dart booster drops trees, and
     ;; draws them again in each call.

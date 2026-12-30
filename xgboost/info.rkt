@@ -53,6 +53,7 @@
     ("tests/estimator-python-test.rkt" 300)
     ("tests/estimator-test.rkt" 300)
     ("tests/feature-names-test.rkt" 300)
+    ("tests/first-score-test.rkt" 300)
     ("tests/folds-test.rkt" 300)
     ("tests/foreign-booster-test.rkt" 300)
     ("tests/foreign-collection-test.rkt" 300)

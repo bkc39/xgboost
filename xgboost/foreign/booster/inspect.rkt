@@ -12,7 +12,7 @@
          "../raw/booster.rkt"
          (only-in "../structs.rkt" booster-impl-line-capacity set-booster-impl-line-capacity!)
          (only-in "derived.rkt" change-info!)
-         (only-in "kept-predictions.rkt" follow-margin! use-predictions!))
+         (only-in "kept-predictions.rkt" follow-scores! use-predictions!))
 
 (provide booster-set-attr!
          booster-delete-attr!
@@ -129,7 +129,7 @@
   (match-define (list (cons names dmats) ...) eval-set) ;; noqa
   (define (evaluate capacity buf)
     (for ([dm (in-list dmats)])
-      (follow-margin! who h dm))
+      (follow-scores! who h dm))
     (use-predictions! h
                       dmats
                       (lambda () (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf))

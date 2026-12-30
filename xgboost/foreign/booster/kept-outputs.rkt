@@ -38,7 +38,8 @@
 (define harmless
   (for*/hash ([(value? keys)
                (in-dict `((,size? "alpha" "eta" "gamma" "lambda" "learning_rate"
-                                  "min_child_weight" "min_split_loss" "reg_alpha" "reg_lambda")
+                                  "max_delta_step" "min_child_weight" "min_split_loss" "reg_alpha"
+                                  "reg_lambda" "scale_pos_weight")
                           (,fraction? "colsample_bylevel" "colsample_bynode" "colsample_bytree"
                                       "subsample")
                           (,count? "max_depth" "max_leaves" "nthread" "n_jobs" "random_state"
@@ -47,11 +48,21 @@
               [key (in-list keys)])
     (values key value?)))
 
+;; Those that need no other parameter, as "quantile" does.
+(define metric
+  (pregexp (string-append "^(rmse|rmsle|mae|mape|mphe|logloss|error|merror|mlogloss|auc|aucpr"
+                          "|poisson-nloglik|gamma-nloglik|gamma-deviance|cox-nloglik|aft-nloglik"
+                          "|normal-nloglik|interval-regression-accuracy|error@0[.]\\d{1,6}"
+                          "|tweedie-nloglik@1[.]\\d{1,6}|(ndcg|map|pre)(@[1-9]\\d{0,5})?-?)$")))
+
 (define (harmless? key value)
   (define value? (hash-ref harmless key #f))
-  (and value?
-       (regexp-match? #px"^\\d+([.]\\d+)?(e-?\\d+)?$" value)
-       (value? (string->number value))))
+  (cond
+    [(equal? key "eval_metric") (regexp-match? metric value)]
+    [value?
+     (and (regexp-match? #px"^\\d+([.]\\d+)?(e-?\\d+)?$" value)
+          (value? (string->number value)))]
+    [else #f]))
 
 (define (rate? key _value)
   (and (member key '("eta" "learning_rate")) #t))
@@ -117,12 +128,15 @@
 (define (change-model! who b raw #:all-rounds? [all-rounds? #f])
   (define copy (copy-to-try who b all-rounds?))
   (define globals (xgb-check who (keep-globals (lambda () (raw copy #f)))))
-  (check-changed who (config-of who b) (config-of who copy) (rounds? b))
+  (define model (config-of who b))
+  (define changed (config-of who copy))
+  (check-changed who model changed (rounds? b))
   (define (change)
     (begin0 (quietly (lambda () (raw b #t)))
             (when globals
               (xgb-set-global-config/raw globals))))
-  (xgb-check who (change-params! b change)))
+  (define first-score? (not (equal? (first-score model) (first-score changed))))
+  (xgb-check who (change-params! b change #:first-score? first-score?)))
 
 (define (set-params! who b params)
   (define (raw booster quiet?)
@@ -132,11 +146,13 @@
                                                   params))))
   (cond
     [(or (all? harmless? params) (not (has-model? b)))
+     (define other? (not (all? harmless? params)))
      (xgb-check who
                 (change-params! b
                                 (lambda () (raw b #f))
                                 #:outputs? (not (all? rate? params))
-                                #:kind? (not (all? harmless? params))))]
+                                #:kind? other?
+                                #:first-score? other?))]
     [else
      (with-handlers ([exn:fail? (lambda (e)
                                   (explain-error who b params)
@@ -172,6 +188,11 @@
 
 (define (objective-name learner)
   (hash-ref (hash-ref learner 'objective) 'name))
+
+;; What gives the first score of each row: an objective takes the logarithm, say.
+(define (first-score learner)
+  (match-define (hash* ['learner_model_param (hash* ['base_score score])]) learner)
+  (cons (objective-name learner) score))
 
 (define (booster-name learner)
   (hash-ref (hash-ref learner 'gradient_booster) 'name))

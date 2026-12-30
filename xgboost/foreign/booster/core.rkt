@@ -11,7 +11,7 @@
          (only-in "kept-predictions.rkt"
                   count-version!
                   create-booster
-                  follow-margin!
+                  follow-scores!
                   replace-model!
                   train!
                   train-with-gradients!
@@ -64,7 +64,7 @@
 (define (booster-update-one-iter! h iter dtrain #:who [who 'booster-update-one-iter!])
   (define (raw)
     (train! h dtrain (lambda () (xgb-booster-update-one-iter/raw h iter dtrain))))
-  (follow-margin! who h dtrain)
+  (follow-scores! who h dtrain)
   (xgb-check who (use-predictions! h (list dtrain) raw)))
 
 (define (booster-train-one-iter! h iter dtrain grad hess #:who [who 'booster-train-one-iter!])

@@ -123,6 +123,7 @@
                              [entries #:mutable]
                              [version #:mutable]
                              [params #:mutable]
+                             [first-scores #:mutable]
                              [derived #:mutable]
                              [config-derived #:mutable]
                              [bins #:mutable])
@@ -139,7 +140,7 @@
 (define booster-cache booster-impl-cache)
 
 (define (wrap-booster h cache)
-  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 (box #f) (box #f)
+  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 0 (box #f) (box #f)
                 (make-weak-hasheq)))
 
 (define (booster-free! b)
