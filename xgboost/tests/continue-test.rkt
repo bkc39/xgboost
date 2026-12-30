@@ -134,7 +134,7 @@
     ;; An update takes three trees a round, and the first two rounds have one each.
     (check-exn (lambda (e)
                  (and (exn:fail:contract? e)
-                      (regexp-match? #rx"trees, but an iteration has 3" (exn-message e))))
+                      (regexp-match? #rx"it has 8 trees, but an iteration has 3" (exn-message e))))
                (lambda ()
                  (fit-classes continued '(process_type . "update") '(updater . "refresh")))))
 
