@@ -85,6 +85,7 @@ if(BUILD_TESTING)
     tests/xgbcompat/booster/prediction_test.cpp
     tests/xgbcompat/booster/refresh_predictions_test.cpp
     tests/xgbcompat/booster/serialization_test.cpp
+    tests/xgbcompat/booster/sound_models_test.cpp
     tests/xgbcompat/booster/training_test.cpp
     tests/xgbcompat/booster/tree_check_test.cpp
     tests/xgbcompat/dmatrix/create_test.cpp

@@ -158,4 +158,9 @@ inline void set_element(std::string& saved, Element element, std::int64_t value,
            : big_endian(static_cast<std::uint64_t>(value), element.size));
 }
 
+inline void expect_sound(const Model& m) {
+  for (const auto& format : kFormats)
+    EXPECT_EQ(load(save(m.booster, format), format), "") << format;
+}
+
 }  // namespace xgbcompat_test_support
