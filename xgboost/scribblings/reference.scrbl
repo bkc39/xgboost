@@ -60,8 +60,8 @@ there, as in Python:
  @item{An evaluation set with fewer features than the model is scored as if they were
   missing.}
  @item{The metrics @tt{ams@"@"} and @racket["cox-nloglik"] read past the end of the labels
-  and the weights of a set with several labels for each row, and give a wrong score. The
-  second is the default metric of @racket["survival:cox"].}
+  of a set with several for each row, and give a wrong score. The second is the default
+  metric of @racket["survival:cox"].}
  @item{The metric @racket["mphe"] ends the process for a set with more labels for each row
   than the model has outputs.}]
 

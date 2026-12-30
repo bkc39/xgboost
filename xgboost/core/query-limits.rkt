@@ -77,7 +77,7 @@
                       (counted outputs "output" "outputs"))))))
 
 ;; XGBoost looks up each label by one index in these metrics, which goes past the end of the
-;; labels, and of the weights, where a row has several.
+;; labels where a row has several.
 (define (one-label-metric? name)
   (regexp-match? #rx"^(ams@|cox-nloglik$)" name))
 
