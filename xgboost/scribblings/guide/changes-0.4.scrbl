@@ -98,9 +98,10 @@ is an error now. An error about a model that cannot be loaded names the function
 @racket[dmatrix-base-margin] and @racket[dmatrix-label] return a list for each row if a row
 has several numbers. It was one flat list.
 
-These work now: several labels for each row in @racket[#:labels] and in the @racket[y] of
-@racket[xgb-regressor-fit] and @racket[xgb-classifier-fit], such a model in
-@racket[booster->xgb-classifier-result], @racket['contribs],
+These work now: several labels for each row in @racket[#:labels], in
+@racket[dmatrix-set-label!] and in the @racket[y] of @racket[xgb-regressor-fit] and
+@racket[xgb-classifier-fit], such a model in @racket[booster->xgb-classifier-result],
+the keyword @racket[#:multi-strategy] of the fits of estimators, @racket['contribs],
 @racket['interactions] and the gain of @racket[booster-feature-score] for
 @racket["multi_output_tree"], and @racket[#:base-margin] with the booster @racket["dart"] in
 @racket[inplace-predict].

@@ -348,7 +348,9 @@ To move to another XGBoost, change every pin together, `cuda-{12,13}-wheel.rktd`
 
 ### The ABI version
 
-Every change to the exported functions makes a new ABI version. In one commit:
+A release whose exported functions differ from those of the last release has the next ABI
+version. The number takes one step per release, not one per change: while the current one is
+not released, a further change keeps it. The first change after a release does in one commit:
 
 1. bump `XGB_ABI_VERSION` (`cpp/`) and `abi-version` (`native-library.rkt`);
 2. bump `native-version` (`xgboost/info.rkt`) and the three `native/*/info.rkt`;
