@@ -9,6 +9,7 @@
          (only-in racket/match match))
 
 (provide bitmap-limit
+         check-image-size
          image-path/c
          png-path?
          write-image)
@@ -33,16 +34,17 @@
 ;; The most pixels of a bitmap of cairo, in width and height.
 (define bitmap-limit 32767)
 
-(define (write-image who picture path)
-  (define format (image-format path))
-  (define width (pict-width picture))
-  (define height (pict-height picture))
+;; A picture that is too large for the format of its file is an error of `who`.
+(define (check-image-size who width height path)
   (when (and (png-path? path) (> (max width height) bitmap-limit))
     (raise-arguments-error who
                            (~a "a PNG file has at most " bitmap-limit " pixels in width and height")
                            "width" width
                            "height" height
-                           "file" path))
-  (define bytes (convert picture format))
+                           "file" path)))
+
+(define (write-image who picture path)
+  (check-image-size who (pict-width picture) (pict-height picture) path)
+  (define bytes (convert picture (image-format path)))
   (call-with-output-file path #:exists 'truncate (lambda (out) (write-bytes bytes out)))
   (void))

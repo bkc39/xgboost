@@ -27,8 +27,10 @@
                   booster-impl-log
                   dmatrix-impl-from-file?
                   set-booster-impl-cache!
+                  set-booster-impl-earlier-rounds!
                   set-booster-impl-log!)
          (only-in "booster.rkt"
+                  booster-boosted-rounds
                   booster-num-feature
                   booster-set-params!
                   params->pairs)
@@ -179,13 +181,16 @@
     (define newest (scores round))
     (log-scores! model newest)
     newest)
+  (define earlier-rounds (booster-boosted-rounds model #:who 'train))
+  (set-booster-impl-earlier-rounds! model earlier-rounds)
   (run-rounds! model rounds callbacks #:update! update! #:scores (and scores score!))
   (define log (booster-impl-log model))
   (for/fold ([model model]) ([callback (in-list callbacks)])
     (match ((training-callback-after-training callback) model)
       [(? foreign:booster? replacement)
        (unless (or (eq? replacement from) (pair? (booster-impl-log replacement)))
-         (set-booster-impl-log! replacement log))
+         (set-booster-impl-log! replacement log)
+         (set-booster-impl-earlier-rounds! replacement earlier-rounds))
        replacement]
       [_ model])))
 

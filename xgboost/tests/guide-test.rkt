@@ -3,7 +3,7 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in racket/list append* count first remove-duplicates second)
+           (only-in racket/list append* count first last remove-duplicates second)
            (only-in racket/match match-define)
            rackunit
            "chapter.rkt")
@@ -95,6 +95,16 @@
        (check-not-false
         (member "valid-rmse"
                 (ev '(column-names (eval-history->dataframe (booster-eval-history stopped))))))
+       (ev '(require xgboost/tests/drawn))
+       (define texts (ev '(drawn-texts (plot-eval-history stopped #:metric "rmse"))))
+       (for ([text (in-list '("train" "valid" "best round" "rmse"))])
+         (check-not-false (member text texts) text))
+       (define after-best
+         (ev '(let ([rounds (booster-best-iteration stopped)])
+                (for/list ([set (in-list '("train" "valid"))])
+                  (~> stopped booster-eval-history (dict-ref set) (dict-ref "rmse") (drop rounds))))))
+       (check < (last (first after-best)) (first (first after-best)))
+       (check > (last (second after-best)) (first (second after-best)))
        (check < (ev '(booster-boosted-rounds early)) 1000)
        (ev '(define table (load-dataset-table 'diabetes)))
        (define (history X evaluation-set . options)

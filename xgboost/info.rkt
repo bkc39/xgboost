@@ -88,6 +88,7 @@
     ("tests/new-objectives-test.rkt" 300)
     ("tests/output-width-test.rkt" 300)
     ("tests/peak-memory-test.rkt" 300)
+    ("tests/plot-history-test.rkt" 300)
     ("tests/plot-image-test.rkt" 300)
     ("tests/plot-importance-test.rkt" 300)
     ("tests/plot-layout-test.rkt" 300)

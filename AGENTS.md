@@ -235,8 +235,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   in place where Python's do, as `dart` rounds otherwise.
   The attribute `xgboost-rkt:estimator` keeps the classes and the missing marker.
 - `xgboost/plot.rkt` - facade, with the contracts, of the plots in `xgboost/plot/*.rkt`:
-  `importance`, `tree` with `layout` (the places of its nodes), `image` (files) and `text` (the
-  numbers and names in a plot). They use
+  `importance`, `tree` with `layout` (the places of its nodes), `history`, `image` (files) and
+  `text` (the numbers and names in a plot). They use
   `plot/no-gui` and `pict`, never `plot` or `racket/gui`, so they need no display. `main.rkt`
   must not require them: `tests/plot-load-test.rkt` checks that `xgboost` does not load the
   plot library. `tests/drawn.rkt` reads the texts, bars, boxes and lines of a picture.

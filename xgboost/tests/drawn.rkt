@@ -5,15 +5,18 @@
 (require (only-in pict draw-pict)
          (only-in racket/class new send)
          (only-in racket/draw record-dc%)
-         (only-in racket/list filter-map remove-duplicates)
+         (only-in racket/list filter-map first last remove-duplicates)
          (only-in racket/match == match match-define match-lambda)
          (only-in racket/string string-trim)
          (only-in threading ~>))
 
 (provide drawn-boxes
+         drawn-curves
          drawn-labels
          drawn-lines
+         drawn-points
          drawn-polygons
+         drawn-segments
          drawn-texts
          (struct-out label))
 
@@ -60,6 +63,21 @@
 (define (drawn-lines picture)
   (match-define (cons _background lines) (drawn picture 'draw-rectangle))
   lines)
+
+;; The lines of a plot, each as its points from left to right. The legend has a closed frame.
+(define (drawn-curves picture)
+  (for/list ([points (in-list (map car (drawn picture 'draw-lines)))]
+             #:unless (and (pair? (cdr points)) (equal? (first points) (last points))))
+    (sort points < #:key car)))
+
+;; The straight lines of a plot, such as the ticks and the dots of a vrule, each as
+;; (list x y other-x other-y).
+(define (drawn-segments picture)
+  (drawn picture 'draw-line))
+
+;; The points of a plot, each as (list left top width height).
+(define (drawn-points picture)
+  (drawn picture 'draw-ellipse))
 
 ;; The corners of each.
 (define (drawn-polygons picture)

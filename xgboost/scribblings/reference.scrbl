@@ -11,7 +11,14 @@
                      (only-in racket/list flatten make-list)
                      (only-in racket/flonum flvector flvector?)
                      (only-in pict pict?)
-                     (only-in plot no-ticks plot-height plot-pict plot-width plot-y-ticks vrule)
+                     (only-in plot
+                              no-ticks
+                              plot-height
+                              plot-pict
+                              plot-title
+                              plot-width
+                              plot-y-ticks
+                              vrule)
                      (only-in plot/utils renderer2d?)
                      (only-in polars dataframe? series?)
                      "../main.rkt"
@@ -1397,6 +1404,36 @@ deeper than three. A picture of more than 32,767 pixels in width or height is an
 @racket[out-file] has it in another format than PNG. A model without trees is an error too.
 
 @racket[out-file] also writes the picture to a file.
+}
+
+@defproc[(plot-eval-history [history (or/c model/c eval-history/c)]
+           [#:metric metric (or/c #f string?) #f]
+           [#:title title (or/c #f string?) (plot-title)]
+           [#:width width exact-positive-integer? (plot-width)]
+           [#:height height exact-positive-integer? (plot-height)]
+           [#:out-file out-file (or/c #f image-path/c) #f]) pict?]{
+Draws the scores of each evaluation set by round, for a trained model or for what
+@racket[booster-eval-history] returned. Each metric has a plot of @racket[width] and
+@racket[height], one below the other. With @racket[metric] there is only that one.
+
+A dotted line marks the best round of a model that was trained with early stopping. The rounds
+of a model that continues another, with @racket[#:from], follow those of the other. A score
+that is not a finite number leaves a gap. Long names are shortened.
+
+A model that was loaded, sliced or trained without evaluation sets has no scores, and is an
+error.
+
+@racket[out-file] also writes the picture to a file.
+}
+
+@defproc[(eval-history-renderers [history (or/c model/c eval-history/c)]
+           [#:metric metric (or/c #f string?) #f])
+         (listof renderer2d?)]{
+Returns the renderers of the plot of one metric, by default the first, for @racket[plot-pict] and
+to combine with others:
+
+@racketblock[
+(plot-pict (list (eval-history-renderers model #:metric "rmse") (vrule 10)))]
 }
 
 @defthing[image-path/c flat-contract?]{
