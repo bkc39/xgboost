@@ -3,13 +3,12 @@
 ;; The contracts of #:categorical, #:unseen-category and the key of an attribute.
 
 (require (only-in racket/contract/base cons/c listof or/c)
-         (only-in racket/dict in-dict)
          (only-in racket/format ~a ~s)
          (only-in racket/list check-duplicates)
          (only-in racket/match == match match-lambda)
          (only-in "categories.rkt" categories-attribute category-list? entry-name)
          (only-in "estimator-attribute.rkt" estimator-attribute)
-         (only-in "input-contracts.rkt" column-problem explained given)
+         (only-in "input-contracts.rkt" column-arguments column-problem explained given)
          (only-in "input.rkt" code-limit column-name->string column-name? data-names named-data?))
 
 (provide attribute-key/c
@@ -77,10 +76,7 @@
 ;; A precondition: #t, or a sentence. `named` has the arguments that may name a
 ;; column, by keyword.
 (define (categorical-agrees categorical named [feature-types #f])
-  (define used
-    (for/list ([(keyword v) (in-dict named)]
-               #:when (column-name? v))
-      (cons (column-name->string v) keyword)))
+  (define used (column-arguments named))
   (match (given categorical)
     [(or #f '()) #t]
     [_ #:when (given feature-types)

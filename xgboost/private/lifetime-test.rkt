@@ -6,6 +6,7 @@
            (only-in racket/file display-to-file)
            racket/list
            rackunit
+           (only-in threading ~>)
            (prefix-in ffi: "../foreign.rkt")
            (only-in "../foreign/array-interface.rkt" pinned-buffer-count)
            "../main.rkt"
@@ -104,17 +105,19 @@
   (test-case "every kind of input gives back its buffers and DMatrices"
     (define rows '((1.0 2.0 +nan.0) (2.0 +nan.0 0.5) (3.0 1.0 2.0)))
     (define ys '(1.0 2.0 3.0))
+    (define group '(1 1 1))
     (define model (train rows #:labels ys #:rounds 1 #:verbosity 0))
     (define-values (indptr indices entries) (rows->csr rows))
     (define-values (column-indptr row-indices column-entries) (rows->csc rows))
     (define columns (rows->columns rows))
     (define make-matrix
-      (list* (lambda () (csr->dmatrix indptr indices entries 3 #:labels ys))
-             (lambda () (csc->dmatrix column-indptr row-indices column-entries 3 #:labels ys))
-             (lambda () (columns->dmatrix columns #:labels ys))
+      (list* (lambda () (csr->dmatrix indptr indices entries 3 #:labels ys #:group group))
+             (lambda ()
+               (csc->dmatrix column-indptr row-indices column-entries 3 #:labels ys #:group group))
+             (lambda () (columns->dmatrix columns #:labels ys #:group group))
              (for/list ([k (in-list data-kinds)])
                (define-values (X ncol) (kind-input k rows))
-               (lambda () (dmatrix X #:ncol ncol #:labels ys #:weights ys)))))
+               (lambda () (dmatrix X #:ncol ncol #:labels ys #:weights ys #:group group)))))
     (define predict-in-place
       (list* (lambda () (inplace-predict-csr model indptr indices entries 3))
              (lambda () (inplace-predict-columns model columns))
@@ -132,6 +135,27 @@
     (force-gc!)
     (check-equal? (pinned-buffer-count) baseline)
     (check-equal? (count weak-box-value matrices) 0))
+
+  (test-case "matrices with one or two labels for each row give back their memory"
+    (define nrow 20000)
+    (define X (make-f32vector nrow 1.5))
+    (for ([labels (in-list (list (make-vector nrow 1.0) (make-vector nrow '(1.0 2.0))))])
+      (define (make-and-drop n)
+        (begin0 (for/list ([_ (in-range n)])
+                  (define dm (dmatrix X #:ncol 1 #:labels labels))
+                  (dmatrix-set-label! dm labels)
+                  (make-weak-box dm))
+                (force-gc!)))
+      (make-and-drop 100)
+      (define buffers (pinned-buffer-count))
+      (define memory (process-memory "VmRSS:"))
+      (define matrices (append* (for/list ([_ (in-range 4)]) (make-and-drop 100))))
+      (check-equal? (count weak-box-value matrices) 0)
+      (check-equal? (pinned-buffer-count) buffers)
+      (define labels-per-row (~> labels (vector-ref 0) flatten length))
+      (define size-of-labels (quotient (* 4 nrow labels-per-row) 1024))
+      (when memory
+        (check < (- (process-memory "VmRSS:") memory) (* 100 size-of-labels)))))
 
   (test-case "training with callbacks gives back its models and DMatrices, also when it fails"
     (define rows '((1.0 2.0) (2.0 1.0) (3.0 0.5) (0.5 3.0)))
@@ -182,20 +206,20 @@
        (check-equal? (count weak-box-value objects) 0)
        (check-equal? (length callbacks) 4))))
 
-  (test-case "in-place predictions with a base margin give back their buffers"
+  (test-case "in-place predictions do not keep their base margin"
     (define rows '((1.0 2.0 0.5) (2.0 1.0 0.5) (3.0 1.0 2.0)))
     (define model (train rows #:labels '(1.0 2.0 3.0) #:rounds 1 #:verbosity 0))
     (define-values (indptr indices entries) (rows->csr rows))
     (define columns (rows->columns rows))
-    (define margin '(0.5 1.5 2.5))
+    (define margins
+      (for/list ([_ (in-range 100)])
+        (define margin (f32vector 0.5 1.5 2.5))
+        (inplace-predict model rows #:base-margin margin)
+        (inplace-predict-csr model indptr indices entries 3 #:base-margin margin)
+        (inplace-predict-columns model columns #:base-margin margin)
+        (make-weak-box margin)))
     (force-gc!)
-    (define baseline (pinned-buffer-count))
-    (for ([_ (in-range 100)])
-      (inplace-predict model rows #:base-margin margin)
-      (inplace-predict-csr model indptr indices entries 3 #:base-margin margin)
-      (inplace-predict-columns model columns #:base-margin margin))
-    (force-gc!)
-    (check-equal? (pinned-buffer-count) baseline))
+    (check-equal? (count weak-box-value margins) 0))
 
   (define (reset-peak-memory!)
     (and (file-exists? "/proc/self/clear_refs")

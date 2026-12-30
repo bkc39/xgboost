@@ -16,7 +16,8 @@
            "../main.rkt"
            "categorical-table.rkt"
            "estimator-data.rkt"
-           "input-kinds.rkt")
+           "input-kinds.rkt"
+           (only-in "refusal.rkt" refused))
 
   (define regressor (xgb-regressor-fit X numbers #:params quiet))
   (define classifier (xgb-classifier-fit X labels #:params quiet))
@@ -35,12 +36,14 @@
   (define hyperparameters
     (hasheq 'learning-rate 0.4 'max-depth 3 'min-child-weight 0.5 'gamma 0.01 'subsample 0.8
             'colsample-bytree 0.7 'colsample-bynode 0.9 'reg-alpha 0.1 'reg-lambda 0.5
-            'tree-method "approx" 'device "cpu" 'n-jobs 1 'random-state 3))
+            'tree-method "approx" 'multi-strategy "one_output_per_tree" 'device "cpu" 'n-jobs 1
+            'random-state 3))
 
   (define sent
     '((learning_rate . 0.4) (max_depth . 3) (min_child_weight . 0.5) (gamma . 0.01)
       (subsample . 0.8) (colsample_bytree . 0.7) (colsample_bynode . 0.9) (reg_alpha . 0.1)
-      (reg_lambda . 0.5) (tree_method . "approx") (device . "cpu") (nthread . 1) (seed . 3)))
+      (reg_lambda . 0.5) (tree_method . "approx") (multi_strategy . "one_output_per_tree")
+      (device . "cpu") (nthread . 1) (seed . 3)))
 
   (test-case "a regressor is `train` with the same parameters"
     (define weights (for/list ([i (in-range 90)]) (add1 (modulo i 3))))
@@ -181,6 +184,12 @@
                   (booster-eval-history (booster-of expected)))
     (check-equal? (xgb-regressor-predict fitted (labeled X-test numbers-test))
                   (xgb-regressor-predict expected X-test))
+    (define with-y (cons "y" names))
+    (define problem "#:columns has \"y\", the column of y")
+    (refused contract xgb-regressor-fit (problem)
+             (xgb-regressor-fit (labeled X numbers) "y" #:columns with-y))
+    (refused contract xgb-classifier-fit (problem)
+             (xgb-classifier-fit (labeled X labels) "y" #:columns with-y))
     (define classified (xgb-classifier-fit (labeled X labels) "y" #:columns names #:params quiet))
     (check-equal? (xgb-classifier-predict classified (labeled X-test numbers-test))
                   (xgb-classifier-predict classifier X-test)))

@@ -99,6 +99,16 @@
     (check-equal? (xgb-ranker-predict fitted X-test) (predict trained X-test))
     (check-equal? (booster-eval-history (booster-of fitted)) (booster-eval-history trained)))
 
+  (test-case "a ranker has one output, so #:multi-strategy does not change it"
+    (for ([objective (in-list '("rank:ndcg" "rank:map" "rank:pairwise"))])
+      (define relevance (if (equal? objective "rank:map") (map (lambda (g) (min g 1)) grades) grades))
+      (define (fitted strategy)
+        (~> (xgb-ranker-fit X relevance #:qid ids #:objective objective #:params quiet
+                            #:multi-strategy strategy)
+            xgb-ranker-result-booster
+            booster->model-bytes))
+      (check-equal? (fitted "multi_output_tree") (fitted #f) objective)))
+
   (test-case "a weight is one query's"
     (define fitted
       (xgb-ranker-fit X grades #:qid ids #:sample-weight '(1 1 1 1 0 1) #:params quiet))

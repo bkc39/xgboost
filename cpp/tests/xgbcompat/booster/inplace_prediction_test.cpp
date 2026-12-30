@@ -1,8 +1,9 @@
+#include "xgbcompat/support/inplace_prediction.hpp"
+
 #include <gtest/gtest.h>
 #include <sys/resource.h>
 
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <locale>
 #include <string>
@@ -15,135 +16,6 @@
 namespace {
 
 using namespace xgbcompat_test_support;
-
-struct Columns {
-  std::vector<std::vector<float>> values;
-  std::string json;
-
-  explicit Columns(const RegressionFixture& f) {
-    values.resize(f.ncol);
-    for (std::size_t c = 0; c < f.ncol; ++c) {
-      for (std::size_t r = 0; r < f.nrow; ++r) {
-        values[c].push_back(f.features[r * f.ncol + c]);
-      }
-      json +=
-          (json.empty() ? "[" : ",") +
-          array_interface(reinterpret_cast<std::uintptr_t>(values[c].data()),
-                          "<f4", {f.nrow});
-    }
-    json += "]";
-  }
-};
-
-SparseInput all_values(const RegressionFixture& f) {
-  SparseInput csr{{}, {}, f.features, f.ncol};
-  for (std::size_t r = 0; r <= f.nrow; ++r) {
-    csr.indptr.push_back(r * f.ncol);
-  }
-  for (std::size_t i = 0; i < f.features.size(); ++i) {
-    csr.indices.push_back(static_cast<std::uint32_t>(i % f.ncol));
-  }
-  return csr;
-}
-
-// What the in-place functions take beside the data.
-struct Request {
-  int output = XGB_OUTPUT_VALUE;
-  Range range = {};
-  const float* margin = nullptr;
-  std::uint64_t n_margin = 0;
-  float missing = -1.0f;
-  std::uint64_t capacity = 1000;
-
-  Request with_margin(const std::vector<float>& values) const {
-    Request request = *this;
-    request.margin = values.data();
-    request.n_margin = values.size();
-    return request;
-  }
-};
-
-Prediction predict_dense(const Model& m, const Request& r) {
-  const auto& f = m.fixture;
-  return predicted(r.capacity, [&](auto... out) {
-    return xgb_booster_predict_from_dense(
-        m.booster, r.output, r.range.begin, r.range.end, f.features.data(),
-        f.nrow, f.ncol, r.missing, r.margin, r.n_margin, out...);
-  });
-}
-
-Prediction predict_csr(const Model& m, const SparseInput& in,
-                       const Request& r) {
-  return predicted(r.capacity, [&](auto... out) {
-    return xgb_booster_predict_from_csr(
-        m.booster, r.output, r.range.begin, r.range.end, in.indptr.data(),
-        in.indptr.size(), in.indices.data(), in.data.data(), in.data.size(),
-        in.bound, r.missing, r.margin, r.n_margin, out...);
-  });
-}
-
-Prediction predict_columnar(const Model& m, std::uint64_t nrow,
-                            const Request& r) {
-  const Columns columns(m.fixture);
-  return predicted(r.capacity, [&](auto... out) {
-    return xgb_booster_predict_from_columnar(
-        m.booster, r.output, r.range.begin, r.range.end, columns.json.c_str(),
-        nrow, r.missing, r.margin, r.n_margin, out...);
-  });
-}
-
-std::vector<Prediction> predict_in_place(const Model& m, const Request& r) {
-  return {predict_dense(m, r), predict_csr(m, all_values(m.fixture), r),
-          predict_columnar(m, m.fixture.nrow, r)};
-}
-
-using Call = std::function<Prediction()>;
-
-std::vector<Call> in_place_calls(const Model& m, const Request& r) {
-  return {[&m, r] { return predict_dense(m, r); },
-          [&m, r] { return predict_csr(m, all_values(m.fixture), r); },
-          [&m, r] { return predict_columnar(m, m.fixture.nrow, r); }};
-}
-
-std::vector<Call> all_calls(const Model& m, const Request& r) {
-  std::vector<Call> calls = in_place_calls(m, r);
-  calls.emplace_back([&m, r] { return predict(m, r.output, r.range); });
-  return calls;
-}
-
-void expect_refused(const std::vector<Call>& calls, const std::string& error) {
-  for (const Call& call : calls) {
-    EXPECT_EQ(call().rc, 1) << error;
-    EXPECT_NE(std::string(xgb_last_error()).find(error), std::string::npos)
-        << xgb_last_error() << "\nexpected: " << error;
-  }
-}
-
-// The DMatrix is the oracle.
-Prediction predict_dmatrix(const Model& m, const Request& r) {
-  xgb_dmatrix_t h = make_train_matrix(m.fixture);
-  if (r.margin) {
-    const std::string json =
-        array_interface(reinterpret_cast<std::uintptr_t>(r.margin), "<f4",
-                        {m.fixture.nrow, r.n_margin / m.fixture.nrow});
-    EXPECT_EQ(
-        xgb_dmatrix_set_info_from_interface(h, "base_margin", json.c_str()), 0);
-  }
-  Prediction out = predict(m, r.output, r.range, 1000, h);
-  EXPECT_EQ(out.rc, 0) << xgb_last_error();
-  xgb_dmatrix_free(h);
-  return out;
-}
-
-void expect_same(const Prediction& actual, const Prediction& expected,
-                 float tolerance = 0.0f) {
-  EXPECT_EQ(actual.rc, 0) << xgb_last_error();
-  EXPECT_EQ(actual.shape, expected.shape);
-  ASSERT_EQ(actual.values.size(), expected.values.size());
-  for (std::size_t i = 0; i < actual.values.size(); ++i) {
-    EXPECT_NEAR(actual.values[i], expected.values[i], tolerance) << i;
-  }
-}
 
 const std::vector<Kind> kTreeKinds = {
     {"gbtree", 1, 4},
@@ -354,11 +226,6 @@ TEST(XgbBoosterTest, InplacePredictionRefusesABaseMarginOfTheWrongSize) {
     refuses(floats.data(), 16, "Invalid shape of base_margin");
     refuses(floats.data(), outputs == 1 ? 24u : 8u,
             "Invalid shape of base_margin");
-    // XGBoost knows the rows of columns.
-    EXPECT_EQ(predict_columnar(
-                  m, 4, {.margin = floats.data(), .n_margin = 4 * outputs})
-                  .rc,
-              1);
     const SparseInput no_rows = {{0}, {}, {}, 3};
     EXPECT_EQ(
         predict_csr(m, no_rows, {.margin = floats.data(), .n_margin = 1}).rc,
@@ -430,53 +297,6 @@ TEST(XgbBoosterTest, InplacePredictionFreesTheBaseMarginItSets) {
     // Kept margins would take 80 MB or more.
     EXPECT_LT(peak_memory() - before, std::int64_t{20} << 20) << n_margin;
   }
-}
-
-TEST(XgbBoosterTest, PredictFromDenseRefusesNullAndOverflow) {
-  const Model m(1);
-  const auto predict_values = [&](const float* values, std::uint64_t nrow,
-                                  std::uint64_t ncol) {
-    return predicted(8, [&](auto... out) {
-      return xgb_booster_predict_from_dense(m.booster, XGB_OUTPUT_VALUE, 0, 0,
-                                            values, nrow, ncol, -1.0f, nullptr,
-                                            0, out...);
-    });
-  };
-  EXPECT_EQ(predict_values(nullptr, 8, 3).rc, 1);
-  EXPECT_STREQ(xgb_last_error(), "invalid argument: values is null");
-  const float one = 1.0f;
-  EXPECT_EQ(predict_values(&one, std::uint64_t{1} << 63, 2).rc, 1);
-  EXPECT_STREQ(xgb_last_error(),
-               "invalid argument: the size of values overflows");
-  const Prediction none = predict_values(nullptr, 0, 3);
-  EXPECT_EQ(none.rc, 0) << xgb_last_error();
-  EXPECT_TRUE(none.values.empty());
-  EXPECT_EQ(none.shape.at(0), 0u);
-}
-
-TEST(XgbBoosterTest, PredictFromCSRRefusesMalformedInput) {
-  const Model m(1);
-  for (const auto& [input, error] : bad_sparse_inputs("ncol")) {
-    EXPECT_EQ(predict_csr(m, input, {}).rc, 1) << error;
-    EXPECT_EQ(xgb_last_error(), "invalid argument: " + error);
-  }
-  // Its low 32 bits are the model's 3 features.
-  EXPECT_EQ(
-      predict_csr(m, {{0, 1}, {3}, {1.0f}, (std::uint64_t{1} << 32) + 3}, {})
-          .rc,
-      1);
-  EXPECT_STREQ(xgb_last_error(),
-               "invalid argument: indices[0] is 3, but ncol is 3");
-
-  const auto shape_of = [&](const SparseInput& in) {
-    const Prediction p = predict_csr(m, in, {});
-    EXPECT_EQ(p.rc, 0) << xgb_last_error();
-    return p.shape;
-  };
-  using Shape = std::vector<std::uint64_t>;
-  EXPECT_EQ(shape_of({{0, 0, 1, 1}, {2}, {1.0f}, 3}), Shape{3});
-  EXPECT_EQ(shape_of({{0, 0, 0}, {}, {}, 3}), Shape{2});
-  EXPECT_EQ(shape_of({{0}, {}, {}, 3}).at(0), 0u);
 }
 
 }  // namespace

@@ -75,9 +75,8 @@ These calls gave a result, and now raise an exception:
        name that two features have;}
  @item{two evaluation sets with one name;}
  @item{an evaluation set without labels, or without bounds for a survival metric;}
- @item{a number of labels other than that of the rows, as for several targets. Set those with
-       @racket[(dmatrix-set-float-info! dm "label" (f32vector 1.0 2.0 3.0 4.0))] from
-       @racketmodname[xgboost/foreign #:indirect], row by row;}
+ @item{a number of labels other than that of the rows. For several targets give a list for
+       each row, as in @racket[(dmatrix-set-label! dm '((1.0 2.0) (3.0 4.0)))];}
  @item{@racket['()] to remove the labels, weights or groups of a DMatrix;}
  @item{a column of the labels that is also in @racket[#:columns];}
  @item{@racket[#:ncol] with rows;}

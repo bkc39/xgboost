@@ -5,12 +5,14 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
+           (only-in json jsexpr->string)
            (only-in racket/dict dict-keys dict-ref dict-set in-dict)
            (only-in racket/list drop first)
            (only-in racket/port with-output-to-string)
            (only-in racket/string string-split)
            rackunit
            (only-in threading ~>)
+           (only-in "../foreign/raw.rkt" xgb-booster-set-params/raw)
            "../main.rkt"
            "fixtures.rkt"
            "python-fixture.rkt"
@@ -109,22 +111,26 @@
     (check-equal? (booster-boosted-rounds refreshed) 2)
     (check-not-equal? (predict refreshed deval) (predict half deval)))
 
-  (test-case "a model can be continued with more outputs"
+  ;; Python can continue a model with another number of outputs, and so could 0.4.
+  (test-case "a model that was continued with more outputs loads, predicts and goes on"
     (define classes (dmatrix '((1.0) (2.0) (3.0)) #:labels '(0 1 2)))
     (define quiet '((min_child_weight . 0) (verbosity . 0)))
     (define (fit-classes from . params)
       (train classes #:rounds 2 #:from from #:params (append params quiet)))
-    (define one-output (fit-classes #f))
-    (define continued
-      (fit-classes (booster->model-bytes one-output)
-                   '(objective . "multi:softprob")
-                   '(num_class . 3)
-                   '(base_score . 0.5)))
+    (define grown (model-bytes->booster (booster->model-bytes (fit-classes #f))))
+    (define three-classes
+      '(("objective" "multi:softprob") ("num_class" "3") ("base_score" "0.5")))
+    (check-equal? (xgb-booster-set-params/raw grown (jsexpr->string (hasheq 'params three-classes)))
+                  0)
+    (define continued (fit-classes grown))
+    (define (trees b)
+      (~> b booster-dump length))
     (for ([source (in-list (list (booster->model-bytes continued)
                                  (booster->model-bytes continued #:format "json")))])
       (define loaded (model-bytes->booster source))
       (check-equal? (predict loaded classes) (predict continued classes))
-      (check-equal? (~> loaded booster-dump length) 8))
+      (check-equal? (trees loaded) 8)
+      (check-equal? (trees (fit-classes loaded '(max_bin . 16) '(tree_method . "hist"))) 14))
     ;; An update takes three trees a round, and the first two rounds have one each.
     (check-exn (lambda (e)
                  (and (exn:fail:contract? e)

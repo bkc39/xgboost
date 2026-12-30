@@ -21,7 +21,8 @@
                              dmatrix-create-from-csr))
          (only-in "../foreign/structs.rkt" dmatrix-impl-categories set-dmatrix-impl-categories!)
          "categories.rkt"
-         "input.rkt")
+         "input.rkt"
+         "row-values.rkt")
 
 (provide dense->dmatrix
          dmatrix
@@ -59,6 +60,9 @@
 (define (set-margins! s dm v X)
   (set-floats! dm "base_margin" (margins->f32vector s v X)))
 
+(define (set-labels! s dm v X)
+  (set-floats! dm "label" (labels->f32vector s v X)))
+
 (define (set-integers! s dm field v X #:nondecreasing? [nondecreasing? #f])
   (define values (row-values->u32vector s v X #:nondecreasing? nondecreasing?))
   (unless (zero? (u32vector-length values))
@@ -94,7 +98,7 @@
                 #:feature-types [types #f]
                 #:feature-weights [feature-weights #f])
     (define-values (dm column-names column-types)
-      (~? (let ([used (used-columns labels weights base-margin qid lower upper)]) ;; noqa
+      (~? (let ([used (used-columns #:labels labels weights base-margin qid lower upper)]) ;; noqa
             create ...)
           (values (let () create ...) #f #f)))
     (define data (~? X #f))
@@ -105,7 +109,8 @@
         (set-row-values! (argument keyword) dm field v data accept)))
     (when (and column-names (not names))
       (check-column-names s column-names))
-    (set-when! "#:labels" "label" labels 'finite)
+    (when labels
+      (set-labels! (argument "#:labels") dm labels data))
     (when group
       (set-integers! (argument "#:group") dm "group" group data))
     (when qid
@@ -233,10 +238,12 @@
   (define (name dm xs) ;; noqa
     (set-row-values! (subject 'name "xs" '()) dm field xs #f accept)))
 
-(define-float-setter dmatrix-set-label! "label" 'finite)
 (define-float-setter dmatrix-set-weight! "weight" 'nonnegative)
 (define-float-setter dmatrix-set-label-lower-bound! "label_lower_bound" 'bound)
 (define-float-setter dmatrix-set-label-upper-bound! "label_upper_bound" 'bound)
+
+(define (dmatrix-set-label! dm xs)
+  (set-labels! (subject 'dmatrix-set-label! "xs" '()) dm xs #f))
 
 (define (dmatrix-set-base-margin! dm xs)
   (set-margins! (subject 'dmatrix-set-base-margin! "xs" '()) dm xs #f))
@@ -261,9 +268,15 @@
 (define (get-float-info-list dm field)
   (f32vector->list (foreign:dmatrix-get-float-info dm field)))
 
-(define (dmatrix-label dm) (get-float-info-list dm "label"))
+(define (get-rows dm field)
+  (define numbers (foreign:dmatrix-get-float-info dm field))
+  (define n (f32vector-length numbers))
+  (define rows (foreign:dmatrix-rows dm))
+  (nested numbers (if (> n rows 0) (list rows (quotient n rows)) (list n))))
+
+(define (dmatrix-label dm) (get-rows dm "label"))
 (define (dmatrix-weight dm) (get-float-info-list dm "weight"))
-(define (dmatrix-base-margin dm) (get-float-info-list dm "base_margin"))
+(define (dmatrix-base-margin dm) (get-rows dm "base_margin"))
 
 (define (dmatrix-group-ptr dm)
   (define vec (foreign:dmatrix-get-uint-info dm "group_ptr"))

@@ -97,12 +97,12 @@ TEST(XgbBoosterTest, PredictRefusesInvalidArguments) {
   float out[8] = {};
   EXPECT_EQ(call(8, out, nullptr, &dim), 1);
   EXPECT_EQ(call(8, out, shape, nullptr), 1);
-  EXPECT_EQ(xgb_booster_predict_from_columnar(m.booster, XGB_OUTPUT_VALUE, 0, 0,
-                                              nullptr, 8, -1.0f, nullptr, 0, 8,
-                                              out, shape, &dim),
+  EXPECT_EQ(xgb_booster_predict_from_columns(nullptr, XGB_OUTPUT_VALUE, 0, 0,
+                                             nullptr, 0, 8, -1.0f, nullptr, 0,
+                                             8, out, shape, &dim),
             1);
   EXPECT_STREQ(xgb_last_error(),
-               "xgb_booster_predict_from_columnar: invalid argument");
+               "xgb_booster_predict_from_columns: invalid argument");
   for (const int output : {-1, 5, 7}) {
     EXPECT_EQ(predict(m, output).rc, 1);
     EXPECT_EQ(xgb_last_error(),

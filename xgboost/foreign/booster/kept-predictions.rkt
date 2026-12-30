@@ -26,16 +26,19 @@
          (only-in "../raw/dmatrix.rkt" DMatrix?)
          "../raw/os-thread.rkt"
          "../structs.rkt"
-         (only-in "derived.rkt" change-info!)
+         (only-in "derived.rkt" change-config! change-info!)
          (only-in "output-widths.rkt"
                   booster-save-json-config
                   forget-output-widths!
                   learn-output-width!))
 
 (provide change-params!
+         count-version!
          create-booster
          follow-margin!
+         has-model?
          replace-model!
+         rounds?
          train!
          train-with-gradients!
          use-predictions!)
@@ -232,18 +235,25 @@
   (define-values (status features) (xgb-booster-num-feature/raw b))
   (not (and (eqv? status xgb-ok) (zero? features))))
 
+;; `initialized?` sets the parameters up, and XGBoost no longer refuses an objective that it
+;; does not know after that, so a booster without a model is not asked.
+(define (has-model? b)
+  (and (positive? (booster-impl-version b)) (initialized? b)))
+
 ;; These too return the status of `raw`.
 (define (replace-model! b raw)
   (define (replace)
     (count-version! b)
     (forget-output-widths! b)
-    (change-info! b raw))
+    (change-info! b (lambda () (change-config! b raw))))
   (call-as-uninterruptible replace))
 
 (define (change-params! b raw #:outputs? [outputs? #t])
   (define (change)
     (set-booster-impl-params! b (add1 (booster-impl-params b)))
-    (when outputs?
-      (forget-output-widths! b))
-    (raw))
+    (cond
+      [outputs?
+       (forget-output-widths! b)
+       (change-config! b raw)]
+      [else (raw)]))
   (call-as-uninterruptible change))
