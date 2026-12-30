@@ -25,6 +25,7 @@
          xgb-dmatrix-create-from-csr/raw
          xgb-dmatrix-create-from-csc/raw
          xgb-dmatrix-create-from-columnar/raw
+         xgb-dmatrix-create-from-columns/raw
          xgb-dmatrix-slice/raw
          xgb-dmatrix-set-float-info/raw
          xgb-dmatrix-set-uint-info/raw
@@ -97,6 +98,16 @@
 (define-xgb xgb-dmatrix-create-from-columnar/raw
   (_fun _string/utf-8 _string/utf-8 -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_columnar
+  #:wrap (allocator xgb-dmatrix-free/raw))
+
+;; `table` is from `f32-column-table`.
+(define-xgb xgb-dmatrix-create-from-columns/raw
+  (_fun (table : _pointer)
+        (ncol : _uint64)
+        (nrow : _uint64)
+        (config : _string/utf-8)
+        -> _DMatrix/null)
+  #:c-id xgb_dmatrix_create_from_columns
   #:wrap (allocator xgb-dmatrix-free/raw))
 
 (define-xgb xgb-dmatrix-slice/raw

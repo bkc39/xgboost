@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; JSON array-interface builders and parsers.
+;; JSON array-interface builders and parsers, and the table of column addresses.
 ;;
 ;; XGBoost's modern data-ingest APIs take buffers described by a JSON
 ;; "__array_interface__" string: a raw pointer integer, a typestr, and a
@@ -21,7 +21,7 @@
          array-interface-json
          f32-array-interface
          u32-array-interface
-         columnar-array-interface
+         f32-column-table
          pinned-buffer-count
          with-array-interfaces
          parse-array-interface
@@ -60,7 +60,6 @@
 
 (define (release-array-interface! json)
   (match (hash-ref pinned-buffers json #f)
-    [(? list? parts) (for-each release-array-interface! parts)]
     [(? cpointer? buf) (free-pinned! buf)]
     [_ (void)])
   (hash-remove! pinned-buffers json))
@@ -82,13 +81,22 @@
                           (* 4 (u32vector-length vec))
                           "<u4" (list (u32vector-length vec))))
 
-(define (columnar-array-interface columns nrow)
-  (define parts
-    (for/list ([col (in-list columns)])
-      (f32-array-interface col (list nrow))))
-  (define json (format "[~a]" (string-join parts ",")))
-  (hash-set! pinned-buffers json parts)
-  json)
+;; The collector updates the addresses of its blocks in 'nonatomic memory, and keeps
+;; the blocks. An address inside a block corrupts its heap. A vector has one if its
+;; pointer has an offset, or came from C and so is not `cpointer-gcable?`: it is copied.
+(define (f32-column-table columns)
+  (define table (malloc (length columns) _gcpointer 'nonatomic))
+  (for ([column (in-list columns)]
+        [i (in-naturals)])
+    (define pointer (f32vector->cpointer column))
+    (define whole
+      (if (and (cpointer-gcable? pointer) (zero? (ptr-offset pointer)))
+          column
+          (with-borrowed column ([(values-pointer) pointer])
+            (cblock->f32vector values-pointer (f32vector-length column)))))
+    (ptr-set! table _gcpointer i (f32vector->cpointer whole)))
+  ((current-pointer-window-hook))
+  table)
 
 ;; The buffers are freed on a normal return only: a log callback in `body` can
 ;; escape and come back, as a generator does.  An escape leaves them to the

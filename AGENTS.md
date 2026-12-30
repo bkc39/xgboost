@@ -182,7 +182,9 @@ in sub-collection modules (target ≤ 500 lines/file).
   `core/input.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
   DMatrix struct and in the model's attribute `xgboost-rkt:categories`. The input never
   makes array-interface JSON; `foreign/array-interface.rkt` does, from a pinned copy,
-  for columns and for the `xgb_*` functions that take JSON.
+  for the `xgb_*` functions that take JSON. Its `f32-column-table` holds the addresses of
+  columns in memory that the collector updates, so columns are not copied, except a vector
+  that is not a whole block of the collector's.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost; the tables of the ranker and the forests change
@@ -205,7 +207,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   `racket/src/cs/rumble/foreign.ss` adds `__collect_safe` for those two options
   only, and `make-ftype-scheme-object-pointer` is described in
   `racket/src/ChezScheme/csug/foreign.stex`.
-  `tests/foreign-collection-test.rkt` moves the vectors.
+  `tests/foreign-collection-test.rkt` moves the vectors, and
+  `tests/peak-memory-test.rkt` measures that they are not copied.
 - `xgboost/tests/*.rkt` - cross-cutting integration tests; module-local unit
   tests live in `module+ test` submodules.
 - `xgboost/private/native-location.rkt` - finds the native library, in the order

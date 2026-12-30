@@ -18,7 +18,8 @@ int xgbcompat_c_api_header_smoke(void) {
          xgb_booster_predict_from_csr(NULL, XGB_OUTPUT_VALUE, 0, 0, indptr, 1,
                                       NULL, NULL, 0, 1, 0.0f, NULL, 0, 0, NULL,
                                       shape, &dim) == 1 &&
-         xgb_booster_predict_from_columnar(NULL, XGB_OUTPUT_VALUE, 0, 0, "[]",
-                                           0, 0.0f, NULL, 0, 0, NULL, shape,
-                                           &dim) == 1;
+         xgb_dmatrix_create_from_columns(NULL, 0, 0, NULL) == NULL &&
+         xgb_booster_predict_from_columns(NULL, XGB_OUTPUT_VALUE, 0, 0, NULL, 0,
+                                          0, 0.0f, NULL, 0, 0, NULL, shape,
+                                          &dim) == 1;
 }

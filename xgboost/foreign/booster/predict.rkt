@@ -9,7 +9,7 @@
 
 (require ffi/vector
          (only-in racket/match match-define)
-         (only-in "../array-interface.rkt" columnar-array-interface with-array-interfaces)
+         (only-in "../array-interface.rkt" f32-column-table)
          (only-in "../dmatrix/ops.rkt" dmatrix-nrow)
          "../error.rkt"
          (only-in "../pointer.rkt" cblock->f32vector)
@@ -119,12 +119,13 @@
     (unless (= (f32vector-length col) nrow)
       (error who "all columns must have the same length")))
   (match-define (cons begin end) iteration-range)
-  (with-array-interfaces ([columns-json (columnar-array-interface columns nrow)])
-    (copy-prediction-result
-     who
-     h
-     output
-     nrow
-     (lambda (buf)
-       (xgb-booster-predict-from-columnar/raw h output begin end
-                                              columns-json nrow missing margin buf)))))
+  (define ncol (length columns))
+  (define table (f32-column-table columns))
+  (copy-prediction-result
+   who
+   h
+   output
+   nrow
+   (lambda (buf)
+     (xgb-booster-predict-from-columns/raw h output begin end
+                                           table ncol nrow missing margin buf))))

@@ -111,8 +111,9 @@ int xgb_booster_refresh_predictions(xgb_booster_t handle, xgb_dmatrix_t dmat);
  * `xgb_booster_predict`.  The inputs are read during the call only.
  *
  * Dense `values` are row-major, `nrow * ncol` floats.  CSR input is checked as
- * in `xgb_dmatrix_create_from_csr`.  Columnar `values` is a JSON list of array
- * interfaces, one per column.  A value equal to `missing`, or NaN, is missing.
+ * in `xgb_dmatrix_create_from_csr`.  `columns` is an array of `ncol`
+ * pointers to `nrow` floats each.  A value equal to `missing`, or NaN, is
+ * missing.
  *
  * `base_margin` is NULL, with `n_base_margin` 0, or row-major, with a multiple
  * of `nrow` floats: one per row and output of the model.
@@ -134,11 +135,12 @@ int xgb_booster_predict_from_csr(
     float missing, const float* base_margin, uint64_t n_base_margin,
     uint64_t buffer_capacity, float* out_buffer, uint64_t* out_shape,
     uint64_t* out_dim);
-int xgb_booster_predict_from_columnar(
+int xgb_booster_predict_from_columns(
     xgb_booster_t handle, int output, uint64_t iteration_begin,
-    uint64_t iteration_end, const char* values, uint64_t nrow, float missing,
-    const float* base_margin, uint64_t n_base_margin, uint64_t buffer_capacity,
-    float* out_buffer, uint64_t* out_shape, uint64_t* out_dim);
+    uint64_t iteration_end, const float* const* columns, uint64_t ncol,
+    uint64_t nrow, float missing, const float* base_margin,
+    uint64_t n_base_margin, uint64_t buffer_capacity, float* out_buffer,
+    uint64_t* out_shape, uint64_t* out_dim);
 
 /* Save the booster to a file.  XGBoost picks the format from the extension:
  * `.json` and `.ubj` are the supported portable formats. */

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <numeric>
 #include <regex>
 #include <sstream>
@@ -178,6 +179,87 @@ TEST(XgbDMatrixTest, CreateFromColumnarArrayInterfaces) {
   EXPECT_EQ(nrow, 2u);
   EXPECT_EQ(ncol, 3u);
   xgb_dmatrix_free(h);
+}
+
+struct Contents {
+  std::uint64_t nrow = 99;
+  std::uint64_t ncol = 99;
+  std::vector<std::uint64_t> indptr;
+  std::vector<std::uint32_t> indices;
+  std::vector<float> values;
+  bool operator==(const Contents&) const = default;
+};
+
+// Frees `h`.
+Contents contents(xgb_dmatrix_t h) {
+  Contents c;
+  EXPECT_NE(h, nullptr) << xgb_last_error();
+  std::uint64_t n = 0;
+  EXPECT_EQ(xgb_dmatrix_num_row(h, &c.nrow), 0);
+  EXPECT_EQ(xgb_dmatrix_num_col(h, &c.ncol), 0);
+  EXPECT_EQ(xgb_dmatrix_num_non_missing(h, &n), 0);
+  c.indptr.resize(c.nrow + 1);
+  // XGBoost refuses the NULL of an empty vector.
+  c.indices.reserve(n + 1);
+  c.values.reserve(n + 1);
+  c.indices.resize(n);
+  c.values.resize(n);
+  EXPECT_EQ(xgb_dmatrix_get_data_as_csr(h, "{}", c.indptr.data(),
+                                        c.indices.data(), c.values.data()),
+            0);
+  xgb_dmatrix_free(h);
+  return c;
+}
+
+xgb_dmatrix_t create_from_columns(const std::vector<const float*>& columns,
+                                  std::uint64_t nrow) {
+  return xgb_dmatrix_create_from_columns(columns.data(), columns.size(), nrow,
+                                         "{\"missing\":-1.0}");
+}
+
+TEST(XgbDMatrixTest, CreateFromColumnsMatchesTheRows) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const std::vector<float> a = {1.0f, -1.0f, 3.0f, 4.0f};
+  const std::vector<float> b = {5.0f, 6.0f, nan, 8.0f};
+  const std::vector<float> rows = {1.0f, 5.0f, 1.0f, -1.0f, 6.0f, -1.0f,
+                                   3.0f, nan,  3.0f, 4.0f,  8.0f, 4.0f};
+  // The first column serves twice.
+  const std::vector<const float*> columns = {a.data(), b.data(), a.data()};
+  for (const std::uint64_t nrow : {4u, 3u, 1u}) {
+    const Contents c = contents(create_from_columns(columns, nrow));
+    EXPECT_EQ(c.nrow, nrow);
+    EXPECT_EQ(c.ncol, 3u);
+    EXPECT_EQ(
+        c, contents(xgb_dmatrix_create_from_mat(rows.data(), nrow, 3, -1.0f)));
+  }
+}
+
+TEST(XgbDMatrixTest, CreateFromColumnsTakesColumnsWithoutRows) {
+  const float one = 1.0f;
+  for (const float* const column : {&one, static_cast<const float*>(nullptr)}) {
+    const Contents c = contents(create_from_columns({column, column}, 0));
+    EXPECT_EQ(c.nrow, 0u);
+    EXPECT_EQ(c.ncol, 2u);
+  }
+}
+
+TEST(XgbDMatrixTest, CreateFromColumnsRefusesNullAndOverflow) {
+  const float one = 1.0f;
+  const auto expect_error = [](xgb_dmatrix_t h, const std::string& error) {
+    EXPECT_EQ(h, nullptr);
+    EXPECT_EQ(xgb_last_error(), error);
+  };
+  expect_error(create_from_columns({&one, nullptr}, 1),
+               "invalid argument: columns[1] is null");
+  expect_error(create_from_columns({}, 1),
+               "invalid argument: there are no columns");
+  expect_error(create_from_columns({&one}, (std::uint64_t{1} << 62) + 1),
+               "invalid argument: the size of columns[0] overflows");
+  expect_error(xgb_dmatrix_create_from_columns(nullptr, 1, 1, "{}"),
+               "invalid argument: columns is null");
+  const float* const column = &one;
+  expect_error(xgb_dmatrix_create_from_columns(&column, 1, 1, nullptr),
+               "xgb_dmatrix_create_from_columns: invalid argument");
 }
 
 TEST(XgbDMatrixTest, CreateFromUriLibsvm) {
