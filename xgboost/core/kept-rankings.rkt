@@ -221,8 +221,8 @@
   (match (dmatrix-impl-risk-order dm)
     [(risk-order sorted checked checked-ties?)
      (unless (and (eq? checked now) (or checked-ties? (not ties?)))
-       (define again? (sorts-again? dm sorted now))
-       (set-dmatrix-impl-risk-order! dm (risk-order (if again? now sorted) now (or again? ties?))))]
+       (define new-sorted (if (sorts-again? dm sorted now) now sorted))
+       (set-dmatrix-impl-risk-order! dm (risk-order new-sorted now ties?)))]
     [_ (set-dmatrix-impl-risk-order! dm (risk-order now now #t))]))
 
 (define kept-queries

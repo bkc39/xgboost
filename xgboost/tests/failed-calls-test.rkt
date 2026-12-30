@@ -232,6 +232,18 @@
     (check-round-refused b 1 dm)
     (check-score-refused b "ndcg" valid))
 
+  (test-case "what the log changes after a scoring that failed is not taken for what was scored"
+    ;; map refuses the grades.
+    (define b (scoring "ndcg" "ams@0" "map"))
+    (booster-set-param! b "verbosity" 3)
+    (define dm (data grades #:group two))
+    (define (regroup! text)
+      (when (regexp-match? #rx"best-ams-ratio" text)
+        (dmatrix-set-group! dm six)))
+    (check-failure (lambda () (call-with-log-callback regroup! (lambda () (score b dm)))))
+    (check-equal? (dmatrix-group-ptr dm) '(0 4 8 12 16 20 24))
+    (check-score-refused b "ndcg" dm))
+
   (test-case "the sets before the one that failed are scored, and those after it are not"
     (define (check-pair first-labels second-labels check-first check-second)
       (define b (scoring "map"))
