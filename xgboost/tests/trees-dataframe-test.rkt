@@ -19,7 +19,8 @@
                     series->list)
            (only-in racket/dict dict-ref)
            (only-in racket/list count flatten group-by index-of make-list)
-           (only-in racket/match match-define match-lambda)
+           (only-in racket/match == match-define match-lambda)
+           (only-in racket/sandbox call-with-limits)
            rackunit
            (only-in threading ~>)
            "../main.rkt"
@@ -205,9 +206,36 @@
     (check-equal? (split-features model) '("first" "f1" "f1")))
 
   (test-case "a name stays whole"
-    (for ([names (in-list '(("a \"b\", c" "Leaf") ("-Infinity, NaN" "\\\"-0E0") ("Infinity" "NaN")))])
+    (for ([names (in-list '(("a \"b\", c" "Leaf")
+                            ("-Infinity, NaN" "\\\"-0E0")
+                            ("Infinity" "NaN")
+                            ("C:\\users" "\\ud83d")))])
       (match-define (list first second) names)
       (check-equal? (split-features (small-model #:names names)) (list first second second))))
+
+  (test-case "a category or an attribute can have any text"
+    (define kinds '("C:\\users" "b" "C:\\users" "\\ud83d"))
+    (define model
+      (train (dataframe (list (series kinds #:name "kind")))
+             #:labels '(10 0 10 0)
+             #:categorical #t
+             #:rounds 1
+             #:params '((max_depth . 1) (min_child_weight . 0))
+             #:verbosity 0))
+    (define codes
+      (list (index-of (dict-ref (booster-categories model) "kind") "C:\\users")))
+    (check-match (cells (trees->dataframe model) "Category")
+                 (list (== codes) (? polars-null?) (? polars-null?)))
+    (define table (table-rows (trees->dataframe model)))
+    (booster-set-attr! model "\\ud83d" "C:\\users\\\"NaN")
+    (check-equal? (table-rows (trees->dataframe model)) table))
+
+  (test-case "an attribute of 10 MB takes less than 1 GB"
+    (define model (small-model))
+    (define table (table-rows (trees->dataframe model)))
+    (booster-set-attr! model "long" (make-string 10000000 #\a))
+    (check-equal? (call-with-limits #f 1024 (lambda () (table-rows (trees->dataframe model))))
+                  table))
 
   ;; model: a small one. -> the same, whose first split and leaves are `numbers`.
   (define (with-numbers model numbers)

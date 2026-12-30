@@ -16,13 +16,17 @@
 (provide trees->dataframe)
 
 ;; What XGBoost writes and Racket's JSON refuses, or reads as 0.0. Quoted text is a match of
-;; its own, so that a name stays as it is.
-(define quoted-or-odd #rx#"\"(?:[^\"\\\\]|\\\\.)*\"|-?Infinity|NaN|-0E0")
+;; its own. It stays as it is without a backslash, as every key and value of a tree is; XGBoost
+;; does not escape the backslash of a `\u` in a name or attribute, so others are emptied.
+(define quoted-or-odd #rx#"\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"|-?Infinity|NaN|-0E0")
 (define odd-numbers
   (hash #"Infinity" #"\"+inf.0\""
         #"-Infinity" #"\"-inf.0\""
         #"NaN" #"\"+nan.0\""
         #"-0E0" #"\"-0.0\""))
+
+(define (readable token)
+  (if (regexp-match? #rx#"\\\\" token) #"\"\"" (hash-ref odd-numbers token token)))
 
 (define (->flonum number)
   (if (string? number) (string->number number) (real->double-flonum number)))
@@ -34,7 +38,7 @@
                                 (hash* ['model (hash* ['trees trees] ['tree_info targets])])])])
     (~> b
         (booster->model-bytes #:format "json")
-        (regexp-replace* quoted-or-odd _ (lambda (token) (hash-ref odd-numbers token token)))
+        (regexp-replace* quoted-or-odd _ readable)
         bytes->jsexpr))
   (values trees targets))
 
