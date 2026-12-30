@@ -28,8 +28,9 @@
               @secref["guide-quantile"]})
   (list "do something between two rounds" @elem{a loop of your own: see @secref["own-loop"]}))]
 
-A fit and @racket[train] give the same model for the same parameters. After early stopping a
-fit predicts with the rounds up to the best, and @racket[predict] on its booster with all.
+On a CPU, a fit and @racket[train] give the same model for the same parameters. On a GPU the
+numbers may differ, as the CPU makes the bins of most fits. After early stopping a fit predicts
+with the rounds up to the best, and @racket[predict] on its booster with all.
 The table @racket['diabetes] has ten features of 442 patients, and in @tt{response} how far
 the disease went in a year (B. Efron and others, @italic{Least Angle Regression}, 2004, from
 the R package @tt{lars}, under GPL-2):
