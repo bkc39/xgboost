@@ -13,8 +13,9 @@
                   row-values-problem
                   source-X
                   source-rows)
-         (only-in "input.rkt" cells->list column-name? integer-cells numbers-length numbers?)
-         (only-in "query-limits.rkt" linear? needs-rows? no-empty-query no-query-weights))
+         (only-in "input.rkt" cells->list column-name? numbers-length numbers?)
+         (only-in "query-limits.rkt" linear? needs-rows? no-empty-query no-query-weights)
+         (only-in "row-values.rkt" integer-cells))
 
 (provide eval-queries-agree
          group-problem
@@ -38,8 +39,10 @@
      => (lambda (query) (~a "query " query " has no rows, and " no-empty-query))]
     [else #f]))
 
-(define (group/c src #:objective [objective #f])
-  (explained 'group/c (lambda (v) (and v (group-problem src v #:objective objective)))))
+(define (group/c src #:objective [objective #f] #:optional? [optional? #t])
+  (explained 'group/c
+             (lambda (v)
+               (and (or v (not optional?)) (group-problem src v #:objective objective)))))
 
 (define (qid-problem src v)
   (row-values-problem src v #:valid? ids? #:optional? #f))
@@ -62,9 +65,10 @@
     [else otherwise]))
 
 ;; groups: the number of groups, 'unknown, or #f for a matrix without them.
-(define (weights-problem src groups v)
+(define (weights-problem src groups v #:optional? [optional? #t])
   (cond
-    [(or (not v) (not groups)) (row-values-problem src v)]
+    [(or (not groups) (and optional? (not v)))
+     (row-values-problem src v #:optional? optional?)]
     [(column-name? v) "a column has a weight per row; ranking data has one per group"]
     [(not (numbers? v)) "expected a sequence with one weight per group"]
     [(eq? groups 'unknown) #f]
@@ -75,7 +79,8 @@
                    #:group [group #f]
                    #:qid [qid #f]
                    #:groups [groups #f]
-                   #:booster [booster #f])
+                   #:booster [booster #f]
+                   #:optional? [optional? #t])
   (define n (query-count src group qid groups))
   (define (linear-problem v)
     (and v
@@ -84,7 +89,9 @@
          (exact-integer? n)
          (not (equal? n (source-rows src)))
          no-query-weights))
-  (explained 'weights/c (lambda (v) (or (weights-problem src n v) (linear-problem v)))))
+  (explained 'weights/c
+             (lambda (v)
+               (or (weights-problem src n v #:optional? optional?) (linear-problem v)))))
 
 (define (has-queries group qid)
   (agrees (and (not (or (given group) (given qid))) "a ranker needs #:group or #:qid")))

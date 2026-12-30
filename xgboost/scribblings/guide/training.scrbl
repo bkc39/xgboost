@@ -255,6 +255,37 @@ row by its score. For half the squared error these are the error and 1:
 XGBoost has many objectives by name, such as @racket["reg:absoluteerror"],
 @racket["count:poisson"] and @racket["survival:aft"]; the @secref["examples"] uses several.
 
+@section[#:tag "several-targets"]{Several targets}
+
+A model can predict several numbers for each row. Give the columns of all of them, or a
+list for each row, as @racket[#:labels]. This one also predicts the blood sugar,
+@tt{glu}:
+
+@examples[#:eval ev #:label #f
+(define two-targets
+  (dmatrix (load-dataset-table 'diabetes) #:labels '("response" "glu")))
+(define by-target
+  (train two-targets #:rounds 50 #:max-depth 3 #:eta 0.1))
+(take (predict by-target two-targets) 2)
+]
+
+Each round has a tree for each target. With the parameter @tt{multi_strategy}, one tree
+gives them all:
+
+@examples[#:eval ev #:label #f
+(define at-once
+  (train two-targets
+         #:rounds 50
+         #:max-depth 3
+         #:eta 0.1
+         #:params '((multi_strategy . "multi_output_tree"))))
+(map (compose1 length booster-dump) (list by-target at-once))
+]
+
+An evaluation set must have as many labels for each row as the training data. An
+@racket[#:objective-fn] or @racket[#:metric-fn] gets the predictions row by row: see
+@racket[train].
+
 @section[#:tag "own-loop"]{Your own loop}
 
 Zero rounds give a booster to train round by round. Before the first it predicts its first
