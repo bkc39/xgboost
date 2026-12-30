@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "xgbcompat/detail/array_interface.hpp"
 #include "xgbcompat/detail/buffer.hpp"
 #include "xgbcompat/detail/error.hpp"
 #include "xgbcompat/detail/handles.hpp"
@@ -170,6 +171,33 @@ xgb_dmatrix_t xgb_dmatrix_create_from_columnar(const char* data,
       XGDMatrixFree(handle);
     xgbcompat::g_last_error =
         "xgb_dmatrix_create_from_columnar: unknown exception";
+    return nullptr;
+  }
+}
+
+xgb_dmatrix_t xgb_dmatrix_create_from_columns(const float* const* columns,
+                                              uint64_t ncol, uint64_t nrow,
+                                              const char* config) {
+  DMatrixHandle handle = nullptr;
+  try {
+    if (!config) {
+      xgbcompat::refuse("config is null");
+    }
+    const std::string arrays =
+        xgbcompat::column_interfaces(columns, ncol, nrow);
+    xgbcompat::check(
+        XGDMatrixCreateFromColumnar(arrays.c_str(), config, &handle),
+        "XGDMatrixCreateFromColumnar");
+    return static_cast<xgb_dmatrix_t>(handle);
+  } catch (const std::exception&) {
+    if (handle)
+      XGDMatrixFree(handle);
+    return nullptr;
+  } catch (...) {
+    if (handle)
+      XGDMatrixFree(handle);
+    xgbcompat::g_last_error =
+        "xgb_dmatrix_create_from_columns: unknown exception";
     return nullptr;
   }
 }

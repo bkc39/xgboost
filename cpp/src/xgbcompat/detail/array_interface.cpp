@@ -49,4 +49,21 @@ std::string array_interface(const char* name, const std::uint64_t* data,
   return describe(name, data, "<u8", sizeof(*data), shape);
 }
 
+std::string column_interfaces(const float* const* columns, std::uint64_t ncol,
+                              std::uint64_t nrow) {
+  if (ncol == 0) {
+    refuse("there are no columns");
+  }
+  if (!columns) {
+    refuse("columns is null");
+  }
+  std::string list;
+  for (std::uint64_t i = 0; i < ncol; ++i) {
+    const std::string name = "columns[" + std::to_string(i) + "]";
+    list += (i == 0 ? "[" : ",") +
+            array_interface(name.c_str(), columns[i], {nrow});
+  }
+  return list + "]";
+}
+
 }  // namespace xgbcompat

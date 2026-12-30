@@ -105,17 +105,19 @@
   (test-case "every kind of input gives back its buffers and DMatrices"
     (define rows '((1.0 2.0 +nan.0) (2.0 +nan.0 0.5) (3.0 1.0 2.0)))
     (define ys '(1.0 2.0 3.0))
+    (define group '(1 1 1))
     (define model (train rows #:labels ys #:rounds 1 #:verbosity 0))
     (define-values (indptr indices entries) (rows->csr rows))
     (define-values (column-indptr row-indices column-entries) (rows->csc rows))
     (define columns (rows->columns rows))
     (define make-matrix
-      (list* (lambda () (csr->dmatrix indptr indices entries 3 #:labels ys))
-             (lambda () (csc->dmatrix column-indptr row-indices column-entries 3 #:labels ys))
-             (lambda () (columns->dmatrix columns #:labels ys))
+      (list* (lambda () (csr->dmatrix indptr indices entries 3 #:labels ys #:group group))
+             (lambda ()
+               (csc->dmatrix column-indptr row-indices column-entries 3 #:labels ys #:group group))
+             (lambda () (columns->dmatrix columns #:labels ys #:group group))
              (for/list ([k (in-list data-kinds)])
                (define-values (X ncol) (kind-input k rows))
-               (lambda () (dmatrix X #:ncol ncol #:labels ys #:weights ys)))))
+               (lambda () (dmatrix X #:ncol ncol #:labels ys #:weights ys #:group group)))))
     (define predict-in-place
       (list* (lambda () (inplace-predict-csr model indptr indices entries 3))
              (lambda () (inplace-predict-columns model columns))
@@ -204,20 +206,20 @@
        (check-equal? (count weak-box-value objects) 0)
        (check-equal? (length callbacks) 4))))
 
-  (test-case "in-place predictions with a base margin give back their buffers"
+  (test-case "in-place predictions do not keep their base margin"
     (define rows '((1.0 2.0 0.5) (2.0 1.0 0.5) (3.0 1.0 2.0)))
     (define model (train rows #:labels '(1.0 2.0 3.0) #:rounds 1 #:verbosity 0))
     (define-values (indptr indices entries) (rows->csr rows))
     (define columns (rows->columns rows))
-    (define margin '(0.5 1.5 2.5))
+    (define margins
+      (for/list ([_ (in-range 100)])
+        (define margin (f32vector 0.5 1.5 2.5))
+        (inplace-predict model rows #:base-margin margin)
+        (inplace-predict-csr model indptr indices entries 3 #:base-margin margin)
+        (inplace-predict-columns model columns #:base-margin margin)
+        (make-weak-box margin)))
     (force-gc!)
-    (define baseline (pinned-buffer-count))
-    (for ([_ (in-range 100)])
-      (inplace-predict model rows #:base-margin margin)
-      (inplace-predict-csr model indptr indices entries 3 #:base-margin margin)
-      (inplace-predict-columns model columns #:base-margin margin))
-    (force-gc!)
-    (check-equal? (pinned-buffer-count) baseline))
+    (check-equal? (count weak-box-value margins) 0))
 
   (define (reset-peak-memory!)
     (and (file-exists? "/proc/self/clear_refs")

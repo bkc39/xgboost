@@ -75,6 +75,7 @@
     ("tests/native-test.rkt" 300)
     ("tests/new-objectives-test.rkt" 300)
     ("tests/output-width-test.rkt" 300)
+    ("tests/peak-memory-test.rkt" 300)
     ("tests/prediction-error-test.rkt" 300)
     ("tests/prediction-shape-test.rkt" 300)
     ("tests/python-test.rkt" 300)

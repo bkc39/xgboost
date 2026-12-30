@@ -8,16 +8,21 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in ffi/unsafe
-                    -> _float _fun _int _pointer _uint32 _uint64 _uintptr
-                    cast make-ctype memcpy void/reference-sink)
+                    -> _?
+                    _float _fun _gcpointer _int _pointer _size _uint32 _uint64 _uintptr
+                    cast get-ffi-obj make-ctype malloc memcpy ptr-add ptr-equal? ptr-ref
+                    void/reference-sink)
            (only-in ffi/unsafe/vm vm-eval)
            ffi/vector
            rackunit
            syntax/parse/define
            "../foreign.rkt"
+           (only-in "../foreign/array-interface.rkt" f32-column-table)
+           (only-in "../foreign/pointer.rkt" current-pointer-window-hook)
            (only-in "../foreign/raw.rkt" xgb-dmatrix-get-data-as-csr/raw)
            (only-in "../foreign/raw/booster.rkt" _Booster)
            (only-in "../foreign/raw/library.rkt" define-xgb)
+           (only-in "../main.rkt" columns->dmatrix inplace-predict-columns)
            (only-in "fixtures.rkt" prediction-as))
 
   ;; A block of 2 MiB or more moves only at its first collection, which its own
@@ -60,6 +65,13 @@
 
   (define (address v)
     (cast (f32vector->cpointer v) _pointer _uintptr))
+
+  ;; The columns of a column-major matrix, in fresh vectors.
+  (define (split-columns cells nrow)
+    (for/list ([start (in-range 0 (f32vector-length cells) nrow)])
+      (define column (make-f32vector nrow))
+      (memcpy (f32vector->cpointer column) 0 (f32vector->cpointer cells) start nrow _float)
+      column))
 
   (define (contents dm)
     (define n (dmatrix-num-non-missing dm))
@@ -132,13 +144,12 @@
                                                   #:base-margin (copy-f32 margin))))
        "in-place columnar with a margin"
        (lambda ()
-         (define left (make-f32vector nrow))
-         (define right (make-f32vector nrow))
-         (memcpy (f32vector->cpointer left) (f32vector->cpointer by-column) nrow _float)
-         (memcpy (f32vector->cpointer right) 0 (f32vector->cpointer by-column) nrow nrow _float)
          (prediction-as f32-bytes
-                        (booster-predict-from-columnar b (list left right)
+                        (booster-predict-from-columnar b (split-columns by-column nrow)
                                                        #:base-margin (copy-f32 margin))))
+       "a DMatrix from columns"
+       (lambda ()
+         (contents (dmatrix-create-from-columnar (split-columns by-column nrow))))
        "a DMatrix from CSR"
        (lambda ()
          (contents (dmatrix-create-from-csr (copy-u64 row-starts) (copy-u32 column-of)
@@ -197,6 +208,7 @@
   (define _f32-moved (vector-moved-before-call f32vector->cpointer))
   (define _u32-moved (vector-moved-before-call u32vector->cpointer))
   (define _u64-moved (vector-moved-before-call u64vector->cpointer))
+  (define _table-moved (vector-moved-before-call values))
 
   (define-xgb predict-moved-csr
     (_fun _Booster
@@ -253,4 +265,118 @@
         (with-check-info (['position position])
           (check-equal? status 0)
           (check-true moved?)
-          (check-true (equal? (f32-bytes out) (f32-bytes expected))))))))
+          (check-true (equal? (f32-bytes out) (f32-bytes expected)))))))
+
+  (define-xgb predict-moved-columns
+    (_fun _Booster
+          (_int = 0)
+          (_uint64 = 0)
+          (_uint64 = 0)
+          _table-moved
+          (_uint64 = 2)
+          (nrow : _uint64)
+          (_float = +nan.0)
+          (_pointer = #f)
+          (_uint64 = 0)
+          (_uint64 = nrow)
+          (out : _f32vector)
+          (_u64vector o 4)
+          (_u64vector o 1)
+          -> _int)
+    #:c-id xgb_booster_predict_from_columns)
+
+  ;; Two columns, column-major, and a booster that has trained on them.
+  (define (column-data nrow)
+    (define cells (make-f32vector (* 2 nrow)))
+    (define labels (make-f32vector nrow))
+    (for ([r (in-range nrow)])
+      (f32vector-set! labels r (exact->inexact (modulo r 3)))
+      (f32vector-set! cells r (exact->inexact (modulo r 3)))
+      (f32vector-set! cells (+ nrow r) (exact->inexact (modulo r 4))))
+    (define dm (dmatrix-create-from-columnar (split-columns cells nrow)))
+    (dmatrix-set-float-info! dm "label" labels)
+    (define b (booster-create (list dm)))
+    (booster-update-one-iter! b 0 dm)
+    (values cells b dm))
+
+  (for ([nrow (in-list '(300 530000))])
+    (define-values (cells b dm) (column-data nrow))
+    (define expected (prediction-as f32-bytes (booster-predict b dm)))
+
+    (test-case (format "columns of ~a rows and their table that move reach the call" nrow)
+      (define out (make-f32vector nrow))
+      (define-values (columns old-addresses status)
+        (call-with-trip-bytes
+         trip-bytes/large
+         (lambda ()
+           (define columns (split-columns cells nrow))
+           (define table (f32-column-table columns))
+           (define old-addresses (map address columns))
+           (set! moving table)
+           (values columns old-addresses (predict-moved-columns b table nrow out)))))
+      (check-equal? status 0)
+      (check-true moved?)
+      (check-false (ormap = old-addresses (map address columns)))
+      (check-true (equal? (f32-bytes out) (car expected))))
+
+    (test-case (format "the table of columns of ~a rows has the columns themselves" nrow)
+      ;; No collection may come between the reads of the two addresses.
+      (call-with-trip-bytes
+       trip-bytes/large
+       (lambda ()
+         (define columns (split-columns cells nrow))
+         (define table (f32-column-table columns))
+         (for ([(column i) (in-indexed columns)])
+           (check-true (ptr-equal? (ptr-ref table _gcpointer i) (f32vector->cpointer column))
+                       (format "column ~a is a copy" i))))))
+
+    (for ([(name call result)
+           (in-parallel
+            '("columns->dmatrix" "inplace-predict-columns")
+            (list (lambda (columns) (contents (columns->dmatrix columns)))
+                  (lambda (columns)
+                    (f32-bytes (inplace-predict-columns b columns #:as 'f32vector))))
+            (list (contents dm) (car expected)))])
+      (test-case (format "~a gives the same for ~a rows that move before the call" name nrow)
+        (define moves 0)
+        (call-with-trip-bytes
+         trip-bytes/large
+         (lambda ()
+           (define columns (split-columns cells nrow))
+           (define old-addresses (map address columns))
+           (define (move!)
+             (collect-garbage 'minor)
+             (unless (ormap = old-addresses (map address columns))
+               (set! moves (add1 moves))))
+           (check-true (equal? (parameterize ([current-pointer-window-hook move!])
+                                 (call columns))
+                               result))))
+        (check-true (positive? moves) "no column moved"))))
+
+  ;; C gives the address inside a block, and Racket a pointer with an offset.
+  (define view-from-c
+    (get-ffi-obj "memmove" #f (_fun (p : _pointer) (_pointer = p) (_size = 0) (n : _?)
+                                    -> (_f32vector o n))))
+
+  (define (view-with-offset pointer n)
+    (s:f32vector pointer n))
+
+  (for ([(kind mode view) (in-parallel '("an address from C" "an offset")
+                                       '(atomic-interior atomic)
+                                       (list view-from-c view-with-offset))])
+    (test-case (format "columns that are parts of one block, by ~a, survive collections" kind)
+      (define nrow 100)
+      (define-values (cells _b whole) (column-data nrow))
+      (define expected (contents whole))
+      (for ([_ (in-range 20)])
+        (define block (malloc (* 3 nrow) _float mode))
+        (memcpy block nrow (f32vector->cpointer cells) (* 2 nrow) _float)
+        (define (column i)
+          (view (ptr-add block (* i nrow) _float) nrow))
+        (define columns (list (column 1) (column 2)))
+        (define dm
+          (parameterize ([current-pointer-window-hook (lambda () (collect-garbage 'minor))])
+            (columns->dmatrix columns)))
+        (check-equal? (contents dm) expected)
+        (void/reference-sink block))
+      (collect-garbage))))

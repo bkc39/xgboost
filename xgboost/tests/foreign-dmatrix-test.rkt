@@ -107,6 +107,13 @@
                   '((1.0 2.0 3.0) (4.0 5.0 6.0)))
     (dmatrix-free! dm))
 
+  (test-case "a column may serve twice, and columns may have no rows"
+    (define column (f32vector 1.0 4.0))
+    (check-equal? (dmatrix->list (dmatrix-create-from-columnar (list column (f32vector 2.0 5.0) column)))
+                  '((1.0 2.0 1.0) (4.0 5.0 4.0)))
+    (define empty (dmatrix-create-from-columnar (list (f32vector) (f32vector))))
+    (check-equal? (list (dmatrix-nrow empty) (dmatrix-ncol empty)) '(0 2)))
+
   (test-case "the missing value of every constructor may be an exact number"
     (define values (f32vector 2.0 0.5 3.0 4.0))
     (for ([create

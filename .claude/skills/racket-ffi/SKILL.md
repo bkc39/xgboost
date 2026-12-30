@@ -144,9 +144,10 @@ Use SRFI-4 vectors from `ffi/vector`:
 Never print a vector's address into a string (XGBoost's
 `__array_interface__` JSON): the collector cannot see it. Give the shim's
 function a typed pointer and a length, and let the shim build the JSON
-(`cpp/src/xgbcompat/detail/array_interface.hpp`). Input that is a list of
-buffers, as columns are, is copied into pinned memory by
-`foreign/array-interface.rkt`; use its `with-array-interfaces`.
+(`cpp/src/xgbcompat/detail/array_interface.hpp`). For input that is a list of
+f32vectors, as columns are, pass the table of `f32-column-table`
+(`foreign/array-interface.rkt`), whose addresses the collector updates, as a
+`const float* const*`.
 
 ```racket
 (define-xgb xgb-dmatrix-set-float-info/raw

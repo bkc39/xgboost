@@ -2,14 +2,12 @@
 
 ;; DMatrix constructors.
 ;;
-;; `dmatrix-create-from-mat` and the csr / csc constructors pass their vectors
-;; directly.  The array-interface variants accept XGBoost JSON
-;; __array_interface__ strings, and the dense / columnar constructors encode
-;; copies of Racket vectors into those strings.  `#:who` names the function that
-;; errors are about; only the high-level API gives it.
+;; The constructors of vectors pass them directly, not copies.  The array-interface
+;; variants accept XGBoost JSON __array_interface__ strings.  `#:who` names the
+;; function that errors are about; only the high-level API gives it.
 
 (require ffi/vector
-         "../array-interface.rkt"
+         (only-in "../array-interface.rkt" f32-column-table missing-config)
          "../error.rkt"
          "../raw/dmatrix.rkt"
          "../structs.rkt")
@@ -23,16 +21,16 @@
          dmatrix-create-from-csc
          dmatrix-create-from-columnar)
 
-(define (dmatrix-create-from-mat data nrow ncol [missing +nan.0])
+(define ((create-from-rows who) data nrow ncol [missing +nan.0])
   (define expected (* nrow ncol))
   (unless (= (f32vector-length data) expected)
-    (raise-argument-error 'dmatrix-create-from-mat
-                          (format "f32vector of length ~a (nrow*ncol)" expected)
-                          data))
+    (raise-argument-error who (format "f32vector of length ~a (nrow*ncol)" expected) data))
   ;; Trust the user-supplied dimensions; avoids a redundant C round-trip.
-  (dmatrix-impl (xgb-handle 'dmatrix-create-from-mat
-                            (xgb-dmatrix-create-from-mat/raw data nrow ncol missing))
+  (dmatrix-impl (xgb-handle who (xgb-dmatrix-create-from-mat/raw data nrow ncol missing))
                 nrow ncol '() #f (box #f)))
+
+(define dmatrix-create-from-mat (create-from-rows 'dmatrix-create-from-mat))
+(define dmatrix-create-from-dense (create-from-rows 'dmatrix-create-from-dense))
 
 (define (dmatrix-create-from-uri config)
   (wrap-dmatrix
@@ -49,16 +47,6 @@
   (wrap-dmatrix
    (xgb-handle 'dmatrix-create-from-columnar-array-interface
                  (xgb-dmatrix-create-from-columnar/raw data-json config))))
-
-(define (dmatrix-create-from-dense data nrow ncol [missing +nan.0])
-  (unless (= (f32vector-length data) (* nrow ncol))
-    (raise-argument-error 'dmatrix-create-from-dense
-                          (format "f32vector of length ~a (nrow*ncol)"
-                                  (* nrow ncol))
-                          data))
-  (with-array-interfaces ([data-json (f32-array-interface data (list nrow ncol))])
-    (dmatrix-create-from-dense-array-interface data-json
-                                               (missing-config missing))))
 
 (define (create-from-sparse who create indptr indices data size missing)
   (wrap-dmatrix
@@ -86,6 +74,9 @@
     (unless (= (f32vector-length col) nrow)
       (error 'dmatrix-create-from-columnar
              "all columns must have the same length")))
-  (with-array-interfaces ([data-json (columnar-array-interface columns nrow)])
-    (dmatrix-create-from-columnar-array-interface data-json
-                                                  (missing-config missing))))
+  (wrap-dmatrix
+   (xgb-handle 'dmatrix-create-from-columnar
+               (xgb-dmatrix-create-from-columns/raw (f32-column-table columns)
+                                                    (length columns)
+                                                    nrow
+                                                    (missing-config missing)))))
