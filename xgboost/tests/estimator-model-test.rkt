@@ -279,13 +279,15 @@
 
   (test-case "fits that are dropped give back their memory"
     (define rows (for*/list ([_ (in-range 40)] [row (in-list X)]) row))
-    (define targets (for*/list ([_ (in-range 40)] [number (in-list numbers)]) number))
+    (define grades (for/list ([_ (in-list rows)] [i (in-naturals)]) (modulo i 3)))
+    (define sizes (make-list 40 (length X)))
     (define (cycle)
       (define result
-        (xgb-regressor-fit rows targets #:n-estimators 20
-                           #:eval-set (list (cons rows targets))
-                           #:verbose-eval #f))
-      (xgb-regressor-predict result X-test)
+        (xgb-ranker-fit rows grades #:group sizes #:n-estimators 20
+                        #:eval-set (list (cons rows grades))
+                        #:eval-group (list sizes)
+                        #:verbose-eval #f))
+      (xgb-ranker-predict result X-test)
       (make-weak-box (booster-of result)))
     (for ([_ (in-range 10)])
       (cycle))
