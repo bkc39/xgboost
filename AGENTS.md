@@ -123,7 +123,10 @@ from pandas categoricals, for `categorical-test.rkt`, with its `xgb.cv` output, 
 give to `train`, and their predictions, scores and importances. `estimator-fixtures.rkt`
 compares them, for `estimator-python-test.rkt`, `ranker-test.rkt` and `forest-test.rkt`.
 No column is sampled there, as each platform draws the columns in its own way: a forest
-with the default `colsample_bynode` has no fixture. `python/other/` holds results of another shape:
+with the default `colsample_bynode` has no fixture. `python/trees/` holds the text of
+models and the rows of Python's `trees_to_dataframe` for each, with `#f` for a null, for
+`trees-dataframe-test.rkt`; nothing is trained again, so the cells must be equal.
+`python/other/` holds results of another shape:
 `stopping.rktd` has scripted scores, and where Python's early stopping ends them, for
 `training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries,
 `estimator-defaults.rktd` has what the estimators give to `train` without arguments, and
@@ -192,7 +195,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`, `dmatrix`,
   `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
   `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
-  `estimator-contracts`, `estimator`, `ranker`. `cv` trains with the loop of `train.rkt`.
+  `estimator-contracts`, `estimator`, `ranker`, `model-contracts`, `trees`. `cv` trains with
+  the loop of `train.rkt`.
   Every input to `dmatrix`, `train`, `cv`, `predict` and the setters goes through
   `core/input.rkt`, the labels, weights and margins of its rows through `core/row-values.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
   DMatrix struct and in the model's attribute `xgboost-rkt:categories`. The input never
@@ -344,7 +348,9 @@ To move to another XGBoost, change every pin together, `cuda-{12,13}-wheel.rktd`
 
 ### The ABI version
 
-Every change to the exported functions makes a new ABI version. In one commit:
+A release whose exported functions differ from those of the last release has the next ABI
+version. The number takes one step per release, not one per change: while the current one is
+not released, a further change keeps it. The first change after a release does in one commit:
 
 1. bump `XGB_ABI_VERSION` (`cpp/`) and `abi-version` (`native-library.rkt`);
 2. bump `native-version` (`xgboost/info.rkt`) and the three `native/*/info.rkt`;
@@ -385,7 +391,7 @@ A release of `xgboost` alone keeps `native-version`. Its tag drafts nothing:
 `flake.nix` provides:
 
 - `packages.cpp` - CMake-built shared library plus gtests.
-- `packages.racket` - Racket package build and tests.
+- `packages.racket` - Racket package build and tests, where polars has a native package.
 - `packages.docs` - the manual, built offline; fails on Scribble warnings.
 - `packages.review` / `packages.racket-review` - `raco review` over the
   package, with racket-review pinned in `nix/racket-review.nix`.
@@ -399,8 +405,8 @@ A release of `xgboost` alone keeps `native-version`. Its tag drafts nothing:
 The package install command should use `--name xgboost` so Racket registers the intended collection name instead of a store-derived name.
 
 The sandboxed `racket` build cannot reach the package catalog, so it installs
-`polars` from the `rkt-polars` flake input (pinned to the revision glmnet
-uses) and polars' Racket dependencies from that flake's fixed-output
+`polars` from the `rkt-polars` flake input, its native package from the zip of
+polars' release, and polars' Racket dependencies from that flake's fixed-output
 `racket-deps`. `racket-deps` installs gregor, tzdata and threading from the
 live catalog, unpinned (bkc39/rkt-polars#146), so a catalog update to one of
 them makes `nix flake check` fail with `hash mismatch in fixed-output
@@ -417,14 +423,11 @@ derivation` for `racket-deps`. To recover:
 It installs `datasets-core` from the `datasets` input, bkc39/datasets pinned to a
 revision, whose version must satisfy `deps` in `xgboost/info.rkt`.
 
-The pinned polars is older than the catalog's, and both must work: 0.5 dropped
-names such as `dataframe-height` and `series-dtype` from `polars`. Use the
-generic ones (`height`, `dtype`, `column-names`, `ref`).
-
-The pin stays before 0.5: from then on polars' repository has no prebuilt native
-library, so each system's release zip would be one more pin, and `nix flake check`
-is the only CI job with an older polars. The dev shell and the catalog simulation
-use the catalog's.
+The pin is polars' v0.5, the oldest version that `deps` in `xgboost/info.rkt` takes;
+the dev shell and the catalog simulation use the catalog's. To move it, set the
+`rkt-polars` input to the commit of the tag, `polarsNativeVersion` to the
+`native-version` of its `polars/info.rkt`, and the hashes of `polarsNative` to the
+SHA-256 of the three zips of the release; then run `nix flake lock`.
 
 ## Future Work
 

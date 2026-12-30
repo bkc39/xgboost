@@ -22,17 +22,19 @@
                   source-rows)
          (only-in "input.rkt" column-name? numbers-length numbers? rows?))
 
-(provide fitted/c
+(provide fitted-problem
+         fitted/c
          inplace-output/c
          iteration-range/c
          prediction-margin/c
          prediction-output/c)
 
 ;; XGBoost gives a model its features when it has the first score.
+(define (fitted-problem who b)
+  (and (zero? (booster-num-feature b #:who who)) "the model is not trained"))
+
 (define (fitted/c who)
-  (define (fitted-problem b)
-    (and (zero? (booster-num-feature b #:who who)) "the model is not trained"))
-  (and/c booster? (explained 'fitted/c fitted-problem)))
+  (and/c booster? (explained 'fitted/c (lambda (b) (fitted-problem who b)))))
 
 (define shap-outputs '(contribs approx-contribs interactions))
 (define inplace-output/c (or/c 'value 'margin))

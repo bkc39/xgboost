@@ -26,13 +26,16 @@
          read-estimator-fixture
          read-fixture
          read-prediction-fixture
-         softmax-loss)
+         read-tree-fixture
+         softmax-loss
+         tree-fixture-names)
 
 (define-runtime-path fixtures "python")
 
 (define prediction-fixtures (build-path fixtures "predictions"))
 (define categorical-fixtures (build-path fixtures "categorical"))
 (define estimator-fixtures (build-path fixtures "estimators"))
+(define tree-fixtures (build-path fixtures "trees"))
 
 (define (names-in directory)
   (for/list ([file (in-list (directory-list directory))]
@@ -46,11 +49,13 @@
 (define prediction-fixture-names (names-in prediction-fixtures))
 (define categorical-fixture-names (names-in categorical-fixtures))
 (define estimator-fixture-names (names-in estimator-fixtures))
+(define tree-fixture-names (names-in tree-fixtures))
 
 (define read-fixture (reader fixtures))
 (define read-prediction-fixture (reader prediction-fixtures))
 (define read-categorical-fixture (reader categorical-fixtures))
 (define read-estimator-fixture (reader estimator-fixtures))
+(define read-tree-fixture (reader tree-fixtures))
 
 (define (fixture-ref fixture . path)
   (for/fold ([fields fixture]) ([key (in-list path)])

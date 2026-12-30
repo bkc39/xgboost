@@ -4,6 +4,7 @@
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in racket/list append* count first remove-duplicates second)
+           (only-in racket/match match-define)
            rackunit
            "chapter.rkt")
 
@@ -144,6 +145,15 @@
        (check-equal? (ev '(booster-attr (model-bytes->booster (booster->model-bytes model))
                                         "trained-on"))
                      "diabetes")
+       (ev '(require (only-in polars ref series->list)))
+       (define (root-cell name)
+         (ev `(first (series->list (ref (trees->dataframe model) ,name)))))
+       (match-define (list* _ feature split children)
+         (regexp-match #px"^0:\\[(\\w+)<(\\S+)\\] yes=(\\d+),no=(\\d+),missing=(\\d+)"
+                       (ev '(first (booster-dump model)))))
+       (check-equal? (map root-cell '("ID" "Feature" "Yes" "No" "Missing"))
+                     (list* "0-0" feature (map (lambda (node) (string-append "0-" node)) children)))
+       (check-= (root-cell "Split") (string->number split) 1e-6)
        (check-true (ev '(equal? (predict restored patients) (predict model patients))))
        (ev '(define own-gains
               (booster-feature-score (xgb-regressor-result-booster fit) #:importance-type "gain")))
