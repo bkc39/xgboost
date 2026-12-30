@@ -218,15 +218,39 @@
     (~> b (booster-config #:who who) learner))
   (and (equal? device "cpu") (not (equal? kind "gblinear"))))
 
+(define (config-objective config)
+  (~> config learner (hash-ref 'objective) (hash-ref 'name)))
+
 (define (booster-objective b #:who who)
-  (~> b (booster-config #:who who) learner (hash-ref 'objective) (hash-ref 'name)))
+  (config-objective (booster-config b #:who who)))
 
 (define (booster-outputs b #:who who)
   (config-outputs (booster-config b #:who who)))
 
-;; The default metrics that query-limits.rkt may refuse, by objective.
+;; What XGBoost names the metric of an objective, but for a number after "@".
 (define default-metrics
-  (hash "reg:pseudohubererror" "mphe" "survival:cox" "cox-nloglik"))
+  (hash "binary:hinge" "error"
+        "binary:logistic" "logloss"
+        "binary:logitraw" "logloss"
+        "count:poisson" "poisson-nloglik"
+        "multi:softmax" "mlogloss"
+        "multi:softprob" "mlogloss"
+        "rank:map" "map"
+        "rank:ndcg" "ndcg"
+        "rank:pairwise" "ndcg"
+        "reg:absoluteerror" "mae"
+        "reg:expectileerror" "expectile"
+        "reg:gamma" "gamma-deviance"
+        "reg:logistic" "rmse"
+        "reg:normal" "normal-nloglik"
+        "reg:pseudohubererror" "mphe"
+        "reg:quantileerror" "quantile"
+        "reg:squarederror" "rmse"
+        "reg:squaredlog1perror" "rmsle"
+        "reg:squaredlogerror" "rmsle"
+        "reg:tweedie" "tweedie-nloglik"
+        "survival:aft" "aft-nloglik"
+        "survival:cox" "cox-nloglik"))
 
 ;; XGBoost adds the default metric to the configuration when it first scores.
 (define (config-metrics config)
@@ -240,9 +264,9 @@
       (list default)
       (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))))
 
-;; What each round depends on: the number of outputs, the names of the metrics that score
-;; a DMatrix, and a `trees`, or #f for gblinear.
-(struct traits (outputs metrics trees))
+;; What each round depends on: the name of the objective, the number of outputs, the
+;; names of the metrics that score a DMatrix, and a `trees`, or #f for gblinear.
+(struct traits (objective outputs metrics trees))
 
 ;; The updaters that grow the trees, by name, and what they do with the values.
 (struct trees (updaters max-bin sparse-threshold))
@@ -259,7 +283,10 @@
 (define (booster-traits b #:who who)
   (define (derive)
     (define config (booster-config b #:who who))
-    (traits (config-outputs config) (config-metrics config) (config-trees config)))
+    (traits (config-objective config)
+            (config-outputs config)
+            (config-metrics config)
+            (config-trees config)))
   (define (rounds?)
     (positive? (booster-boosted-rounds b #:who who)))
   (foreign:booster-config-derived b derive #:rounds? rounds?))

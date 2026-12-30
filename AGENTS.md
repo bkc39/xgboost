@@ -222,6 +222,12 @@ in sub-collection modules (target ≤ 500 lines/file).
   which is `eq?` for matrices with the same bins; only for another one does the shim compare
   the splits with the bins. All that changes the trees, or the kind of booster, must call
   `forget-bins!`.
+  XGBoost ends the process for some data that its objectives take. So what trains calls
+  `check-queries` right before each round, as the last check, and what evaluates calls
+  `check-scored-labels` for each set.
+  `check-queries` skips a round whose data and parameters are those that it last checked, so
+  what replaces a model or changes a parameter must go through `replace-model!` or
+  `change-params!`.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost; the tables of the ranker and the forests change

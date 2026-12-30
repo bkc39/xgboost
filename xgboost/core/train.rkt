@@ -47,6 +47,7 @@
                   check-labels
                   check-quantile-use
                   check-queries
+                  check-query-weights
                   check-scored-labels
                   labeled?)
          (only-in "row-values.rkt" row-values->f32vector))
@@ -195,14 +196,13 @@
                           #:early-stopping-rounds early-stopping-rounds
                           #:own-bins? [own-bins? #f])
   (define (update! round)
-    (when (zero? round)
-      (unless objective-fn
-        (check-labels who b dtrain))
-      (check-queries who b dtrain #:own-objective? objective-fn))
+    (when (and (zero? round) (not objective-fn))
+      (check-labels who b dtrain))
     (check-quantile-use who b dtrain #:own-bins? own-bins?)
     (when (zero? round)
       (for ([(name dm) (in-dict named-sets)])
         (check-evaluation-bins who name dtrain dm)))
+    (check-queries who b dtrain #:own-objective? objective-fn)
     (cond
       [objective-fn
        (define-values (preds _shape)
@@ -348,6 +348,7 @@
              (not start)
              (zero? (booster-num-feature b #:who who))
              (labeled? dtrain))
+    (check-query-weights who b dtrain)
     (foreign:booster-reset! b #:who who))
   trained)
 
@@ -355,15 +356,15 @@
   (define who 'booster-update-one-iter!)
   (adopt-features! (subject who "dtrain" '()) b dtrain)
   (check-labels who b dtrain)
-  (check-queries who b dtrain)
   (check-quantile-use who b dtrain)
+  (check-queries who b dtrain)
   (foreign:booster-update-one-iter! b iter dtrain))
 
 (define (booster-train-one-iter! b iter dtrain gradient hessian)
   (define who 'booster-train-one-iter!)
   (adopt-features! (subject who "dtrain" '()) b dtrain)
-  (check-queries who b dtrain #:own-objective? #t)
   (check-quantile-use who b dtrain)
+  (check-queries who b dtrain #:own-objective? #t)
   (foreign:booster-train-one-iter! b iter dtrain
                                    (derivatives who "gradient" gradient)
                                    (derivatives who "hessian" hessian)))

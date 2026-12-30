@@ -84,6 +84,7 @@
     ("tests/quantile-bins-test.rkt" 300)
     ("tests/quantile-error-test.rkt" 300)
     ("tests/quantile-test.rkt" 300)
+    ("tests/query-weights-test.rkt" 300)
     ("tests/ranker-test.rkt" 300)
     ("tests/saved-models-test.rkt" 300)
     ("tests/scored-labels-test.rkt" 300)

@@ -13,8 +13,9 @@
 ;;   dmatrix:  cached row/col counts (avoids a C round-trip per query), how
 ;;             often its base margin was set, the categories of its columns
 ;;             of text, as core/categories.rkt has them, whether it was read from a
-;;             file, which may leave out the last features, and a box of how many
-;;             labels it has, or of #f where that is not known.
+;;             file, which may leave out the last features, and a table of what was
+;;             worked out from its labels, weights and queries, for
+;;             dmatrix/metadata.rkt.
 ;;   quantile: also the most bins of a feature of numbers, and `cuts`: matrices for which
 ;;             it is `eq?` have the same bins.  It is only a token: the matrix that the
 ;;             bins were made for may be collected.
@@ -33,7 +34,8 @@
 ;;             parameters.  `derived` and `config-derived` are for
 ;;             booster/derived.rkt: a box of what was worked out from the attributes
 ;;             and feature info, and one from the configuration, each with #f for
-;;             nothing.  `bins` is the table of booster/bins.rkt.
+;;             nothing.  `bins` is the table of booster/bins.rkt.  `checked` is for
+;;             core/query-limits.rkt.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -72,7 +74,7 @@
 (struct dmatrix-impl (handle rows cols
                              [categories #:mutable]
                              from-file?
-                             [label-length #:mutable]
+                             [derived #:mutable]
                              [margin-changes #:auto #:mutable])
   #:auto-value 0
   #:reflection-name 'dmatrix
@@ -107,7 +109,7 @@
                 (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-col/raw h))
                 '()
                 from-file?
-                (box #f)))
+                (make-hasheq)))
 
 (define (dmatrix-free! dm)
   (define h (dmatrix-handle dm))
@@ -126,7 +128,8 @@
                              [first-scores #:mutable]
                              [derived #:mutable]
                              [config-derived #:mutable]
-                             [bins #:mutable])
+                             [bins #:mutable]
+                             [checked #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -141,7 +144,7 @@
 
 (define (wrap-booster h cache)
   (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 0 (box #f) (box #f)
-                (make-weak-hasheq)))
+                (make-weak-hasheq) #f))
 
 (define (booster-free! b)
   (define h (booster-handle b))

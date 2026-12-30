@@ -174,6 +174,8 @@
       [(booster-set-config! model (booster-config (train data #:objective "reg:normal")))
        #rx"another objective than the model"]
       [(booster-set-param! model 'eta +inf.0) #rx"param-value/c"]
+      [(train by-query #:objective "multi:softprob" #:num-class 3)
+       #rx"the objective takes a weight for each row"]
       [(xgb-regressor-fit rows '(1.0 2.0) #:learning-rate +inf.0) #rx"contract violation"]
       [(train data
               #:from (train data
@@ -207,6 +209,8 @@
      (lambda (ev)
        (prepare ev)
        (ev '(require (only-in xgboost/foreign dmatrix-set-float-info!)))
+       (ev '(define by-query ;; noqa
+              (dmatrix rows #:labels '(0 1 2 1) #:group '(2 2) #:weights '(1 2))))
        (ev '(define short-bounds (dmatrix rows #:labels '(1 2 3 5))))
        (ev '(dmatrix-set-float-info! short-bounds "label_lower_bound" (f32vector 1.0 2.0)))
        (for ([entry (in-list errors-since-0.4)])

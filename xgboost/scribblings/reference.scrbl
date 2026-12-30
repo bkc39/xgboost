@@ -710,7 +710,9 @@ Trains a Booster for @racket[rounds] boosting rounds.
 @racket[labels]; only an @racket[objective-fn] does without them. The model keeps
 the data's feature names and categories. The keywords from @racket[#:labels] to
 @racket[#:unseen-category] are those of @racket[dmatrix], and an error for a DMatrix,
-which has its data already. Ranking data, bounds and margins need a DMatrix.
+which has its data already. Ranking data, bounds and margins need a DMatrix. Only a ranking
+objective trains with a weight for each query: another one needs a DMatrix without
+@racket[#:group] and @racket[#:qid], or without the weights.
 
 An evaluation set in @racket[evals] is a name paired with a DMatrix. It may be a
 table or DataFrame when @racket[X] is one and @racket[labels] names its columns; it is

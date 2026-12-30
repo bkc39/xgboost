@@ -80,6 +80,8 @@ These calls raise an exception now:
        a vector or a list of one number;}
  @item{an infinite parameter, such as @racket['(eta . +inf.0)], unless it is @tt{gamma},
        @tt{lambda}, @tt{alpha} or @tt{min_child_weight};}
+ @item{a round with a weight for each query and an objective that does not rank. With
+       @racket["multi:softprob"] it ended the process;}
  @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: give
        both to @racket[train], or set @tt{num_class} first on a new @racket[(booster)];}
  @item{@racket[booster-set-param!], @racket[booster-set-config!] or @racket[#:from] with

@@ -33,7 +33,7 @@
     (raise-argument-error who (format "f32vector of length ~a (nrow*ncol)" expected) data))
   ;; Trust the user-supplied dimensions; avoids a redundant C round-trip.
   (dmatrix-impl (xgb-handle who (xgb-dmatrix-create-from-mat/raw data nrow ncol missing))
-                nrow ncol '() #f (box #f)))
+                nrow ncol '() #f (make-hasheq)))
 
 (define dmatrix-create-from-mat (create-from-rows 'dmatrix-create-from-mat))
 (define dmatrix-create-from-dense (create-from-rows 'dmatrix-create-from-dense))
@@ -113,11 +113,11 @@
 (define (create-quantile who nrow ncol max-bin ref set-metadata! create)
   (define proxy (xgb-handle who (xgb-proxy-dmatrix-create/raw)))
   (define (create-from-proxy)
-    (set-metadata! (dmatrix-impl proxy nrow ncol '() #f (box #f)))
+    (set-metadata! (dmatrix-impl proxy nrow ncol '() #f (make-hasheq)))
     (xgb-handle who (create proxy)))
   (define h (dynamic-wind void create-from-proxy (lambda () (xgb-dmatrix-free/raw proxy))))
   (define cuts (if ref (quantile-dmatrix-impl-cuts ref) (string->uninterned-symbol "cuts")))
-  (quantile-dmatrix-impl h nrow ncol '() #f (box #f) max-bin cuts))
+  (quantile-dmatrix-impl h nrow ncol '() #f (make-hasheq) max-bin cuts))
 
 (define-quantile-create quantile-dmatrix-create-from-mat (values nrow ncol)
   #:rows nrow

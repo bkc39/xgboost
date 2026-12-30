@@ -266,6 +266,7 @@
   (define (replace)
     (count-version! b)
     (forget-output-widths! b)
+    (set-booster-impl-checked! b #f)
     (begin0 (change-info! b (lambda () (change-config! b raw)))
             (forget-bins! b)))
   (call-as-uninterruptible replace))
