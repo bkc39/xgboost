@@ -32,6 +32,7 @@ target_sources(xgbcompat
     src/xgbcompat/detail/error.cpp
     src/xgbcompat/detail/model_check.cpp
     src/xgbcompat/detail/sparse.cpp
+    src/xgbcompat/detail/tree_check.cpp
     src/xgbcompat/dmatrix/create.cpp
     src/xgbcompat/dmatrix/info.cpp
     src/xgbcompat/dmatrix/io.cpp
@@ -73,6 +74,7 @@ if(BUILD_TESTING)
 
   add_executable(xgbcompat_tests
     tests/xgbcompat/booster/attributes_test.cpp
+    tests/xgbcompat/booster/damaged_models_test.cpp
     tests/xgbcompat/booster/evaluation_test.cpp
     tests/xgbcompat/booster/feature_info_test.cpp
     tests/xgbcompat/booster/inplace_prediction_test.cpp
@@ -82,6 +84,7 @@ if(BUILD_TESTING)
     tests/xgbcompat/booster/refresh_predictions_test.cpp
     tests/xgbcompat/booster/serialization_test.cpp
     tests/xgbcompat/booster/training_test.cpp
+    tests/xgbcompat/booster/tree_check_test.cpp
     tests/xgbcompat/dmatrix/create_test.cpp
     tests/xgbcompat/dmatrix/info_test.cpp
     tests/xgbcompat/dmatrix/io_test.cpp

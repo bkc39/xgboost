@@ -12,6 +12,7 @@
 
 #include "xgbcompat/support/fixtures.hpp"
 #include "xgbcompat/support/models.hpp"
+#include "xgbcompat/support/saved_models.hpp"
 #include "xgbcompat/xgbcompat.hpp"
 
 namespace {
@@ -21,49 +22,8 @@ using namespace xgbcompat_test_support;
 const Kind kMultiOutput{
     "gbtree", 3, 4, {{"multi_strategy", "multi_output_tree"}}};
 
-const std::vector<std::string> kFormats = {"json", "ubj", "snapshot"};
-
 const std::vector<std::string> kNewFields = {"leaf_weights", "loss_changes",
                                              "sum_hessian"};
-
-std::string save(xgb_booster_t booster, const std::string& format) {
-  const std::string config = R"({"format":")" + format + R"("})";
-  const auto fill = [&](std::uint64_t capacity, char* out, std::uint64_t* len) {
-    return format == "snapshot"
-               ? xgb_booster_serialize_to_buffer(booster, capacity, out, len)
-               : xgb_booster_save_model_to_buffer(booster, config.c_str(),
-                                                  capacity, out, len);
-  };
-  std::uint64_t len = 0;
-  EXPECT_EQ(fill(0, nullptr, &len), 2) << xgb_last_error();
-  std::string saved(len, '\0');
-  EXPECT_EQ(fill(saved.size(), saved.data(), &len), 0) << xgb_last_error();
-  return saved;
-}
-
-// Of the same length, so that the binary formats stay valid.
-std::string without_field(std::string saved, const std::string& field) {
-  std::string other = field;
-  other.back() = '_';
-  std::size_t at = 0;
-  while ((at = saved.find(field, at)) != std::string::npos) {
-    saved.replace(at, field.size(), other);
-  }
-  return saved;
-}
-
-// The error, which is empty if there was none.
-std::string load(const std::string& saved, const std::string& format) {
-  xgb_booster_t booster = xgb_booster_create(nullptr, 0);
-  const int status = format == "snapshot"
-                         ? xgb_booster_unserialize_from_buffer(
-                               booster, saved.data(), saved.size())
-                         : xgb_booster_load_model_from_buffer(
-                               booster, saved.data(), saved.size());
-  std::string error = status == 0 ? "" : xgb_last_error();
-  xgb_booster_free(booster);
-  return error;
-}
 
 std::string load_file(const std::string& saved, const std::string& suffix) {
   const std::string path = make_temp_path(suffix.c_str());
@@ -149,14 +109,6 @@ constexpr char kNoObject[] = "the model is neither JSON nor UBJSON";
 
 bool has(const std::string& error, const std::string& part) {
   return error.find(part) != std::string::npos;
-}
-
-std::string big_endian(std::uint64_t n) {
-  std::string bytes;
-  for (int shift = 56; shift >= 0; shift -= 8) {
-    bytes += static_cast<char>((n >> shift) & 0xff);
-  }
-  return bytes;
 }
 
 std::string counted(std::uint64_t n) {

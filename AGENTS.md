@@ -160,8 +160,16 @@ raco test xgboost/examples/test/24-cuda-regression.rkt xgboost/tests/gpu-estimat
 - `cpp/src/examples.cpp` - hardcoded regression and binary classification demos.
 - `cpp/src/xgbcompat.cpp` - C translation layer; catches C++ exceptions and returns integer status codes.
 - `cpp/src/xgbcompat/detail/model_check.cpp` - walks a model before XGBoost reads it, and
-  refuses what is cut off, nested too deep or of old multi-output trees. Its own readers must
-  take every model that XGBoost takes, and leave to it what they cannot judge.
+  refuses what is cut off, nested too deep or of old multi-output trees. Its own readers
+  (`model_reader.hpp`) must take every model that XGBoost takes, and leave to it what they
+  cannot judge.
+- `cpp/src/xgbcompat/detail/tree_check.cpp` - refuses a model whose node numbers and other
+  indices are outside what they index, or whose trees are not trees. XGBoost checks few of them.
+  A rule must hold for every sound model, of older versions too: a pruned tree keeps its deleted
+  nodes, and a model that XGBoost 3.0 trained on with more features has trees with fewer.
+- `cpp/tests/xgbcompat/booster/damaged_models_test.cpp` - damages 300 models at random and uses
+  each in a process of its own. After a change to the check, or a new XGBoost, run more:
+  `XGBCOMPAT_DAMAGED_MODELS=3000 cpp/build/xgbcompat_tests --gtest_filter='*Damaged*'`.
 - `cpp/tests/xgbcompat_test.cpp` - GoogleTest coverage for native behavior.
 
 ### Racket

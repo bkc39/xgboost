@@ -71,8 +71,8 @@ These calls raise an exception now:
  @item{another number of outputs after the first round;}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
-A model that is cut off, or whose sizes are wrong, could end the process, and is an error
-now. An error about a model that cannot be loaded names the function that was called.
+A model that is cut off, or whose sizes or node numbers are wrong, could end the process, and
+is an error now. An error about a model that cannot be loaded names the function that was called.
 
 These work now: @racket['contribs], @racket['interactions] and the gain of
 @racket[booster-feature-score] for @racket["multi_output_tree"], and

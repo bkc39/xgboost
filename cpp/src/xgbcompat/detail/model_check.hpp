@@ -11,6 +11,9 @@ namespace xgbcompat::detail {
 //   reads nested values by recursion.
 // - XGBoost 3.5.0 reads fields of a tree with several outputs that older
 //   versions did not save, through a null pointer if they are not there.
+// - XGBoost uses the numbers of nodes, features, categories, leaves, outputs
+// and
+//   iterations in a model as indices, and checks few of them.
 // - XGBoost does not look at the first byte of a model in memory, and reads
 //   any nested value there.  A model is an object, so it begins with {.
 //
