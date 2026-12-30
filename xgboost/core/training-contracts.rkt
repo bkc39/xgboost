@@ -169,7 +169,7 @@
        (hash-has-key? params 'n-estimators)
        (or (hash-has-key? params 'n-jobs)
            (ormap (lambda (key) (not (hash-ref params key #t)))
-                  '(device learning-rate reg-alpha reg-lambda)))
+                  '(device learning-rate multi-strategy reg-alpha reg-lambda)))
        "this is for a fit, as xgb-regressor-fit; leave out n-estimators and each #f"))
 
 (define params/c

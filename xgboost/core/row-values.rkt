@@ -11,6 +11,7 @@
 (provide dataframe-column->f32vector
          integer-cells
          label-columns
+         label-source
          labels->f32vector
          margins->f32vector
          nested
@@ -83,6 +84,14 @@
        (not (and text? (list? v) (= (length v) (data-rows X #f))))
        names))
 
+;; (cons names table) of the columns that have the labels, 'rows, or 'cells for one per row.
+(define (label-source v X #:text? [text? #f])
+  (cond
+    [(label-columns v X #:text? text?) => (lambda (names) (cons names X))]
+    [(named-data? v) (cons (data-names v) v)]
+    [(rows? v) 'rows]
+    [else 'cells]))
+
 (define (columns->f32vector s names X)
   (define ncol (length names))
   (define (visit-cells write!)
@@ -95,15 +104,11 @@
   (cells-by-row->f32vector s (data-rows X #f) ncol "label" visit-cells))
 
 (define (labels->f32vector s v X)
-  (define (read-columns names table)
-    (match names
-      [(list name) (row-values->f32vector s name table 'finite)]
-      [_ (columns->f32vector s names table)]))
-  (cond
-    [(label-columns v X) => (lambda (names) (read-columns names X))]
-    [(named-data? v) (read-columns (data-names v) v)]
-    [(rows? v) (rows->f32vector s v "label")]
-    [else (row-values->f32vector s v X 'finite)]))
+  (match (label-source v X)
+    [(cons (list name) table) (row-values->f32vector s name table 'finite)]
+    [(cons names table) (columns->f32vector s names table)]
+    ['rows (rows->f32vector s v "label")]
+    ['cells (row-values->f32vector s v X 'finite)]))
 
 (define (nested vector shape [start 0])
   (match shape

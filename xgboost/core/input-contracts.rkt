@@ -9,11 +9,11 @@
          (only-in racket/dict in-dict)
          (only-in racket/format ~a ~s)
          (only-in racket/list check-duplicates)
-         (only-in racket/match match-define match-lambda)
+         (only-in racket/match match match-define match-lambda)
          (only-in "../foreign.rkt" dmatrix-cols dmatrix-rows dmatrix?)
          "input.rkt"
          (only-in "query-limits.rkt" matrix-labels-per-row)
-         (only-in "row-values.rkt" label-columns))
+         (only-in "row-values.rkt" label-columns label-source))
 
 (provide agrees
          base-margin/c
@@ -268,7 +268,7 @@
   (cond
     [(and optional? (not v)) #f]
     [(column-name? v) (column-problem (source-names src) v)]
-    [(valid? v) (count-problem (numbers-length v) (source-rows src) "rows")]
+    [(and (valid? v) (not (rows? v))) (count-problem (numbers-length v) (source-rows src) "rows")]
     [else
      (string-append "expected a sequence with one entry per row"
                     (if (source-names src) ", or a column name" ""))]))
@@ -296,10 +296,16 @@
 ;; text?: strings and symbols are labels too, as for a classifier.
 (define (label-rows-problem src v #:optional? [optional? #t] #:text? [text? #f])
   (define rows (source-rows src))
+  (define (columns-problem columns)
+    (define names (source-names src))
+    (if (and text? (list? v) (not (ormap (lambda (column) (member column names)) columns)))
+        (~a (count-problem (length v) rows "rows") ", and none is a column of X")
+        (column-list-problem names columns)))
   (cond
-    [(label-columns v (source-X src) #:text? text?)
-     => (lambda (columns) (column-list-problem (source-names src) columns))]
-    [(named-data? v) (row-count-problem (data-rows v #f) rows "labels")]
+    [(label-columns v (source-X src) #:text? text?) => columns-problem]
+    [(named-data? v)
+     (or (row-count-problem (data-rows v #f) rows "labels")
+         (and (null? (data-names v)) "a table of labels needs at least one column"))]
     [(rows? v) (equal-rows-problem v rows "labels")]
     [else (row-values-problem src v #:optional? optional?)]))
 
@@ -308,15 +314,13 @@
 
 ;; How many labels each row of X has, or #f without them. `labels` fits `labels/c`, and is
 ;; #f for a DMatrix, which has its own.
-(define (labels-per-row X labels)
-  (define (columns-per-row names table)
-    (and (positive? (data-rows table #f)) (length names)))
-  (cond
-    [(dmatrix? X) (matrix-labels-per-row X)]
-    [(label-columns labels X) => (lambda (names) (columns-per-row names X))]
-    [(named-data? labels) (columns-per-row (data-names labels) labels)]
-    [(rows? labels) (row-length (first-row labels))]
-    [else (and labels (positive? (numbers-length labels)) 1)]))
+(define (labels-per-row X labels #:text? [text? #f])
+  (if (dmatrix? X)
+      (matrix-labels-per-row X)
+      (match (label-source labels X #:text? text?)
+        [(cons names table) (and (positive? (data-rows table #f)) (length names))]
+        ['rows (row-length (first-row labels))]
+        ['cells (and labels (positive? (numbers-length labels)) 1)])))
 
 (define (base-margin/c src #:optional? [optional? #t])
   (explained 'base-margin/c

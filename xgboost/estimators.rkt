@@ -34,6 +34,7 @@
 (define-syntax-parse-rule (fit/c name:id table:table-of-parameters
                                  #:target target/c:expr
                                  #:eval-target target-problem:expr
+                                 (~optional (~seq #:text? text?:boolean) #:defaults ([text? #'#f]))
                                  (~optional (~seq #:early-stopping early-stopping/c:expr)
                                             #:defaults ([early-stopping/c
                                                          #'(or/c #f exact-positive-integer?)]))
@@ -42,7 +43,7 @@
                                                   #:objective objective-argument:id))
                                  #:result result/c:expr)
   #:with (query ...) #'(~? (qid) ())
-  #:with labels #'(label-columns y X #:text? #t)
+  #:with labels #'(label-columns y X #:text? text?)
   #:with used #'(used-columns #:labels labels |#:sample-weight| query ...)
   #:with named #'`(("y" . ,labels)
                    ("#:sample-weight" . ,|#:sample-weight|) ("#:qid" . ,query) ...)
@@ -69,7 +70,9 @@
                                 (row-values/c (data-source X |#:ncol|)))]
          #:eval-set
          [|#:eval-set| (X y |#:ncol| |#:columns| |#:sample-weight| query ...)
-                       (eval-set/c target-problem (data-source X |#:ncol| |#:columns|) used)]
+                       (eval-set/c target-problem (data-source X |#:ncol| |#:columns|) used
+                                   #:labels-per-row (labels-per-row X y #:text? text?)
+                                   #:text? (and text? (evaluation-text? y X)))]
          (~? (~@ #:eval-group
                  [eval-group (X y |#:ncol| |#:columns| |#:sample-weight| |#:eval-set| query ...)
                              (eval-group/c |#:eval-set| (data-source X |#:ncol| |#:columns|) used)]
@@ -124,6 +127,7 @@
 
 (define importances/c (listof (or/c flonum? (listof flonum?))))
 (define class-label/c (flat-named-contract 'class-label/c label?))
+(define class-labels/c (or/c class-label/c (non-empty-listof class-label/c)))
 
 (provide
  xgb-classifier-result?
@@ -149,14 +153,15 @@
   [xgb-classifier-fit
    (fit/c xgb-classifier-fit classifier-parameters
           #:target classification-target/c
-          #:eval-target label-target-problem
+          #:eval-target class-target-problem
+          #:text? #t
           #:result xgb-classifier-result?)]
   [xgb-classifier-params (params/c xgb-classifier-params classifier-parameters)]
   [xgb-classifier-predict
    (predict/c xgb-classifier-predict
               #:result xgb-classifier-result?
               #:n-features-in xgb-classifier-result-n-features-in
-              #:output (listof class-label/c))]
+              #:output (listof class-labels/c))]
   [xgb-classifier-predict-proba
    (predict/c xgb-classifier-predict-proba
               #:result xgb-classifier-result?
@@ -170,8 +175,8 @@
    (-> (fitted/c 'booster->xgb-classifier-result) xgb-classifier-result?)]
   [xgb-ranker-fit
    (fit/c xgb-ranker-fit ranker-parameters
-          #:target regression-target/c
-          #:eval-target number-target-problem
+          #:target ranking-target/c
+          #:eval-target relevance-problem
           #:queries (|#:group| |#:qid| |#:eval-group| |#:eval-qid|)
           #:objective |#:objective|
           #:result xgb-ranker-result?)]
@@ -197,7 +202,8 @@
   [xgb-rf-classifier-fit
    (fit/c xgb-rf-classifier-fit forest-classifier-parameters
           #:target classification-target/c
-          #:eval-target label-target-problem
+          #:eval-target class-target-problem
+          #:text? #t
           #:early-stopping forest-early-stopping/c
           #:result xgb-classifier-result?)]
   [xgb-rf-classifier-params (params/c xgb-rf-classifier-params forest-classifier-parameters)]))

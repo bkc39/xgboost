@@ -1084,6 +1084,43 @@ ESTIMATOR_CASES = [
         label=regression_label,
     ),
     EstimatorCase(
+        name="regressor-two-targets",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 200,
+            "learning_rate": 0.4,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+            "early_stopping_rounds": 5,
+        },
+        label=two_targets,
+        weighted=True,
+        eval_sets=2,
+    ),
+    EstimatorCase(
+        name="regressor-one-tree",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 5.5,
+            "multi_strategy": "multi_output_tree",
+        },
+        label=two_targets,
+        missing=0.1,
+    ),
+    EstimatorCase(
+        name="regressor-linear-two-targets",
+        estimator=xgb.XGBRegressor,
+        params={
+            "n_estimators": 20,
+            "learning_rate": 1.0,
+            "booster": "gblinear",
+            "updater": "coord_descent",
+        },
+        label=two_targets,
+    ),
+    EstimatorCase(
         name="classifier-linear",
         estimator=xgb.XGBClassifier,
         params={
@@ -1107,6 +1144,18 @@ ESTIMATOR_CASES = [
         },
         label=binary_label,
         missing=0.1,
+        keeps_model=True,
+    ),
+    EstimatorCase(
+        name="classifier-two-labels",
+        estimator=xgb.XGBClassifier,
+        params={
+            "n_estimators": 12,
+            "max_depth": 2,
+            "min_child_weight": 2,
+            "scale_pos_weight": 1.5,
+        },
+        label=two_labels,
         keeps_model=True,
     ),
     EstimatorCase(
@@ -1325,6 +1374,16 @@ def generate_estimator_defaults(version):
         ("regressor", xgb.XGBRegressor, [0, 1, 2, 3, 4, 5]),
         ("classifier-binary", xgb.XGBClassifier, [0, 1, 0, 1, 0, 1]),
         ("classifier-multiclass", xgb.XGBClassifier, [0, 1, 2, 0, 1, 2]),
+        (
+            "classifier-two-labels",
+            xgb.XGBClassifier,
+            [[0, 1], [1, 0], [0, 0], [1, 1], [0, 1], [1, 0]],
+        ),
+        (
+            "regressor-two-targets",
+            xgb.XGBRegressor,
+            [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]],
+        ),
         ("ranker", xgb.XGBRanker, [0, 1, 2, 0, 1, 2]),
         ("forest-regressor", xgb.XGBRFRegressor, [0, 1, 2, 3, 4, 5]),
         ("forest-binary", xgb.XGBRFClassifier, [0, 1, 0, 1, 0, 1]),

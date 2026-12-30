@@ -127,7 +127,7 @@ with the default `colsample_bynode` has no fixture. `python/other/` holds result
 `stopping.rktd` has scripted scores, and where Python's early stopping ends them, for
 `training-test.rkt`, `ranking.rktd` has `xgb.cv` output for folds of whole queries,
 `estimator-defaults.rktd` has what the estimators give to `train` without arguments, and
-`multi-label.rktd` has a model that is no classifier here.
+`multi-label.rktd` has a model with several labels for each row.
 No test or CI job needs Python. The files ship in the package, as every test does. To
 write them again, from the repository root on x86_64-linux:
 
