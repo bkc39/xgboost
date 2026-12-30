@@ -1,30 +1,28 @@
 #lang racket/base
 
-;; The labels of one classifier are of one kind. Those of rows with several are in one list,
-;; row by row, and go with a list of the names or numbers of their columns.
+;; The labels of one classifier are of one kind.
 
 (require (only-in ffi/vector list->f32vector)
          (only-in polars series->vector series?)
          (only-in racket/format ~a ~s)
          (only-in racket/list append* append-map first range remove-duplicates)
          (only-in racket/match match)
+         (only-in threading ~> ~>>)
          (only-in "input.rkt"
                   ->category
                   cells->list
                   column-cells
                   column-name?
-                  data-names
                   first-row
                   missing?
-                  named-data?
                   refuse
-                  row-length
-                  rows?)
-         (only-in "row-values.rkt" label-columns))
+                  row-length)
+         (only-in "row-values.rkt" label-columns label-source))
 
 (provide classes-kind
          classes-problem
          classes?
+         evaluation-text?
          label-cells
          label-places
          label?
@@ -45,33 +43,34 @@
 (define (classes-kind classes)
   (label-kind (first classes)))
 
-;; #f for one label per row. text?: as for `label-columns`.
 (define (label-places y X #:text? [text? #t])
   (define places
-    (cond
-      [(label-columns y X #:text? text?)]
-      [(named-data? y) (data-names y)]
-      [(rows? y) (range (row-length (first-row y)))]
-      [else '()]))
+    (match (label-source y X #:text? text?)
+      [(cons names _) names]
+      ['rows (~> y first-row row-length range)]
+      ['cells '()]))
   (match places
     [(or '() (list _)) #f]
     [_ places]))
 
+;; Whether a list of text is the labels of an evaluation set. It names columns if the training
+;; labels were a list of names, or are several for each row.
+(define (evaluation-text? y X)
+  (not (or (label-places y X) (and (list? y) (label-columns y X #:text? #t)))))
+
 (define (label-cells y X #:text? [text? #t])
   (define (column->list cells)
     (if (series? cells)
-        (map ->category (vector->list (series->vector cells)))
+        (~>> cells series->vector vector->list (map ->category))
         (cells->list cells)))
-  (define (by-row names table)
-    (append* (apply map
-                    list
-                    (for/list ([name (in-list names)])
-                      (column->list (column-cells table name))))))
-  (cond
-    [(label-columns y X #:text? text?) => (lambda (names) (by-row names X))]
-    [(named-data? y) (by-row (data-names y) y)]
-    [(rows? y) (append-map cells->list (cells->list y))]
-    [else (column->list y)]))
+  (match (label-source y X #:text? text?)
+    [(cons names table)
+     (~>> names
+          (map (lambda (name) (column->list (column-cells table name))))
+          (apply map list)
+          append*)]
+    ['rows (append-map cells->list (cells->list y))]
+    ['cells (column->list y)]))
 
 (define (kind->string kind)
   (if (eq? kind 'integer) "an integer" (~a "a " kind)))
@@ -130,10 +129,14 @@
     (for/hash ([class (in-list classes)] [code (in-naturals)])
       (values class (exact->inexact code))))
   (define (unknown i label)
-    (define-values (row column)
-      (if places (row-and-place i places) (values i #f)))
+    (define place
+      (cond
+        [places
+         (define-values (row column) (row-and-place i places))
+         (list "row" row "column" column)]
+        [else (list "row" i)]))
     (apply refuse s "has a label that the training data does not have"
-           `("row" ,row ,@(if places (list "column" column) '()) "label" ,label "classes" ,classes)))
+           `(,@place "label" ,label "classes" ,classes)))
   (list->f32vector
    (for/list ([label (in-list labels)] [i (in-naturals)])
      (hash-ref codes label (lambda () (unknown i label))))))

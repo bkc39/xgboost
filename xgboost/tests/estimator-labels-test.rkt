@@ -1,14 +1,12 @@
 #lang racket/base
 
-;; The estimators with several targets or labels for each row.
-
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in datasets/core dataset-missing dataset-table)
            (only-in racket/dict dict-ref in-dict)
            (only-in racket/function curry)
-           (only-in racket/list append* count flatten last make-list range take)
+           (only-in racket/list append* count last make-list range take)
            (only-in racket/match match match-define)
            rackunit
            (only-in syntax/parse/define define-syntax-parse-rule)
@@ -27,7 +25,6 @@
   (define targets (map list numbers differences))
   (define targets-test (map list numbers-test differences-test))
 
-  ;; Two labels for each row, `no` or `yes`.
   (define ((labels-of no yes) rows)
     (for/list ([row (in-list rows)])
       (for/list ([target (in-list row)] [limit (in-list '(3 0.5))])
@@ -37,8 +34,6 @@
 
   (define names (column-names X))
 
-  ;; `rows` with their targets, `ys`: X and `y` for a fit, as rows, as columns of X, and as a
-  ;; table of their own. Every X has the names of its features.
   (define (target-forms rows ys)
     (define target-names '("y0" "y1"))
     (define both (map append rows ys))
@@ -53,10 +48,8 @@
       form))
 
   (define (by-column headers rows)
-    (for/list ([name (in-list headers)] [cells (in-list (apply map list rows))])
-      (cons name cells)))
+    (map cons headers (apply map list rows)))
 
-  ;; As `target-forms`, for labels of text or integers.
   (define (label-forms rows labels)
     (define label-columns (by-column '("y0" "y1") labels))
     (define both (append (by-column names rows) label-columns))
@@ -106,21 +99,20 @@
 
   (test-case "each target has the model of that target alone"
     (define predicted (xgb-regressor-predict fitted X-test))
-    (for ([alone (in-list (list numbers differences))] [j (in-naturals)])
-      (for ([expected (in-list (xgb-regressor-predict (regressor alone) X-test))]
-            [row (in-list predicted)])
-        (check-= (list-ref row j) expected 1e-5))))
+    (for ([alone (in-list (list numbers differences))]
+          [column (in-list (apply map list predicted))])
+      (for ([p (in-list column)]
+            [expected (in-list (xgb-regressor-predict (regressor alone) X-test))])
+        (check-= p expected 1e-5))))
 
   (test-case "each label has the model of that label alone"
     (define predicted (xgb-classifier-predict-proba classifier X-test))
-    (for ([j (in-range 2)])
-      (define alone
-        (xgb-classifier-fit X
-                            (map (lambda (row) (list-ref row j)) (words targets))
-                            #:params quiet))
-      (for ([expected (in-list (xgb-classifier-predict-proba alone X-test))]
-            [row (in-list predicted)])
-        (check-= (list-ref row j) (last expected) 1e-5))))
+    (for ([labels (in-list (apply map list (words targets)))]
+          [column (in-list (apply map list predicted))])
+      (define alone (xgb-classifier-fit X labels #:params quiet))
+      (for ([p (in-list column)]
+            [expected (in-list (xgb-classifier-predict-proba alone X-test))])
+        (check-= p (last expected) 1e-5))))
 
   (test-case "a fit with several targets is `train` with them"
     (define weights (for/list ([i (in-range 90)]) (add1 (modulo i 3))))
@@ -132,7 +124,7 @@
       (xgb-regressor-fit X targets #:sample-weight weights #:n-estimators 7
                          #:multi-strategy 'multi_output_tree #:max-depth 2 #:learning-rate 0.4))
     (check-equal? (xgb-regressor-predict of-fit X-test) (predict of-train X-test))
-    (check-equal? (length (booster-dump (booster-of of-fit))) 7)
+    (check-equal? (~> of-fit booster-of booster-dump length) 7)
     (define labels-train
       (train X #:labels (codes targets) #:weights weights #:rounds 7
              #:params `((objective . "binary:logistic") (scale_pos_weight . 2) ,@params)))
@@ -191,24 +183,20 @@
       (check-equal? (xgb-classifier-result-classes nested) classes)
       (check-equal? (xgb-classifier-predict nested X-test) (xgb-classifier-predict plain X-test))))
 
-  (test-case "a list of text is labels with one for each row, and otherwise column names"
-    (define table (columns->table '(("a" 1 2 3) ("b" 1 0 1) ("c" 1 1 0))))
-    (define-syntax-parse-rule (check-width expected y)
-      (check-equal? (~> (xgb-classifier-fit table y #:params quiet)
-                        (xgb-classifier-predict table)
-                        flatten
-                        length)
-                    expected))
-    (check-width 6 '("b" "c"))
-    (check-width 3 '("a" "b" "a"))
-    (refused contract xgb-classifier-fit ("the y argument of" "X has no column named \"d\"")
-             (xgb-classifier-fit table '("b" "d")))
-    (define two-rows (columns->table '(("a" 1 2) ("b" 1 0) ("c" 1 1))))
-    (check-equal? (xgb-regressor-result-n-features-in
-                   (xgb-regressor-fit two-rows '("b" "c") #:params quiet
-                                      #:eval-set (list (cons table '("b" "c")))
-                                      #:verbose-eval #f))
-                  1))
+  (test-case "a table of labels has a column"
+    (define no-rows (dataset-table '("a" "b") '(() ())))
+    (define no-columns (columns->dataframe '() 'string))
+    (define sentence "a table of labels needs at least one column")
+    (for ([fit-rows (in-list (list xgb-regressor-fit xgb-classifier-fit xgb-rf-classifier-fit))]
+          [who (in-list '(xgb-regressor-fit xgb-classifier-fit xgb-rf-classifier-fit))])
+      (check-refused 'contract who (list "the y argument of" sentence)
+                     (lambda () (fit-rows no-rows no-columns)))
+      (check-refused 'contract who (list "the #:eval-set argument of" sentence)
+                     (lambda ()
+                       (fit-rows (columns->table '(("a" 1 2) ("b" 0 1))) '(0 1)
+                                 #:eval-set (list (cons no-rows no-columns))))))
+    (refused contract dmatrix ("the #:labels argument of" sentence)
+             (dmatrix no-rows #:labels no-columns)))
 
   (define evaluation-set (cons X-test targets-test))
 
@@ -251,13 +239,14 @@
     (define rows (take X-test 2))
     (define labels (words (take targets-test 2)))
     (define data (table-with X (words targets)))
-    (define result
-      (xgb-classifier-fit data '("y0" "y1") #:params quiet
-                          #:eval-set (list (cons (table-with rows labels) '("y0" "y1"))
-                                           (cons (rows->table rows names) labels))
-                          #:verbose-eval #f))
-    (match-define (list (cons _ of-names) (cons _ of-rows)) (history result))
-    (check-equal? of-names of-rows))
+    (for ([y (in-list (list '("y0" "y1") (words targets)))])
+      (define result
+        (xgb-classifier-fit data y #:columns names #:params quiet
+                            #:eval-set (list (cons (table-with rows labels) '("y0" "y1"))
+                                             (cons (rows->table rows names) labels))
+                            #:verbose-eval #f))
+      (match-define (list (cons _ of-names) (cons _ of-rows)) (history result))
+      (check-equal? of-names of-rows)))
 
   (test-case "an evaluation set has as many labels for each row as the training data"
     (define set-0 "the #:eval-set argument of")
@@ -344,6 +333,13 @@
     (check-ranker small (dataset-table '("u" "v") '((0 1 0 1) (1 0 1 0))) sentence)
     (define table (dataset-table '("a" "u" "v") '((1 2 3 4) (0 1 0 1) (1 0 1 0))))
     (check-ranker table '("u" "v") "2 values for 4 rows")
+    (define two-rows (dataset-table '("a" "u" "v") '((1 2) (0 1) (1 0))))
+    (define one-column "expected a number for each row, or the name of one column")
+    (refused contract xgb-ranker-fit ("the y argument of" one-column)
+             (xgb-ranker-fit two-rows '("u" "v") #:group '(2)))
+    (refused contract xgb-ranker-fit ("the #:eval-set argument of" one-column)
+             (xgb-ranker-fit table "u" #:group '(2 2) #:eval-group '((2))
+                             #:eval-set (list (cons two-rows '("u" "v")))))
     (refused contract xgb-ranker-fit ("the #:eval-set argument of" sentence)
              (xgb-ranker-fit small '(0 1 0 1) #:group '(2 2) #:eval-group '((2 2))
                              #:eval-set (list (cons small '((0 1) (1 0) (0 1) (1 0)))))))

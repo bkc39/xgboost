@@ -72,7 +72,7 @@
          [|#:eval-set| (X y |#:ncol| |#:columns| |#:sample-weight| query ...)
                        (eval-set/c target-problem (data-source X |#:ncol| |#:columns|) used
                                    #:labels-per-row (labels-per-row X y #:text? text?)
-                                   #:text? text?)]
+                                   #:text? (and text? (evaluation-text? y X)))]
          (~? (~@ #:eval-group
                  [eval-group (X y |#:ncol| |#:columns| |#:sample-weight| |#:eval-set| query ...)
                              (eval-group/c |#:eval-set| (data-source X |#:ncol| |#:columns|) used)]

@@ -3,6 +3,7 @@
 (require (only-in racket/format ~a ~s)
          (only-in racket/list make-list)
          (only-in racket/match match-define match-lambda)
+         (only-in threading ~>)
          (only-in "classes.rkt"
                   classes-problem
                   label-cells
@@ -25,7 +26,8 @@
                   source-names)
          (only-in "input.rkt" counted named-data?)
          (only-in "parameter-table.rkt" hyperparameters-problem)
-         (only-in "query-contracts.rkt" group-problem qid-problem query-count weights-problem))
+         (only-in "query-contracts.rkt" group-problem qid-problem query-count weights-problem)
+         (only-in "row-values.rkt" label-columns))
 
 (provide class-target-problem
          classification-target/c
@@ -41,13 +43,14 @@
          regression-target/c
          relevance-problem)
 
-;; src: what `y` must fit, as `data-source` gives it; text?: as for `label-columns`.
-;; -> #f, or a sentence.
 (define (number-target-problem src y #:text? [_text? #f])
   (label-rows-problem src y #:optional? #f))
 
 (define (relevance-problem src y #:text? [_text? #f])
-  (row-values-problem src y #:optional? #f))
+  (or (row-values-problem src y #:optional? #f)
+      (and (list? y)
+           (label-columns y (source-X src))
+           "expected a number for each row, or the name of one column")))
 
 (define (class-target-problem src y #:text? [text? #t])
   (define X (source-X src))
@@ -64,20 +67,16 @@
   (define X (source-X src))
   (define (problem y)
     (or (class-target-problem src y)
-        (classes-problem (labels->classes (label-cells y X)) (label-places y X))))
+        (~> (label-cells y X) labels->classes (classes-problem (label-places y X)))))
   (explained 'classification-target/c problem))
 
 (define (set-problem i problem)
   (and problem (~a "evaluation set " (~s (evaluation-set-name i)) ": " problem)))
 
-;; src: the training data; used: its columns that are not features; per-row: the number of its
-;; labels in a row, or #f without rows; text?: whether labels may be text. Where a row has
-;; several, a list of text can only name columns.
 (define (eval-set/c target-problem src used #:labels-per-row per-row #:text? [text? #f])
   (define features (feature-count src used))
-  (define own-text? (and text? (eqv? per-row 1)))
   (define (width-problem X y)
-    (define own (labels-per-row X y #:text? own-text?))
+    (define own (labels-per-row X y #:text? text?))
     (and own
          per-row
          (not (= own per-row))
@@ -89,7 +88,7 @@
        "it can be a table or a DataFrame only when X is one"]
       [(not features) #f]
       [(flat-problem X features)]
-      [else (or (target-problem (data-source X features) y #:text? own-text?) (width-problem X y))]))
+      [else (or (target-problem (data-source X features) y #:text? text?) (width-problem X y))]))
   (explained 'eval-set/c
              (match-lambda
                [(list (cons Xs ys) ...) ;; noqa

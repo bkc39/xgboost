@@ -181,7 +181,8 @@ its own. @racket[scale-pos-weight] is one number for all labels.
 ]
 
 A list of text with one entry per row is labels, also if @racket[X] has columns of those
-names. For an evaluation set it names columns if @racket[y] has several labels per row.}
+names. For an evaluation set it names columns if @racket[y] is a list of column names, or
+has several labels per row.}
 
 @defproc[(xgb-ranker-fit [X data/c]
                          [y row-values/c]
@@ -555,7 +556,7 @@ its objective is a ranking one; only NaN is missing.}
               precision, so the shares differ.})
   (list "The two classes of several labels may be any two." "They are 0 and 1.")
   (list "With several labels, two classes are needed."
-        "A matrix of zeros only trains, with probabilities of the wrong shape.")
+        "A label matrix that is all zeros still trains, with probabilities of the wrong shape.")
   (list "A flat vector of labels has one for each row."
         "Its length may be a multiple of the rows.")
   (list @elem{@racket[train] has callbacks, other models to go on from, and objectives

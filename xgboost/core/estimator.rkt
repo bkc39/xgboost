@@ -17,7 +17,12 @@
                   gblinear?
                   predicts-in-place?)
          (only-in "categories.rkt" matrix-coding)
-         (only-in "classes.rkt" label-cells label-places labels->classes labels->codes)
+         (only-in "classes.rkt"
+                  evaluation-text?
+                  label-cells
+                  label-places
+                  labels->classes
+                  labels->codes)
          (only-in "dmatrix.rkt" dmatrix)
          (only-in "estimator-attribute.rkt"
                   booster-estimator
@@ -161,8 +166,6 @@
   (define classes
     (and classifier?
          (labels->classes (label-cells y X))))
-  ;; Where a row of X has several labels, a list of text names columns of an evaluation set.
-  (define several? (and classifier? (label-places y X) #t))
   (define (read-target s target data #:text? text?)
     (if classes
         (labels->codes s
@@ -201,7 +204,7 @@
                #:missing missing
                #:unseen-category unseen-category
                #:features (matrix-coding dtrain)
-               #:labels (read-target s target data #:text? (not several?))
+               #:labels (read-target s target data #:text? (evaluation-text? y X))
                #:group (and sizes (row-values->u32vector (argument "#:eval-group") sizes data))
                #:qid (and ids
                           (row-values->u32vector (argument "#:eval-qid") ids data
@@ -314,8 +317,6 @@
          [probability (list (- 1.0 probability) probability)])
        (predict-with result X unseen-category #:who who)))
 
-;; Whether the outputs are several labels for each row, which are each of the second class or
-;; not, rather than classes.
 (define (several-labels? who b)
   (and (equal? (booster-objective b #:who who) "binary:logistic")
        (> (booster-outputs b #:who who) 1)))

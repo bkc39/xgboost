@@ -3,7 +3,7 @@
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
-           (only-in racket/list first remove-duplicates second)
+           (only-in racket/list append* count first remove-duplicates second)
            rackunit
            "chapter.rkt")
 
@@ -108,9 +108,7 @@
        (check-equal? (ev '(xgb-classifier-result-classes by-size)) '(high low))
        (check-equal? (length (remove-duplicates (ev 'sizes))) 4)
        (define (agreeing predicted)
-         (for*/sum ([(row right) (in-parallel predicted (ev 'sizes))]
-                    [equal-label? (in-list (map equal? row right))])
-           (if equal-label? 1 0)))
+         (count equal? (append* predicted) (append* (ev 'sizes))))
        (check > (agreeing (ev '(xgb-classifier-predict by-size table))) (* 9/10 2 442)))))
 
   (test-case "Prediction"
