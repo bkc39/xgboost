@@ -24,8 +24,8 @@
                              booster-num-feature
                              booster-set-param!
                              booster-set-params!))
-         (only-in "../foreign/booster/inspect.rkt" string->score)
          (prefix-in foreign: (only-in "../foreign/booster/derived.rkt" booster-config-derived))
+         (only-in "../foreign/booster/inspect.rkt" string->score)
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-feature-score))
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
          (prefix-in foreign:
