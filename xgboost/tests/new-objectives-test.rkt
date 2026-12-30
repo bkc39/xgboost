@@ -169,8 +169,8 @@
 
   (test-case "an exact integer is its float, however large"
     (for ([n (in-list (list 5 (expt 2 63) (- (expt 2 64) 1) (expt 10 30)))])
-      (check-equal? (bytes-with 'gamma n) (bytes-with 'gamma (exact->inexact n))))
-    (check-not-equal? (bytes-with 'lambda (expt 10 30)) (bytes-with 'lambda 0))
+      (check-equal? (bytes-with 'lambda n) (bytes-with 'lambda (exact->inexact n))))
+    (check-not-equal? (bytes-with 'lambda (expt 10 30)) (bytes-with 'lambda (expt 10 18)))
     (for ([n (in-list (list (expt 10 400) (- (expt 10 400)) (/ (expt 10 400) 3)))])
       (refused-value 'gamma n "the number has no finite float")
       (refused-value 'expectile_alpha (list 0.1 n) "a number has no finite float")))
