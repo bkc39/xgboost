@@ -173,12 +173,15 @@
       [(booster-set-param! (train data #:rounds 0) 'objective "reg:quantileerror") #rx"quantile_alpha"]
       [(booster-set-param! model 'expectile_alpha #(0.1 0.9)) #rx"param-value/c"]
       [(booster-set-param! model 'expectile_alpha '(0.5)) #rx"param-value/c"]
-      [(booster-update-one-iter! (let ([two (train data)])
-                                   (booster-set-param! two 'num_class 2)
-                                   two)
-                                 1
-                                 data)
-       #rx"does not match"]
+      [(booster-set-param! model 'num_class 2) #rx"another number of outputs"]
+      [(booster-set-config! model (booster-config (train data #:objective "reg:normal")))
+       #rx"another number of outputs"]
+      [(train data
+              #:from (train data
+                            #:objective "reg:quantileerror"
+                            #:params '((quantile_alpha 0.1 0.9)))
+              #:params '((quantile_alpha 0.1 0.5 0.9)))
+       #rx"another number of outputs"]
       [(predict model data #:output 'approx-interactions) #rx"predict: contract violation"]))
 
   (test-case "calls that are errors since 0.4, and what works instead"

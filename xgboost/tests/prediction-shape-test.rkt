@@ -259,10 +259,11 @@
     (match (dict-ref (fixture-ref (trained-fixture t) 'params) "objective")
       ['("binary:logistic") (for/list ([p (in-list scores)]) (log (/ p (- 1 p))))]
       ['("reg:squaredlog1perror") (for/list ([score (in-list scores)]) (log (+ 1 score)))]
-      ;; The first, and what the logistic function's integral makes the step to each next one.
+      ;; Margins: the first score, then the inverse of softplus of each step.
       ['("reg:expectileerror")
-       (cons (car scores)
-             (for/list ([score (in-list scores)] [next (in-list (cdr scores))])
+       (match-define (cons first-score later) scores)
+       (cons first-score
+             (for/list ([score (in-list scores)] [next (in-list later)])
                (log (- (exp (- next score 1e-6)) 1))))]
       [_ scores]))
 

@@ -4,11 +4,11 @@
 ;; shape queries, parameter setting, and the per-iteration update calls.
 
 (require ffi/vector
-         (only-in json jsexpr->string)
          (only-in racket/dict in-dict)
          "../error.rkt"
          "../raw/booster.rkt"
          "../structs.rkt"
+         (only-in "kept-outputs.rkt" check-param-outputs params->json)
          (only-in "kept-predictions.rkt"
                   change-params!
                   create-booster
@@ -60,19 +60,18 @@
 (define (booster-set-param! h key value #:who [who 'booster-set-param!])
   (define (raw)
     (xgb-booster-set-param/raw h key value))
+  (check-param-outputs who h (list (cons key value)))
   (xgb-check who
              (change-params! h raw #:outputs? (not (rate? key)))))
 
 (define (booster-set-params! h params #:who [who 'booster-set-params!])
-  (define config
-    (jsexpr->string (hasheq 'params
-                            (for/list ([(key value) (in-dict params)])
-                              (list key value)))))
+  (define config (params->json params))
   (define (raw)
     (xgb-booster-set-params/raw h config))
   (define only-rates?
     (for/and ([(key _value) (in-dict params)])
       (rate? key)))
+  (check-param-outputs who h params)
   (xgb-check who (change-params! h raw #:outputs? (not only-rates?))))
 
 (define (booster-update-one-iter! h iter dtrain #:who [who 'booster-update-one-iter!])

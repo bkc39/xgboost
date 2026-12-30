@@ -1,9 +1,5 @@
 #lang racket/base
 
-;; The objectives of XGBoost 3.5 and the parameters that are lists of numbers. That their
-;; results are Python's is in python-test.rkt, prediction-shape-test.rkt and
-;; estimator-python-test.rkt.
-
 (module+ test
   ;; test-runtime first: it pins OpenMP before the FFI loads.
   (require "../private/test-runtime.rkt" ;; noqa
@@ -11,6 +7,7 @@
            (only-in racket/match match-define)
            rackunit
            syntax/parse/define
+           (only-in threading ~>)
            "../main.rkt"
            (only-in "estimator-data.rkt" X numbers)
            "refusal.rkt")
@@ -44,11 +41,11 @@
     (check-equal? (shape-of (fit "reg:expectileerror" '(expectile_alpha . "0.1,0.5"))) (list n))
     (check-equal? (shape-of normal) (list n 2))
     (check-equal? (shape-of squared-log) (list n))
-    (check-equal? (map length (xgb-regressor-predict
-                               (xgb-regressor-fit X numbers
-                                                  #:objective "reg:expectileerror"
-                                                  #:params '((expectile_alpha . (0.2 0.8))))
-                               '((0 0 0) (1 1 1))))
+    (check-equal? (~> (xgb-regressor-fit X numbers
+                                         #:objective "reg:expectileerror"
+                                         #:params '((expectile_alpha . (0.2 0.8))))
+                      (xgb-regressor-predict '((0 0 0) (1 1 1)))
+                      (map length _))
                   '(2 2)))
 
   (test-case "the values of reg:normal are its margins"
@@ -81,7 +78,7 @@
                     (flatten (predict model dm #:output 'margin))
                     1e-5))))
 
-  (test-case "a list of numbers is XGBoost's list in brackets"
+  (test-case "a list of numbers is XGBoost's list"
     (define (bytes-with alpha [objective "reg:expectileerror"] [name 'expectile_alpha])
       (booster->model-bytes (fit objective (cons name alpha) #:rounds 3)))
     (define expected (bytes-with "[0.1,0.9]"))
@@ -105,14 +102,49 @@
       (booster-update-one-iter! b 0 dm)
       (booster->model-bytes b))
     (check-equal? (bytes-after-setting '(0.1 0.9)) (bytes-after-setting "[0.1,0.9]"))
-    (check-not-equal? (bytes-after-setting '(0.1 0.9)) (bytes-after-setting '(0.4 0.6))))
+    (check-not-equal? (bytes-after-setting '(0.1 0.9)) (bytes-after-setting '(0.4 0.6)))
+    (define (bytes-from score)
+      (booster->model-bytes (fit "reg:normal" (cons 'base_score score) #:rounds 3)))
+    (check-equal? (bytes-from '(1 0.5)) (bytes-from "[1,0.5]"))
+    (define (bytes-constrained . params)
+      (booster->model-bytes (apply fit "reg:squarederror" params)))
+    (define constrained (bytes-constrained '(monotone_constraints 1 0 0)))
+    (check-equal? constrained (bytes-constrained '(monotone_constraints . "(1,0,0)")))
+    (check-not-equal? constrained (bytes-constrained)))
 
   (test-case "a first score for each output"
     (check-equal? (predict (fit "reg:normal" '(base_score . (1 0.5)) #:rounds 0) '((0 0 0)))
                   '((1.0 0.5)))
     (for ([score (in-list '((1 +nan.0) (1 +inf.0) (1 0.5 3)))])
       (check-exn #rx"^train: .*base_score"
-                 (lambda () (fit "reg:normal" (cons 'base_score score) #:rounds 1)))))
+                 (lambda () (fit "reg:normal" (cons 'base_score score) #:rounds 1))))
+    (define (first-scores base-score)
+      (predict (fit "reg:expectileerror"
+                    '(expectile_alpha 0.1 0.5 0.9)
+                    (cons 'base_score base-score)
+                    #:rounds 0)
+               '((0 0 0))))
+    (check-equal? (first-scores '(1 2 3)) '((1.0 2.0 3.0)))
+    (check-near (flatten (first-scores '(3 2 1))) '(3 3 3) 1e-5))
+
+  (test-case "an infinite parameter is right or refused, and none is NaN"
+    (define (scores-with name value)
+      (predict (fit "reg:squarederror" (cons name value)) '((0 0 0) (1 1 1))))
+    (for ([name (in-list '(gamma lambda min_child_weight))])
+      (check-true (apply = (scores-with name +inf.0)) (symbol->string name)))
+    (check-exn #rx"^train: .*learning_rate" (lambda () (scores-with 'eta -inf.0)))
+    (for ([score (in-list '(+inf.0 -inf.0))])
+      (check-exn #rx"^train: .*base_score" (lambda () (scores-with 'base_score score))))
+    (define problem "a parameter cannot be NaN")
+    (for ([name (in-list '(eta gamma subsample max_delta_step))])
+      (define params (list (cons name +nan.0)))
+      (refused contract train ("#:params" (format "(~a . +nan.0): ~a" name problem))
+               (train dm #:params params))
+      (refused contract cv (problem) (cv dm #:params params))
+      (refused contract xgb-regressor-fit (problem) (xgb-regressor-fit X numbers #:params params))
+      (refused contract booster-set-param! (problem) (booster-set-param! (booster) name +nan.0)))
+    (refused contract train ("#:eta" problem) (train dm #:eta +nan.0))
+    (refused contract cv ("#:eta" problem) (cv dm #:eta +nan.0)))
 
   (test-case "an objective with alphas cannot be set by itself, as XGBoost forgets the alphas"
     (for ([(objective alpha) (in-hash (hash "reg:expectileerror" "expectile_alpha"
@@ -138,12 +170,13 @@
       (refused-params (list entry)
                       (format "~s is not a name paired with a string, symbol, number, boolean or ~a"
                               entry "list of two or more numbers"))
-      (refused contract booster-set-param! ("param-value/c")
+      (refused contract booster-set-param!
+               ("param-value/c" "expected a string, symbol, keyword, number, boolean or list of two")
                (booster-set-param! (booster) 'expectile_alpha wrong)))
-    (refused contract booster-set-param! ("param-value/c")
-             (booster-set-param! (booster) 'expectile_alpha '(0.5))))
+    (refused contract booster-set-param! ("param-value/c" "(0.1) is a list; write 0.1")
+             (booster-set-param! (booster) 'eta '(0.1)))
+    (refused contract train ("#:eta" "(0.1) is a list; write 0.1") (train dm #:eta '(0.1))))
 
-  ;; Each caller that trains with `objective` and `params`, or with other labels.
   (define (check-errors objective params pattern #:labels [labels numbers])
     (define all (list* '(verbosity . 0) (cons 'objective objective) params))
     (define data (dmatrix X #:labels labels))
@@ -171,7 +204,7 @@
   (test-case "a list for a parameter that takes no list of numbers"
     (for ([(name value) (in-hash (hash 'learning_rate '(0.1 0.2)
                                        'max_depth '(2 3)
-                                       'monotone_constraints '(1 0 0)
+                                       'monotone_constraints '(1.5 0 0)
                                        'max_bin '(16 32)))])
       (check-errors "reg:squarederror" (list (cons name value)) (symbol->string name))))
 

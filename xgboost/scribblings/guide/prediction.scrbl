@@ -120,10 +120,11 @@ to test it:
          #:eta 0.1))
 
 (define ranges
-  (for/list ([row (in-list (predict normal test))])
-    (match-define (list mean log-variance) row)
-    (define half (* 1.96 (exp (/ log-variance 2))))
-    (list (- mean half) (+ mean half))))
+  (map (match-lambda
+         [(list mean log-variance)
+          (define half (* 1.96 (exp (/ log-variance 2))))
+          (list (- mean half) (+ mean half))])
+       (predict normal test)))
 (first ranges)
 ]
 

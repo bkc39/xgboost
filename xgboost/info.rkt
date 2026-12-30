@@ -64,6 +64,7 @@
     ("tests/input-error-test.rkt" 300)
     ("tests/input-test.rkt" 300)
     ("tests/kept-categories-test.rkt" 300)
+    ("tests/kept-outputs-test.rkt" 300)
     ("tests/kept-predictions-test.rkt" 300)
     ("tests/keyword-test.rkt" 300)
     ("tests/many-matrices-test.rkt" 300)

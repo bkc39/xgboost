@@ -35,7 +35,9 @@
 (provide change-params!
          create-booster
          follow-margin!
+         initialized?
          replace-model!
+         rounds?
          train!
          train-with-gradients!
          use-predictions!)

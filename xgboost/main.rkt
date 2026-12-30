@@ -185,7 +185,7 @@
          #:rounds [|#:rounds| exact-nonnegative-integer?]
          #:objective [|#:objective| any/c]
          #:objective-fn [|#:objective-fn| (or/c #f objective/c)]
-         #:eta [|#:eta| any/c]
+         #:eta [|#:eta| optional-param-value/c]
          #:max-depth [|#:max-depth| any/c]
          #:num-class [|#:num-class| any/c]
          #:eval-metric [|#:eval-metric| eval-metric/c]

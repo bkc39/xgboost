@@ -6,16 +6,19 @@
          (only-in racket/contract/base
                   ->
                   ->i
+                  and/c
                   cons/c
                   flat-named-contract
                   if/c
                   listof
                   non-empty-listof
+                  not/c
                   or/c
                   rename-contract)
          (only-in racket/format ~a ~s)
          (only-in racket/list check-duplicates)
          (only-in racket/match match match-lambda)
+         (only-in racket/math nan?)
          (only-in "../foreign.rkt" booster? dmatrix?)
          (only-in "booster.rkt" params->pairs)
          (only-in "input-contracts.rkt" agrees data-source explained given input-agrees)
@@ -28,6 +31,7 @@
          hook/c
          metric-fn/c
          needs-evals
+         optional-param-value/c
          param-value/c
          params-problem
          params/c
@@ -130,16 +134,32 @@
   (flat-named-contract 'eval-history/c
                        (listof (cons/c string? (listof (cons/c string? (listof flonum?)))))))
 
+;; Some parameters, as gamma, would take NaN and train another model without a word.
+(define nan-value? (and/c real? nan?))
+
 ;; A list of one is the slip (list key value) for (cons key value).
-(define param-value/c
-  (flat-named-contract
-   'param-value/c
-   (or/c string? symbol? keyword? real? boolean? (cons/c real? (non-empty-listof real?)))))
+(define param-value?
+  (or/c string? symbol? keyword? boolean?
+        (and/c real? (not/c nan?))
+        (cons/c real? (non-empty-listof real?))))
+
+(define (param-value-problem value)
+  (match value
+    [(? param-value?) #f]
+    [(list (? param-value? only)) (~a (~s value) " is a list; write " (~s only))]
+    [(? nan-value?) "a parameter cannot be NaN"]
+    [_ "expected a string, symbol, keyword, number, boolean or list of two or more numbers"]))
+
+(define param-value/c (explained 'param-value/c param-value-problem))
+
+(define optional-param-value/c
+  (explained '(or/c #f param-value/c) (lambda (value) (and value (param-value-problem value)))))
 
 (define (param-problem entry)
   (match entry
-    [(cons (or (? string?) (? symbol?) (? keyword?)) (? param-value/c)) #f]
+    [(cons (or (? string?) (? symbol?) (? keyword?)) (? param-value?)) #f]
     [(list key value) (~a (~s entry) " is a list; write " (~s (cons key value)))]
+    [(cons _ (? nan-value?)) (~a (~s entry) ": a parameter cannot be NaN")]
     [_ (~a (~s entry) " is not a name paired with a string, symbol, number, boolean or list of "
            "two or more numbers")]))
 

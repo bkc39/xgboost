@@ -74,7 +74,9 @@ These calls raise an exception now:
        both to @racket[train], or set @tt{num_class} first on a new @racket[(booster)];}
  @item{@racket[booster-set-param!] with a value that @racket[#:params] does not take, such as
        a vector or a list of one number;}
- @item{another number of outputs after the first round;}
+ @item{@racket[booster-set-param!], @racket[booster-set-config!] or @racket[#:from] with
+       parameters that give a model with rounds another number of outputs, such as another
+       @tt{num_class}, or another number of numbers in @tt{quantile_alpha};}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
 A model that is cut off, or whose sizes are wrong, could end the process, and is an error

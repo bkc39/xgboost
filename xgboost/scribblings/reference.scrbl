@@ -103,7 +103,9 @@ read the same data. The contracts of this chapter use these names, which
   @racketidfont{numbers/c} of all of them, row by row.}
  @item{@racketidfont{categorical/c}: @racket[#f]; or, for a table or DataFrame,
   @racket[#t] or a list whose elements are names of columns, or pairs of such a name
-  and the list of its categories: see @secref["reference-categories"].}]
+  and the list of its categories: see @secref["reference-categories"].}
+ @item{@racketidfont{param-value/c}: the value of a parameter of XGBoost: a string,
+  symbol, keyword, boolean, real number but NaN, or list of two or more real numbers.}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
@@ -491,7 +493,7 @@ Returns @racket[#t] when @racket[v] is a high-level Booster value produced by
                 [#:objective-fn objective-fn
                                 (or/c #f (-> f32vector? dmatrix? (values numbers/c numbers/c)))
                                 #f]
-                [#:eta eta (or/c #f any/c) #f]
+                [#:eta eta (or/c #f param-value/c) #f]
                 [#:max-depth max-depth (or/c #f any/c) #f]
                 [#:num-class num-class (or/c #f any/c) #f]
                 [#:eval-metric eval-metric
@@ -532,8 +534,8 @@ even with @racket[#:verbose-eval #f].
 
 @racket[params] is a hash, or an association list, where a parameter may be
 repeated. A name is a string, symbol or keyword; the last two have underscores for
-hyphens. A value is a string, symbol, keyword, real number, boolean, or a list of two or
-more real numbers, for @tt{expectile_alpha}, @tt{quantile_alpha} and @tt{base_score}:
+hyphens. A value is a @racketidfont{param-value/c}. A list of numbers is for
+@tt{expectile_alpha}, @tt{quantile_alpha}, @tt{base_score} and @tt{monotone_constraints}:
 @racket['(expectile_alpha 0.1 0.9)] is @racket[(cons 'expectile_alpha '(0.1 0.9))]. Write
 any other list as XGBoost's string.
 
@@ -542,7 +544,7 @@ any other list as XGBoost's string.
        #:params '((eta . 0.1)
                   (eval_metric . "rmse")
                   (eval_metric . "mae")
-                  (monotone_constraints . "(1,0,-1)")
+                  (monotone_constraints 1 0 -1)
                   (interaction_constraints . "[[0,1],[2]]")))
 (train dtrain
        #:objective "reg:expectileerror"
@@ -561,7 +563,8 @@ stopping minimizes:
        "a quantile for each"
        @tt{quantile})
  (list @racket["reg:expectileerror"]
-       @elem{@tt{expectile_alpha}, required, increasing, in [0, 1]}
+       @elem{@tt{expectile_alpha}, required, increasing, in [0, 1]; if @tt{base_score} is a
+             list, increasing too, or XGBoost replaces the later ones}
        @elem{an expectile for each, never crossing; @racket['margin] is before that step}
        @tt{expectile})
  (list @racket["reg:normal"]
@@ -737,15 +740,17 @@ evaluation history.
 
 @defproc[(booster-set-param! [booster booster?]
                              [key any/c]
-                             [value (or/c string? symbol? keyword? real? boolean?
-                                          (cons/c real? (non-empty-listof real?)))])
+                             [value param-value/c])
          void?]{
 Sets a single XGBoost parameter. Keys and values are coerced through the
 same rules as @racket[train]'s @racket[#:params]. XGBoost checks each parameter when it is
 set: set @tt{num_class} before an objective for classes. Give
 @racket["reg:quantileerror"] and @racket["reg:expectileerror"] to @racket[train], with their
-alphas: XGBoost forgets the alphas that are set before the objective. The number of outputs
-cannot change after the first round.
+alphas: XGBoost forgets the alphas that are set before the objective.
+
+A value that gives a model with rounds another number of outputs is an error, here and in
+@racket[train] with @racket[#:from]: another number of classes or alphas, or an objective
+with other outputs. Other alphas of the same number are not.
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]
@@ -800,7 +805,7 @@ rows. A round that is refused for the gradient gives a new booster no first scor
                                           (non-empty-listof (cons/c string? real?)))))
                           #f]
              [#:callbacks callbacks (listof training-callback?) '()]
-             [#:eta eta (or/c #f any/c) #f]
+             [#:eta eta (or/c #f param-value/c) #f]
              [#:max-depth max-depth (or/c #f any/c) #f]
              [#:num-class num-class (or/c #f any/c) #f]
              [#:eval-metric eval-metric
@@ -1046,7 +1051,8 @@ XGBoost's wire format; treat it as opaque.
 }
 
 @defproc[(booster-set-config! [booster booster?] [config string?]) void?]{
-Loads a JSON configuration produced by @racket[booster-config].
+Loads a JSON configuration produced by @racket[booster-config]. One that gives a model with
+rounds another number of outputs is an error.
 }
 
 @defproc[(booster-dump [booster booster?]
