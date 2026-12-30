@@ -3,12 +3,13 @@
 ;; Data that XGBoost takes and cannot train on, or score.
 
 (require (only-in ffi/vector u32vector-length u32vector-ref)
+         (only-in racket/match match-define)
          (only-in "../foreign.rkt" dmatrix-get-uint-info dmatrix-rows)
-         (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-float-info-length)
+         (only-in "../foreign/dmatrix/metadata.rkt" dmatrix-float-info-length dmatrix-label-length)
          (only-in "booster.rkt"
-                  booster-metrics
                   booster-objective
                   booster-outputs
+                  booster-scoring
                   gblinear?
                   param-value->string)
          (only-in "input.rkt" counted refuse subject-who))
@@ -56,7 +57,7 @@
 
 ;; #f without labels, or without rows.
 (define (matrix-labels-per-row dm)
-  (define labels (dmatrix-float-info-length dm "label"))
+  (define labels (dmatrix-label-length dm))
   (define rows (dmatrix-rows dm))
   (and (positive? labels) (positive? rows) (quotient labels rows)))
 
@@ -64,33 +65,48 @@
   (for/or ([field (in-list '("label" "label_lower_bound" "label_upper_bound"))])
     (positive? (dmatrix-float-info-length dm field))))
 
-;; One label may go with several outputs, as for quantiles; XGBoost checks that. Some
-;; metrics would read as many predictions as there are labels, past their end.
+;; XGBoost lets one label go with several outputs, as for quantiles.
+(define (check-labels-fit s labels outputs)
+  (unless (or (= labels 1) (= labels outputs))
+    (refuse s
+            (format "has ~a labels for each row, the model ~a"
+                    labels
+                    (counted outputs "output" "outputs")))))
+
 (define (check-label-width s b dm)
   (define labels (matrix-labels-per-row dm))
   (when (and labels (> labels 1))
-    (define outputs (booster-outputs b #:who (subject-who s)))
-    (unless (= labels outputs)
-      (refuse s
-              (format "has ~a labels for each row, the model ~a"
-                      labels
-                      (counted outputs "output" "outputs"))))))
+    (check-labels-fit s labels (booster-outputs b #:who (subject-who s)))))
 
-;; XGBoost looks up each label by one index in these metrics, which goes past the end of the
+;; In these metrics XGBoost looks up each label by one index, which goes past the end of the
 ;; labels where a row has several.
 (define (one-label-metric? name)
   (regexp-match? #rx"^(ams@|cox-nloglik$)" name))
 
-;; A callback, objective or metric may change the labels of a set and the metrics, so this
-;; comes right before each scoring.
+;; In these, and in "mphe", it takes the numbers of the predictions in turn, one for each
+;; label, and does not check that there are as many: a label gets an output of another row.
+(define (unchecked-metric? name)
+  (or (one-label-metric? name) (equal? name "mphe")))
+
+;; This comes right before each scoring: a callback, objective or metric may change the
+;; labels of a set and the metrics. The labels are counted last, as a callback for the log
+;; may run when the configuration is read.
 (define (check-scored-labels s b dm)
+  (match-define (cons outputs metrics) (booster-scoring b #:who (subject-who s)))
   (define labels (matrix-labels-per-row dm))
-  (when (and labels (> labels 1))
-    (check-label-width s b dm)
-    (define metric (findf one-label-metric? (booster-metrics b #:who (subject-who s))))
-    (when metric
-      (refuse s
-              (format "has ~a labels for each row, and the metric ~a takes one" labels metric)))))
+  (when (and labels (> (max labels outputs) 1))
+    (check-labels-fit s labels outputs)
+    (define metric (findf (if (= labels 1) unchecked-metric? one-label-metric?) metrics))
+    (cond
+      [(not metric) (void)]
+      [(= labels 1)
+       (refuse s
+               (format "has 1 label for each row, the model ~a, and the metric ~a mixes them up"
+                       (counted outputs "output" "outputs")
+                       metric))]
+      [else
+       (refuse s
+               (format "has ~a labels for each row, and the metric ~a takes one" labels metric))])))
 
 ;; For some objectives, XGBoost would train trees without a split.
 (define (check-labels who b dtrain)

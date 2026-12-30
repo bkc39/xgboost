@@ -32,7 +32,7 @@
   ;; Trust the user-supplied dimensions; avoids a redundant C round-trip.
   (dmatrix-impl (xgb-handle 'dmatrix-create-from-mat
                             (xgb-dmatrix-create-from-mat/raw data nrow ncol missing))
-                nrow ncol '() #f))
+                nrow ncol '() #f (box #f)))
 
 (define (dmatrix-create-from-uri config)
   (wrap-dmatrix

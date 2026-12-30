@@ -16,7 +16,8 @@
            "../main.rkt"
            "categorical-table.rkt"
            "estimator-data.rkt"
-           "input-kinds.rkt")
+           "input-kinds.rkt"
+           (only-in "refusal.rkt" refused))
 
   (define regressor (xgb-regressor-fit X numbers #:params quiet))
   (define classifier (xgb-classifier-fit X labels #:params quiet))
@@ -183,6 +184,12 @@
                   (booster-eval-history (booster-of expected)))
     (check-equal? (xgb-regressor-predict fitted (labeled X-test numbers-test))
                   (xgb-regressor-predict expected X-test))
+    (define with-y (cons "y" names))
+    (define problem "#:columns has \"y\", the column of y")
+    (refused contract xgb-regressor-fit (problem)
+             (xgb-regressor-fit (labeled X numbers) "y" #:columns with-y))
+    (refused contract xgb-classifier-fit (problem)
+             (xgb-classifier-fit (labeled X labels) "y" #:columns with-y))
     (define classified (xgb-classifier-fit (labeled X labels) "y" #:columns names #:params quiet))
     (check-equal? (xgb-classifier-predict classified (labeled X-test numbers-test))
                   (xgb-classifier-predict classifier X-test)))
