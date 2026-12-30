@@ -85,6 +85,45 @@ expect fail review-other-finding review_gate other \
   "echo \"\$1:3:9:warning:identifier 'y' shadows an earlier binding\"; exit 1" \
   examples/01-x.rkt
 
+# racket is the real one, which chooses the directory that raco would change.
+mkdir -p "$scratch/dev/bin"
+cat > "$scratch/dev/bin/raco" <<'STUB'
+#!/usr/bin/env bash
+racket -l racket/base -l racket/file -e '
+  (define changed (build-path (find-system-path (quote addon-dir)) "changed"))
+  (make-parent-directory* changed)
+  (display-to-file "" changed #:exists (quote truncate))'
+[ "$1 $2 ${*: -1}" != "$FAILING_RACO" ]
+STUB
+chmod +x "$scratch/dev/bin/raco"
+
+dev_shell_hook() {
+  local dir=$scratch/dev/$1
+  mkdir -p "$dir/addon"
+  (cd "$dir" && PATH="$scratch/dev/bin:$PATH" TMPDIR=$scratch PLTADDONDIR=$dir/addon \
+     FAILING_RACO=$2 bash -c "$hook")
+}
+
+stamps() { find "$scratch/dev/$1" -name '.deps-installed-*' | wc -l; }
+
+dev_shell_leaves_addon_dir() {
+  dev_shell_hook "$1-ready" none &&
+    [ "$(stamps "$1-ready")" -eq 1 ] && [ -z "$(ls -A "$scratch/dev/$1-ready/addon")" ]
+}
+
+dev_shell_tries_polars_again() {
+  dev_shell_hook "$1-old" "pkg update polars" && [ "$(stamps "$1-old")" -eq 0 ]
+}
+
+system=$(nix eval --impure --raw --expr builtins.currentSystem)
+for shell in $(nix eval --raw "$gates/..#devShells.$system" \
+                 --apply 'shells: toString (builtins.attrNames shells)'); do
+  # A second evaluation from the cache fails: it wants "dynamic-derivations".
+  hook=$(nix eval --no-eval-cache --raw "$gates/..#devShells.$system.$shell.shellHook")
+  expect pass "dev-shell-leaves-PLTADDONDIR-$shell" dev_shell_leaves_addon_dir "$shell"
+  expect pass "dev-shell-tries-polars-again-$shell" dev_shell_tries_polars_again "$shell"
+done
+
 expect pass release-scripts raco test "$gates/release/release-test.rkt"
 
 [ "$failures" -eq 0 ] || { echo "$failures gate test(s) failed."; exit 1; }

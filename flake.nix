@@ -408,6 +408,7 @@
             shellHook = ''
               export XGBOOST_NATIVE_LIB_PATH="${cpp}"
               export PLTUSERHOME="$PWD/.racket-user"
+              unset PLTADDONDIR  # racket would prefer it, and change the user's own packages
               _rkt_ver=$(racket --version 2>&1 | grep -oP 'v\d+\.\d+' | tr -d 'v' | tr '.' '-')
               deps_stamp="$PLTUSERHOME/.deps-installed-''${_rkt_ver}-${resyntaxRev}-polars-0.5-datasets-threading-docs-native"
               if [ ! -f "$deps_stamp" ]; then
@@ -422,7 +423,9 @@
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 # --skip-installed keeps the older polars of a shell made before.
-                raco pkg update --batch --auto --no-setup --scope user polars
+                polars_updated=
+                raco pkg update --batch --auto --no-setup --scope user polars \
+                  && polars_updated=yes
                 raco setup -j 2 --no-docs --pkgs xgboost
                 raco setup -j 2 --pkgs polars datasets-core threading-doc
                 echo "Installing the pinned Resyntax..."
@@ -433,7 +436,7 @@
                 raco pkg install --batch --auto --scope user --skip-installed \
                   "${resyntaxSource}"
                 raco pkg update --batch --auto --scope user "${resyntaxSource}" \
-                  && touch "$deps_stamp"
+                  && [ -n "$polars_updated" ] && touch "$deps_stamp"
                 echo "Done. Gates: see .racket-dev.rktd (raco-review is the pinned raco review)."
               fi
               # Expose user-scope Racket launchers (e.g. `resyntax`) on PATH.
@@ -455,6 +458,7 @@
             shellHook = ''
               export XGBOOST_NATIVE_LIB_PATH="${cpp-cuda}"
               export PLTUSERHOME="$PWD/.racket-user-cuda"
+              unset PLTADDONDIR  # racket would prefer it, and change the user's own packages
               # Expose host NVIDIA driver libs (libcuda.so etc.) without
               # overriding Nix-packaged glibc. We symlink only the NVIDIA/CUDA
               # files into a temp dir so the full system lib dir isn't on the path.
@@ -480,9 +484,11 @@
                 raco pkg install --batch --auto --no-setup --link --scope user --skip-installed \
                   --name xgboost "$PWD/xgboost"
                 # --skip-installed keeps the older polars of a shell made before.
-                raco pkg update --batch --auto --no-setup --scope user polars
+                polars_updated=
+                raco pkg update --batch --auto --no-setup --scope user polars \
+                  && polars_updated=yes
                 raco setup -j 2 --no-docs --pkgs xgboost
-                touch "$deps_stamp"
+                [ -n "$polars_updated" ] && touch "$deps_stamp"
                 echo "Done. Run: raco test xgboost/examples/test/24-cuda-regression.rkt"
               fi
             '';
