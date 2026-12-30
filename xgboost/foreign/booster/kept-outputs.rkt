@@ -3,10 +3,12 @@
 ;; XGBoost may raise for a parameter or a configuration after it has changed the model, and it
 ;; takes some with which the trees no longer give what the objective needs.  So a change of a
 ;; model is tried on a copy with its first round, and refused if the copy is no longer right.
+;; An update of the trees needs a copy with all of them: whether it is refused depends on each,
+;; and the native code gives a booster that it refuses its trees back, but not its predictions.
 
 (require (only-in ffi/unsafe/atomic call-as-uninterruptible)
          (only-in json jsexpr->string string->jsexpr)
-         (only-in racket/dict in-dict)
+         (only-in racket/dict dict-has-key? in-dict)
          (only-in racket/format ~a)
          (only-in racket/match match match-define match-lambda)
          "../error.rkt"
@@ -96,7 +98,7 @@
   result)
 
 ;; A model of gblinear, or without rounds, has no slice, but is small.
-(define (small-copy who b)
+(define (copy-to-try who b all-rounds?)
   (define (slice)
     (xgb-booster-slice/raw b 0 1 1))
   (define (whole)
@@ -109,11 +111,11 @@
       (xgb-booster-unserialize-from-buffer/raw copy snapshot))
     (xgb-check who (quietly load))
     copy)
-  (wrap-booster (or (quietly slice) (whole)) '()))
+  (wrap-booster (or (and (not all-rounds?) (quietly slice)) (whole)) '()))
 
 ;; `raw` takes a booster and whether to be quiet: the copy has given its warnings.
-(define (change-model! who b raw)
-  (define copy (small-copy who b))
+(define (change-model! who b raw #:all-rounds? [all-rounds? #f])
+  (define copy (copy-to-try who b all-rounds?))
   (define globals (xgb-check who (keep-globals (lambda () (raw copy #f)))))
   (check-changed who (config-of who b) (config-of who copy) (rounds? b))
   (define (change)
@@ -138,7 +140,7 @@
      (with-handlers ([exn:fail? (lambda (e)
                                   (explain-error who b params)
                                   (raise e))])
-       (change-model! who b raw))]))
+       (change-model! who b raw #:all-rounds? (dict-has-key? params "process_type")))]))
 
 ;; XGBoost says of another number of outputs only that `base_score` does not match.
 (define (explain-error who b params)

@@ -65,30 +65,33 @@ These calls raise an exception now:
        @racket[(booster)] before its first round;}
  @item{a training without labels, unless it has an @racket[#:objective-fn];}
  @item{an evaluation set with fewer features than the model, unless it was read from a file;}
+ @item{an evaluation set with another number of labels for each row than the training data;}
+ @item{the metric @tt{ams@"@"} or @racket["cox-nloglik"] with several labels for each row;}
+ @item{the metric @tt{ams@"@"}, @racket["cox-nloglik"] or @racket["mphe"] with one label for
+       each row and several outputs, as for several quantiles;}
  @item{gradients that are not one for each row and output, also in the first round;}
  @item{@racket[cv] or @racket[dmatrix-slice] of a DMatrix whose bounds are not one for each
        row;}
  @item{@racket[booster-set-feature-types!] with a type that XGBoost does not have, and
        @racket[booster-dump] with a name that has a NUL;}
- @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: give
-       both to @racket[train], or set @tt{num_class} first on a new @racket[(booster)];}
  @item{@racket[booster-set-param!] with a value that @racket[#:params] does not take, such as
        a vector or a list of one number;}
+ @item{an infinite parameter, such as @racket['(eta . +inf.0)], unless it is @tt{gamma},
+       @tt{lambda}, @tt{alpha} or @tt{min_child_weight};}
+ @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: give
+       both to @racket[train], or set @tt{num_class} first on a new @racket[(booster)];}
  @item{@racket[booster-set-param!], @racket[booster-set-config!] or @racket[#:from] with
        parameters that give a model with rounds another number of outputs, such as another
        @tt{num_class}, or another number of numbers in @tt{quantile_alpha};}
  @item{@racket[booster-set-config!] with the configuration of another objective than the
        model's;}
- @item{an infinite parameter, such as @racket['(eta . +inf.0)], unless it is @tt{gamma},
-       @tt{lambda}, @tt{alpha} or @tt{min_child_weight};}
- @item{an evaluation set with another number of labels for each row than the training data;}
- @item{the metric @tt{ams@"@"} or @racket["cox-nloglik"] with several labels for each row;}
- @item{the metric @tt{ams@"@"}, @racket["cox-nloglik"] or @racket["mphe"] with one label for
-       each row and several outputs, as for several quantiles;}
+ @item{a @tt{process_type} of @racket["update"] for a model with @tt{dart}'s weights, with
+       another number of outputs in its first rounds, or with trees that have fewer features
+       than the model;}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
-A model that is cut off, or whose sizes are wrong, could end the process, and is an error
-now. An error about a model that cannot be loaded names the function that was called.
+A model that is cut off, or whose sizes or node numbers are wrong, could end the process, and
+is an error now. An error about a model that cannot be loaded names the function that was called.
 
 @racket[dmatrix-base-margin] and @racket[dmatrix-label] return a list for each row if a row
 has several numbers. It was one flat list.

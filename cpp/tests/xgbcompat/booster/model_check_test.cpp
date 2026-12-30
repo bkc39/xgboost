@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +14,7 @@
 
 #include "xgbcompat/support/fixtures.hpp"
 #include "xgbcompat/support/models.hpp"
+#include "xgbcompat/support/saved_models.hpp"
 #include "xgbcompat/xgbcompat.hpp"
 
 namespace {
@@ -21,49 +24,8 @@ using namespace xgbcompat_test_support;
 const Kind kMultiOutput{
     "gbtree", 3, 4, {{"multi_strategy", "multi_output_tree"}}};
 
-const std::vector<std::string> kFormats = {"json", "ubj", "snapshot"};
-
 const std::vector<std::string> kNewFields = {"leaf_weights", "loss_changes",
                                              "sum_hessian"};
-
-std::string save(xgb_booster_t booster, const std::string& format) {
-  const std::string config = R"({"format":")" + format + R"("})";
-  const auto fill = [&](std::uint64_t capacity, char* out, std::uint64_t* len) {
-    return format == "snapshot"
-               ? xgb_booster_serialize_to_buffer(booster, capacity, out, len)
-               : xgb_booster_save_model_to_buffer(booster, config.c_str(),
-                                                  capacity, out, len);
-  };
-  std::uint64_t len = 0;
-  EXPECT_EQ(fill(0, nullptr, &len), 2) << xgb_last_error();
-  std::string saved(len, '\0');
-  EXPECT_EQ(fill(saved.size(), saved.data(), &len), 0) << xgb_last_error();
-  return saved;
-}
-
-// Of the same length, so that the binary formats stay valid.
-std::string without_field(std::string saved, const std::string& field) {
-  std::string other = field;
-  other.back() = '_';
-  std::size_t at = 0;
-  while ((at = saved.find(field, at)) != std::string::npos) {
-    saved.replace(at, field.size(), other);
-  }
-  return saved;
-}
-
-// The error, which is empty if there was none.
-std::string load(const std::string& saved, const std::string& format) {
-  xgb_booster_t booster = xgb_booster_create(nullptr, 0);
-  const int status = format == "snapshot"
-                         ? xgb_booster_unserialize_from_buffer(
-                               booster, saved.data(), saved.size())
-                         : xgb_booster_load_model_from_buffer(
-                               booster, saved.data(), saved.size());
-  std::string error = status == 0 ? "" : xgb_last_error();
-  xgb_booster_free(booster);
-  return error;
-}
 
 std::string load_file(const std::string& saved, const std::string& suffix) {
   const std::string path = make_temp_path(suffix.c_str());
@@ -149,14 +111,6 @@ constexpr char kNoObject[] = "the model is neither JSON nor UBJSON";
 
 bool has(const std::string& error, const std::string& part) {
   return error.find(part) != std::string::npos;
-}
-
-std::string big_endian(std::uint64_t n) {
-  std::string bytes;
-  for (int shift = 56; shift >= 0; shift -= 8) {
-    bytes += static_cast<char>((n >> shift) & 0xff);
-  }
-  return bytes;
 }
 
 std::string counted(std::uint64_t n) {
@@ -279,6 +233,116 @@ TEST(XgbModelCheckTest, EveryValueThatXgboostReadsPasses) {
     EXPECT_FALSE(error.empty()) << document;
   }
 }
+
+TEST(XgbModelCheckTest, AJsonArrayMayEndWithAComma) {
+  const Model m(Kind{"gbtree", 3, 2, {}});
+  const std::string saved = save(m.booster, "json");
+  for (const std::string field :
+       {"left_children", "default_left", "split_conditions", "tree_info",
+        "iteration_indptr", "trees"}) {
+    const std::size_t at = places(saved, field, true).at(0);
+    const std::size_t end =
+        field == "trees" ? saved.find("}]", at) + 1 : saved.find(']', at);
+    const std::string comma = std::string(saved).insert(end, ",");
+    EXPECT_EQ(load(comma, "json"), "") << field;
+    const std::size_t child = places(comma, "right_children", true).at(0);
+    EXPECT_TRUE(
+        has(load(std::string(comma).replace(child + 1, 1, "900"), "json"),
+            "tree 0: node 0 has child 900"))
+        << field;
+    EXPECT_NE(load(std::string(saved).insert(end, ", "), "json"), "") << field;
+  }
+}
+
+// XGBoost prints a model whose version it cannot read, but has no way to print
+// an array of doubles.
+TEST(XgbModelCheckTest, AVersionIsAListOfWholeNumbers) {
+  const Model m(Kind{"gbtree", 1, 1});
+  const std::string doubles = "[$D#" + counted(3) + std::string(24, '\0');
+  const std::string problem =
+      "the model is damaged: version is not a list of whole numbers";
+  for (const std::string format : {"ubj", "snapshot"}) {
+    const std::string saved = save(m.booster, format);
+    const auto found = places(saved, "version", false);
+    ASSERT_EQ(found.size(), format == "ubj" ? 1 : 2);
+    for (const std::size_t at : found) {
+      const Element last = ubjson_elements(saved, at).back();
+      const auto with_version = [&](const std::string& version) {
+        return std::string(saved).replace(at, last.at + last.size - at,
+                                          version + text("doubles") + doubles);
+      };
+      for (const std::string& version :
+           std::vector<std::string>{doubles, "Z", "S" + text("3.5.0"),
+                                    "[$i#" + counted(3) + std::string(3, '\3'),
+                                    "[TTT]", "[i3i5" + doubles + "]"}) {
+        const std::string error = load(with_version(version), format);
+        EXPECT_TRUE(has(error, problem)) << format << error.substr(0, 200);
+      }
+      EXPECT_EQ(
+          load(with_version("[U\3I\1\1L" + std::string(8, '\0') + "]"), format),
+          "")
+          << format;
+    }
+  }
+  const std::string saved = save(m.booster, "json");
+  const std::size_t at = places(saved, "version", true).at(0);
+  for (const std::string version : {"3", "[3,true,0]", "[3.5,0,0]", "null"}) {
+    const std::string changed =
+        std::string(saved).replace(at, saved.find(']', at) + 1 - at, version);
+    EXPECT_TRUE(has(load(changed, "json"), problem)) << version;
+  }
+}
+
+// A char is signed on some platforms only, and so is what XGBoost reads.
+TEST(XgbModelCheckTest, ACharThatMayBeNegativeIsNoWholeNumber) {
+  const auto with_chars = [&](int rounds) {
+    const std::string saved =
+        save(Model(Kind{"gbtree", 1, rounds}).booster, "ubj");
+    const std::size_t at = places(saved, "iteration_indptr", false).at(0);
+    const auto numbers = ubjson_elements(saved, at);
+    std::string chars = "[#" + counted(numbers.size());
+    for (const Element number : numbers)
+      chars += {'C', saved[number.at + number.size - 1]};
+    return std::string(saved).replace(
+        at, numbers.back().at + numbers.back().size - at, chars);
+  };
+  EXPECT_EQ(load(with_chars(127), "ubj"), "");
+  EXPECT_TRUE(has(load(with_chars(128), "ubj"),
+                  "iteration_indptr is not a list of whole numbers"));
+}
+
+#ifdef __linux__
+// The numbers of this model take more memory than there is.
+[[noreturn]] void load_with_little_memory() {
+  std::string json =
+      R"({"learner":{"gradient_booster":{"model":{"trees":[{"parents":[0)" +
+      repeated(",0", 20000000) + "]}]}}}}";
+  const std::string path = make_temp_path(".json");
+  std::ofstream(path, std::ios::binary) << json;
+  xgb_booster_t booster = xgb_booster_create(nullptr, 0);
+  std::size_t pages = 0;
+  std::ifstream("/proc/self/statm") >> pages;
+  const rlim_t size =
+      pages * static_cast<rlim_t>(sysconf(_SC_PAGESIZE)) + (rlim_t{100} << 20);
+  const rlimit limit{size, size};
+  setrlimit(RLIMIT_AS, &limit);
+  bool clear = true;
+  const auto expect_error = [&](int status) {
+    clear = clear && status == 1 && has(xgb_last_error(), "std::bad_alloc");
+    xgb_booster_load_model(nullptr, nullptr);
+  };
+  expect_error(xgb_booster_load_model(booster, path.c_str()));
+  expect_error(load_into(booster, json, "json"));
+  expect_error(load_into(booster, json, "snapshot"));
+  std::remove(path.c_str());
+  _exit(clear ? 0 : 1);
+}
+
+TEST(XgbModelCheckDeathTest, TooLittleMemoryIsAnErrorWithAMessage) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(load_with_little_memory(), testing::ExitedWithCode(0), "");
+}
+#endif
 
 TEST(XgbModelCheckTest, AnObjectThatIsNoModelIsLeftToXgboost) {
   for (const std::string garbage : {"{", "{}", "{ ", "{x", "{\x01\x02"}) {

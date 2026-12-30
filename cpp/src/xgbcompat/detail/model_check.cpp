@@ -2,430 +2,227 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 #include "xgbcompat/detail/error.hpp"
+#include "xgbcompat/detail/model_reader.hpp"
+#include "xgbcompat/detail/tree_check.hpp"
 
 namespace xgbcompat::detail {
 
 namespace {
 
-enum class Problem { kDamage, kDepth };
+constexpr std::string_view kOldTrees =
+    "the model has multi-output trees of an older XGBoost, which this version "
+    "cannot read; train it again";
 
-struct Unreadable {
-  Problem problem;
-  std::size_t at;
-};
-
-// XGBoost reads a value within another by recursion; its own models nest 8
-// deep.
-constexpr std::size_t kMaxDepth = 64;
-
-constexpr std::string_view kSpaces = " \n\r\t";
-
-class Input {
- public:
-  explicit Input(std::string_view text) : size_(text.size()), rest_(text) {}
-
-  [[noreturn]] void fail(Problem problem) const {
-    throw Unreadable{problem, size_ - rest_.size()};
-  }
-
-  [[nodiscard]] std::string_view rest() const {
-    return rest_;
-  }
-
-  [[nodiscard]] char peek() const {
-    if (rest_.empty())
-      fail(Problem::kDamage);
-    return rest_.front();
-  }
-
-  // That there are `n` more bytes.
-  void require(std::uint64_t n) const {
-    if (n > rest_.size())
-      fail(Problem::kDamage);
-  }
-
-  std::string_view take(std::uint64_t n) {
-    require(n);
-    const std::string_view taken = rest_.substr(0, n);
-    rest_.remove_prefix(n);
-    return taken;
-  }
-
-  char next() {
-    return take(1).front();
-  }
-
-  void expect(char c) {
-    if (peek() != c)
-      fail(Problem::kDamage);
-    next();
-  }
-
-  // Up to the first of `ends`, or to the end.
-  std::string_view take_until(std::string_view ends) {
-    return take(std::min(rest_.find_first_of(ends), rest_.size()));
-  }
-
-  void skip_spaces() {
-    rest_.remove_prefix(
-        std::min(rest_.find_first_not_of(kSpaces), rest_.size()));
-  }
-
- private:
-  std::size_t size_;
-  std::string_view rest_;
-};
-
-class Depth {
- public:
-  void enter(const Input& in) {
-    if (depth_ == kMaxDepth)
-      in.fail(Problem::kDepth);
-    ++depth_;
-  }
-
-  void leave() {
-    --depth_;
-  }
-
-  [[nodiscard]] std::size_t value() const {
-    return depth_;
-  }
-
- private:
-  std::size_t depth_ = 0;
-};
-
-// Each reader is in front of a value, which `skip`, `string`, `each_member` and
-// `each_element` read, and so must the function that the last two call.  They
-// skip a value of another kind.
-class JsonReader {
- public:
-  explicit JsonReader(Input in) : in_(in) {}
-
-  // With its escape sequences.
-  std::optional<std::string_view> string() {
-    if (is('"'))
-      return text();
-    skip();
-    return std::nullopt;
-  }
-
-  void skip() {
-    in_.skip_spaces();
-    switch (in_.peek()) {
-      case '"':
-        text();
-        break;
-      case '{':
-      case '[':
-        skip_nested();
-        break;
-      default:
-        in_.take_until(",]} \n\r\t");
-    }
-  }
-
-  template <typename F>
-  void each_member(F read_value) {
-    if (!is('{')) {
-      skip();
-      return;
-    }
-    depth_.enter(in_);
-    in_.next();
-    if (!ended('}')) {
-      do {
-        const std::string_view key = text();
-        start(':');
-        read_value(key);
-      } while (another('}'));
-    }
-    depth_.leave();
-  }
-
-  template <typename F>
-  void each_element(F read_value) {
-    if (!is('[')) {
-      skip();
-      return;
-    }
-    depth_.enter(in_);
-    in_.next();
-    if (!ended(']')) {
-      do {
-        read_value();
-      } while (another(']'));
-    }
-    depth_.leave();
-  }
-
- private:
-  std::string_view text() {
-    start('"');
-    const std::string_view text = in_.rest();
-    in_.take_until("\"\\");
-    while (in_.peek() == '\\') {
-      in_.take(2);
-      in_.take_until("\"\\");
-    }
-    const std::size_t length = text.size() - in_.rest().size();
-    in_.expect('"');
-    return text.substr(0, length);
-  }
-
-  void start(char c) {
-    in_.skip_spaces();
-    in_.expect(c);
-  }
-
-  bool is(char c) {
-    in_.skip_spaces();
-    return in_.peek() == c;
-  }
-
-  bool ended(char end) {
-    if (!is(end))
-      return false;
-    in_.next();
-    return true;
-  }
-
-  bool another(char end) {
-    if (ended(end))
-      return false;
-    in_.expect(',');
-    return true;
-  }
-
-  void skip_nested() {
-    const std::size_t outside = depth_.value();
-    do {
-      in_.take_until("\"[]{}");
-      const char c = in_.peek();
-      if (c == '"') {
-        text();
-        continue;
-      }
-      if (c == '[' || c == '{') {
-        depth_.enter(in_);
-      } else {
-        depth_.leave();
-      }
-      in_.next();
-    } while (depth_.value() > outside);
-  }
-
-  Input in_;
-  Depth depth_;
-};
-
-// Universal Binary JSON, as far as XGBoost writes and reads it.
-class UbjReader {
- public:
-  explicit UbjReader(Input in) : in_(in) {}
-
-  std::optional<std::string_view> string() {
-    if (in_.peek() == 'S') {
-      in_.next();
-      return text();
-    }
-    skip();
-    return std::nullopt;
-  }
-
-  void skip() {
-    const char type = in_.peek();
-    switch (type) {
-      case 'S':
-        string();
-        break;
-      case '{':
-        each_member([this](std::string_view) { skip(); });
-        break;
-      case '[':
-        each_element([this] { skip(); });
-        break;
-      case 'Z':
-      case 'T':
-      case 'F':
-        in_.next();
-        break;
-      default:
-        in_.take(1 + number_size(type));
-    }
-  }
-
-  template <typename F>
-  void each_member(F read_value) {
-    if (in_.peek() != '{') {
-      skip();
-      return;
-    }
-    depth_.enter(in_);
-    in_.next();
-    while (in_.peek() != '}')
-      read_value(text());
-    in_.next();
-    depth_.leave();
-  }
-
-  // The numbers of a typed array are skipped: they are no values with a type.
-  template <typename F>
-  void each_element(F read_value) {
-    if (in_.peek() != '[') {
-      skip();
-      return;
-    }
-    depth_.enter(in_);
-    in_.next();
-    if (in_.peek() == '$') {
-      in_.next();
-      const std::uint64_t size = number_size(in_.peek());
-      in_.next();
-      const std::uint64_t n = count();
-      in_.require(n);
-      in_.take(n * size);
-    } else if (in_.peek() == '#') {
-      const std::uint64_t n = count();
-      in_.require(n);
-      for (std::uint64_t i = 0; i < n; ++i)
-        read_value();
-    } else {
-      while (in_.peek() != ']')
-        read_value();
-      in_.next();
-    }
-    depth_.leave();
-  }
-
- private:
-  [[nodiscard]] std::uint64_t number_size(char type) const {
-    switch (type) {
-      case 'i':
-      case 'U':
-      case 'C':
-        return 1;
-      case 'I':
-        return 2;
-      case 'l':
-      case 'd':
-        return 4;
-      case 'L':
-      case 'D':
-        return 8;
-      default:
-        in_.fail(Problem::kDamage);
-    }
-  }
-
-  std::uint64_t length() {
-    in_.expect('L');
-    std::uint64_t n = 0;
-    for (const char byte : in_.take(8)) {
-      n = (n << 8) | static_cast<unsigned char>(byte);
-    }
-    return n;
-  }
-
-  std::uint64_t count() {
-    in_.expect('#');
-    return length();
-  }
-
-  std::string_view text() {
-    return in_.take(length());
-  }
-
-  Input in_;
-  Depth depth_;
-};
-
-constexpr std::array<std::string_view, 3> kNewFields{
-    "leaf_weights", "loss_changes", "sum_hessian"};
+// XGBoost reads a setting from a stream: " +5 " is 5.  The largest is that of
+// num_feature; it refuses more than 2147483647 of the others.
+Setting whole_number(std::string_view text) {
+  text.remove_prefix(std::min(text.find_first_not_of(kSpaces), text.size()));
+  text = text.substr(0, text.find_last_not_of(kSpaces) + 1);
+  if (text.starts_with('+'))
+    text.remove_prefix(1);
+  const auto value = parse_integer<std::int64_t>(text);
+  const bool fits = value && *value >= 0 &&
+                    *value <= std::numeric_limits<std::uint32_t>::max();
+  return fits ? value : std::nullopt;
+}
 
 template <typename Reader>
-class TreeCheck {
+class ModelCheck {
  public:
-  explicit TreeCheck(Reader in) : in_(in) {}
+  explicit ModelCheck(Reader in) : in_(in) {}
 
-  bool finds_old_tree() {
-    in_.each_member([this](std::string_view key) {
-      if (key == "learner") {
-        learner();
-      } else if (key == "Model") {
-        within("learner", [this] { learner(); });
+  // What is wrong with the model, or nothing.  It reads all of the model first:
+  // that the model is cut off explains more.
+  std::string problem() {
+    members([this](std::string_view key) {
+      if (key == "Model") {  // of a snapshot
+        members([this](std::string_view name) {
+          return name == "learner" ? learner() : name == "version" && version();
+        });
+      } else if (key == "Config") {
+        members([this](std::string_view name) {
+          return name == "version" && version();
+        });
       } else {
-        in_.skip();
+        return key == "learner" ? learner() : key == "version" && version();
       }
+      return true;
     });
-    return found_;
+    return has_old_trees_ ? std::string(kOldTrees) : problem_;
+  }
+
+  // What `problem` has read.
+  [[nodiscard]] const Learner& result() const {
+    return learner_;
   }
 
  private:
+  // `read_value` reads the value of a name that it knows, and returns whether
+  // it does.  XGBoost takes the first of two members with the same name in one
+  // format, and the last in the other.
   template <typename F>
-  void within(std::string_view name, F read_value) {
+  void members(F read_value) {
+    std::vector<std::string_view> names;
     in_.each_member([&](std::string_view key) {
-      if (key == name) {
-        read_value();
-      } else {
+      if (!read_value(key)) {
         in_.skip();
+      } else if (std::ranges::find(names, key) != names.end()) {
+        damage("there are two values for " + std::string(key));
+      } else {
+        names.push_back(key);
       }
     });
   }
 
-  void learner() {
-    within("gradient_booster", [this] {
-      in_.each_member([this](std::string_view key) {
-        if (key == "model") {
-          trees();
-        } else if (key == "gbtree") {  // of a dart booster
-          within("model", [this] { trees(); });
-        } else {
-          in_.skip();
-        }
-      });
-    });
+  void damage(const std::string& what) {
+    if (!problem_.empty())
+      return;
+    problem_ = "the model is damaged: ";
+    if (tree_)
+      problem_ += "tree " + std::to_string(*tree_) + ": ";
+    problem_ += what;
   }
 
-  void trees() {
-    within("trees", [this] { in_.each_element([this] { tree(); }); });
+  template <typename F>
+  void check(F check_numbers) {
+    try {
+      check_numbers();
+    } catch (const Damaged& e) {
+      damage(e.what);
+    }
+  }
+
+  template <typename Owner, typename Value, std::size_t N>
+  bool read_field(std::string_view key, Owner& owner,
+                  const std::array<Field<Owner, Value>, N>& fields) {
+    const auto field =
+        std::ranges::find(fields, key, &Field<Owner, Value>::name);
+    if (field == fields.end())
+      return false;
+    read(key, owner.*(field->value));
+    return true;
+  }
+
+  // XGBoost keeps a setting as text, and says so if it is not.
+  void read(std::string_view key, Setting& setting) {
+    if (const auto digits = in_.string()) {
+      setting = whole_number(*digits);
+      if (!setting)
+        damage(std::string(key) + " is not a whole number");
+    }
+  }
+
+  void read(std::string_view /*name*/, Integers& field) {
+    field = {.given = true, .whole = false, .values = {}};
+    field.whole = in_.integers(field.values);
+  }
+
+  void read(std::string_view /*name*/, Numbers& field) {
+    field = {.given = true, .size = in_.numbers()};
+  }
+
+  // XGBoost prints all of a model with another version, and an array of doubles
+  // anywhere in it then ends the process.
+  bool version() {
+    if (!in_.version())
+      damage("version is not a list of whole numbers");
+    return true;
+  }
+
+  bool learner() {
+    learner_ = {};
+    members([this](std::string_view key) {
+      if (key == "learner_model_param") {
+        learner_.has_settings = true;
+        members([this](std::string_view name) {
+          return read_field(name, learner_, kLearnerSettings);
+        });
+      } else if (key == "gradient_booster") {
+        members([this](std::string_view name) { return booster(name); });
+      } else {
+        return false;
+      }
+      return true;
+    });
+    check([this] { check_learner(learner_); });
+    return true;
+  }
+
+  bool booster(std::string_view key) {
+    if (key == "model") {
+      model();
+    } else if (key == "gbtree") {  // of an old dart booster
+      members(
+          [this](std::string_view name) { return name == "model" && model(); });
+    } else if (key == "name") {
+      learner_.linear = in_.string() == "gblinear";
+    } else {
+      return read_field(key, learner_, kBoosterNumbers);
+    }
+    return true;
+  }
+
+  bool model() {
+    if (learner_.has_model)
+      damage("there are two values for model");
+    learner_.has_model = true;
+    members([this](std::string_view key) {
+      if (key == "trees") {
+        learner_.has_trees = true;
+        in_.each_element([this] { tree(); });
+      } else if (key == "gbtree_model_param") {
+        members([this](std::string_view name) {
+          return read_field(name, learner_, kForestSettings);
+        });
+      } else {
+        return read_field(key, learner_, kForestIntegers) ||
+               read_field(key, learner_, kModelNumbers);
+      }
+      return true;
+    });
+    return true;
   }
 
   void tree() {
-    std::size_t new_fields = 0;
-    int outputs = 1;
-    in_.each_member([&](std::string_view key) {
-      if (key == "tree_param") {
-        within("size_leaf_vector", [&] {
-          if (const auto digits = in_.string())
-            std::from_chars(digits->data(), digits->data() + digits->size(),
-                            outputs);
-        });
-      } else {
-        new_fields += static_cast<std::size_t>(
-            std::count(kNewFields.begin(), kNewFields.end(), key));
-        in_.skip();
-      }
+    tree_ = learner_.trees.size();
+    Tree tree;
+    members([&](std::string_view key) {
+      if (key != "tree_param")
+        return read_field(key, tree, kTreeIntegers) ||
+               read_field(key, tree, kTreeNumbers);
+      members([&](std::string_view name) {
+        return read_field(name, tree, kTreeSettings);
+      });
+      return true;
     });
-    if (outputs > 1 && new_fields < kNewFields.size())
-      found_ = true;
+    const std::int64_t outputs = tree.outputs.value_or(1);
+    learner_.trees.push_back({tree.features.value_or(0), outputs});
+    if (outputs > 1 &&
+        !(tree.leaf_weight.given && tree.gain.given && tree.cover.given)) {
+      has_old_trees_ = true;
+    } else if (tree.nodes && tree.features && tree.outputs) {
+      check([&] { check_tree(tree); });
+    }
+    tree_.reset();
   }
 
   Reader in_;
-  bool found_ = false;
+  Learner learner_;
+  std::optional<std::size_t> tree_;
+  std::string problem_;
+  bool has_old_trees_ = false;
 };
 
 // XGBoost says what is wrong with JSON, but it reads a number past the end.
@@ -435,9 +232,9 @@ bool is_cut_off(std::string_view json) {
 
 template <typename Reader>
 void check_as(std::string_view model) {
-  bool found = false;
+  std::string problem;
   try {
-    found = TreeCheck<Reader>{Reader{Input{model}}}.finds_old_tree();
+    problem = ModelCheck<Reader>{Reader{Input{model}}}.problem();
   } catch (const Unreadable& e) {
     const std::string at = " at byte " + std::to_string(e.at);
     if (e.problem == Problem::kDepth) {
@@ -448,11 +245,8 @@ void check_as(std::string_view model) {
       refuse("the model is damaged or cut off" + at);
     return;
   }
-  if (found) {
-    refuse(
-        "the model has multi-output trees of an older XGBoost, which this "
-        "version cannot read; train it again");
-  }
+  if (!problem.empty())
+    refuse(problem);
 }
 
 // Empty if the file cannot be read.
@@ -465,7 +259,7 @@ std::string contents(const char* path) {
     file.read(text.data(), static_cast<std::streamsize>(text.size()));
     text.resize(static_cast<std::size_t>(file.gcount()));
     return text;
-  } catch (const std::exception&) {
+  } catch (const std::filesystem::filesystem_error&) {
     return {};
   }
 }
@@ -487,6 +281,12 @@ void check_model(std::string_view model) {
   if (!model.starts_with('{'))
     refuse("the model is neither JSON nor UBJSON: its first byte is not {");
   check_object(model);
+}
+
+Learner read_snapshot(std::string_view snapshot) {
+  ModelCheck<UbjReader> check{UbjReader{Input{snapshot}}};
+  check.problem();
+  return check.result();
 }
 
 void check_model_file(const char* path) {

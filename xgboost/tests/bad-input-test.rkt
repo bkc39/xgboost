@@ -230,6 +230,18 @@
   (define (first-half document)
     (subbytes document 0 (quotient (bytes-length document) 2)))
 
+  ;; The left child of the root of the first tree is a node that the tree does not have.
+  (define (with-child-900 document)
+    (match-define (list (cons _ at) _)
+      (regexp-match-positions #rx#"left_children(\":.|.[$]l#L........)" document))
+    (define-values (number size)
+      (if (regexp-match? #rx#"^{\"" document)
+          (values #"900" 1)
+          (values (integer->integer-bytes 900 4 #t #t) 4)))
+    (bytes-append (subbytes document 0 at) number (subbytes document (+ at size))))
+
+  (define bad-child
+    #rx"reason: the model is damaged: tree 0: node 0 has child 900, but the tree has [0-9]+ nodes$")
   (define cut-off #rx"reason: the model is damaged or cut off at byte [0-9]+$")
   (define too-deep #rx"reason: the model has values nested more than 64 deep at byte [0-9]+$")
 
@@ -245,13 +257,15 @@
     (define snapshot (booster->bytes model))
     (define (nested start)
       (bytes-append #"{\"learner\":" (make-bytes 100000 start)))
-    (define at-byte #rx": the model (is damaged|has values nested).* at byte [0-9]+$")
+    (define at-byte #rx": the model (is damaged|has values nested).* (at byte [0-9]+|nodes)$")
     (for ([(damaged pattern)
            (in-hash (hash (with-huge-size ubj) "reason: the model is damaged or cut off at byte 10"
                           (first-half ubj) cut-off
                           (first-half json) cut-off
                           (car (regexp-split #rx#"[.][0-9]" json)) cut-off
                           (nested 91) too-deep
+                          (with-child-900 ubj) bad-child
+                          (with-child-900 json) bad-child
                           (regexp-replace #rx#"\"version\":" json #"\"version\"")
                           #rx"reason: Expecting: \":\"[^\n]*$"))])
       (refused read model-bytes->booster ("cannot load a model from the bytes" pattern)
@@ -270,8 +284,10 @@
       (check-exn at-byte
                  (lambda ()
                    (foreign:booster-load-model-from-bytes! (foreign:booster-create) damaged))))
-    (for ([damaged (in-list (list (with-huge-size snapshot) (first-half snapshot)))])
-      (refused read bytes->booster ("cannot restore a booster from the bytes" cut-off)
+    (for ([(damaged pattern) (in-hash (hash (with-huge-size snapshot) cut-off
+                                            (first-half snapshot) cut-off
+                                            (with-child-900 snapshot) bad-child))])
+      (refused read bytes->booster ("cannot restore a booster from the bytes" pattern)
                (bytes->booster damaged))
       (check-exn at-byte
                  (lambda ()

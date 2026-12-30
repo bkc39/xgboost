@@ -37,6 +37,11 @@ struct Range {
   std::uint64_t end = 0;
 };
 
+inline const Kind kOneOutput{"gbtree", 1, 4, {}};
+inline const Kind kThreeOutputs{"gbtree", 3, 2, {}};
+inline const Kind kVectorLeaf{
+    "gbtree", 3, 2, {{"multi_strategy", "multi_output_tree"}}};
+
 // Handles that the test frees.
 struct Model {
   xgb_booster_t booster = nullptr;

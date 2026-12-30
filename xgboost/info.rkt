@@ -87,4 +87,5 @@
     ("tests/time-limits-test.rkt" 300)
     ("tests/training-error-test.rkt" 300)
     ("tests/training-test.rkt" 300)
+    ("tests/update-test.rkt" 300)
     ("private/lifetime-test.rkt" 300)))

@@ -1309,8 +1309,9 @@ Loads a Booster from @racket[path], a JSON or UBJSON file or a pipe.
 
 Load models from trusted sources only, here and with @racket[model-bytes->booster],
 @racket[bytes->booster] and the @racket[#:from] of @racket[train]. A model that is cut off,
-or that has values nested more than 64 deep, raises @racket[exn:fail:contract], but other
-damage can still end the process when the model is loaded or used.
+that has values nested more than 64 deep, or whose nodes, features, categories, outputs or
+iterations are not in the model, raises @racket[exn:fail:contract]. Other damage can
+change the predictions or, seldom, still end the process.
 }
 
 @defproc[(booster->model-bytes [booster booster?]
