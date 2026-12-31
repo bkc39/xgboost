@@ -13,8 +13,9 @@
 ;;   dmatrix:  cached row/col counts (avoids a C round-trip per query), how
 ;;             often its base margin was set, the categories of its columns
 ;;             of text, as core/categories.rkt has them, whether it was read from a
-;;             file, which may leave out the last features, and a box of how many
-;;             labels it has, or of #f where that is not known.
+;;             file, which may leave out the last features, and a table of what was
+;;             worked out from its labels, weights and queries, for
+;;             dmatrix/metadata.rkt.  `risk-order` is for core/kept-rankings.rkt.
 ;;   quantile: also the most bins of a feature of numbers, and `cuts`: matrices for which
 ;;             it is `eq?` have the same bins.  It is only a token: the matrix that the
 ;;             bins were made for may be collected.
@@ -33,7 +34,10 @@
 ;;             parameters.  `derived` and `config-derived` are for
 ;;             booster/derived.rkt: a box of what was worked out from the attributes
 ;;             and feature info, and one from the configuration, each with #f for
-;;             nothing.  `bins` is the table of booster/bins.rkt.
+;;             nothing.  `bins` is the table of booster/bins.rkt.  `scored` and
+;;             `trained-on` and `rooms`, two lists, are for core/kept-rankings.rkt, and
+;;             `checked` for core/query-limits.rkt.  `margins?` tells whether the data to train
+;;             on had base margins, which take the place of the base score.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -63,6 +67,7 @@
          wrap-dmatrix
          dmatrix-free!
          (struct-out booster-impl)
+         (struct-out trained-on)
          booster?
          booster-handle
          booster-cache
@@ -72,7 +77,8 @@
 (struct dmatrix-impl (handle rows cols
                              [categories #:mutable]
                              from-file?
-                             [label-length #:mutable]
+                             [derived #:mutable]
+                             [risk-order #:mutable]
                              [margin-changes #:auto #:mutable])
   #:auto-value 0
   #:reflection-name 'dmatrix
@@ -107,7 +113,8 @@
                 (xgb-check 'wrap-dmatrix (xgb-dmatrix-num-col/raw h))
                 '()
                 from-file?
-                (box #f)))
+                (make-hasheq)
+                #f))
 
 (define (dmatrix-free! dm)
   (define h (dmatrix-handle dm))
@@ -123,9 +130,15 @@
                              [entries #:mutable]
                              [version #:mutable]
                              [params #:mutable]
+                             [first-scores #:mutable]
                              [derived #:mutable]
                              [config-derived #:mutable]
-                             [bins #:mutable])
+                             [bins #:mutable]
+                             [scored #:mutable]
+                             [trained-on #:mutable]
+                             [rooms #:mutable]
+                             [checked #:mutable]
+                             [margins? #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -139,8 +152,16 @@
 (define booster-cache booster-impl-cache)
 
 (define (wrap-booster h cache)
-  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 (box #f) (box #f)
-                (make-weak-hasheq)))
+  (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 0 (box #f) (box #f)
+                (make-weak-hasheq) (make-weak-hasheq) '() '(#f) #f #f))
+
+;; What a ranking objective has kept: the DMatrix that it ranked, the state of its data, and
+;; the parameters of the objective then.  XGBoost knows the DMatrix by its address, which
+;; another one would get if it were not kept.  certain?: #f if it may not have ranked it.
+;;
+;; `rooms` has pairs: the most rows, and the most places of a query, that lambdarank_unbiased
+;; has room for since the first round, or #f for no room.  Any of them may be right.
+(struct trained-on (dm state params certain?) #:authentic)
 
 (define (booster-free! b)
   (define h (booster-handle b))

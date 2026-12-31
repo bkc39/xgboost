@@ -1,8 +1,9 @@
 #lang racket/base
 
 ;; A booster keeps its predictions for a DMatrix, by OS thread.  XGBoost does not
-;; notice that the DMatrix no longer has the base margin in them.  A round with given
-;; gradients adds its tree to them, even if they are not of all the rounds before it.
+;; notice that the DMatrix no longer has the base margin in them, or the model the first
+;; score.  A round with given gradients adds its tree to them, even if they are not of all
+;; the rounds before it.
 ;;
 ;; In include/xgboost/cache.h a use drops the DMatrices that are freed, and then, if
 ;; there are 64 left, all but the newest 31.  A booster has an entry for each one that
@@ -36,7 +37,9 @@
 (provide change-params!
          count-version!
          create-booster
-         follow-margin!
+         follow-scores!
+         forget-scored!
+         forget-trained!
          has-model?
          replace-model!
          rounds?
@@ -46,9 +49,14 @@
 
 (define max-kept 64)
 
-;; `margin-changes` is of the DMatrix when the kept predictions last followed it, and
-;; `complete` is #f unless they are of all the rounds.
-(struct entry (handle thread [margin-changes #:mutable] [complete #:mutable]) #:authentic)
+;; `margin-changes` is of the DMatrix, and `first-scores` of the booster, when the kept
+;; predictions last followed them.  `first-scores` is #f before the first use, which leaves
+;; the first predictions, and `complete` unless they are of all the rounds.
+(struct entry (handle thread
+                      [margin-changes #:mutable]
+                      [first-scores #:mutable]
+                      [complete #:mutable])
+  #:authentic)
 
 ;; The booster's `version` and `params` before the use that left the predictions, and
 ;; how many values they are, or #f if that is not known.
@@ -93,6 +101,7 @@
         (entry (make-late-weak-box (dmatrix-impl-handle dm))
                (os-thread)
                (dmatrix-impl-margin-changes dm)
+               #f
                #f)))
   (define entries (booster-impl-entries b))
   (unless found
@@ -112,6 +121,9 @@
     (define entries
       (for/list ([dm (in-list dms)])
         (enter! b dm)))
+    (for ([e (in-list entries)]
+          #:unless (entry-first-scores e))
+      (set-entry-first-scores! e (booster-impl-first-scores b)))
     (define (leave! left)
       (for ([e (in-list entries)])
         (set-entry-complete! e left)))
@@ -132,18 +144,23 @@
     b)
   (call-as-uninterruptible create))
 
-(define (behind-margin? b dm)
+(define (behind? b dm)
   (define e (find-entry b dm))
-  (and e (not (= (entry-margin-changes e) (dmatrix-impl-margin-changes dm)))))
+  (and e
+       (not (and (= (entry-margin-changes e) (dmatrix-impl-margin-changes dm))
+                 (memv (entry-first-scores e) (list #f (booster-impl-first-scores b)))))))
 
-(define (follow-margin! who b dm)
-  (define changes (dmatrix-impl-margin-changes dm))
+(define (follow-scores! who b dm)
+  (define margin-changes (dmatrix-impl-margin-changes dm))
+  (define first-scores (booster-impl-first-scores b))
   (define (raw)
     (define status (xgb-booster-refresh-predictions/raw b dm))
     (when (eqv? status xgb-ok)
-      (set-entry-margin-changes! (find-entry b dm) changes))
+      (define e (find-entry b dm))
+      (set-entry-margin-changes! e margin-changes)
+      (set-entry-first-scores! e first-scores))
     status)
-  (when (behind-margin? b dm)
+  (when (behind? b dm)
     (xgb-check who (use-predictions! b (list dm) raw))))
 
 ;; The status of a round.  Even one that failed may have changed the predictions.
@@ -161,7 +178,7 @@
   (define found (and e (entry-complete e)))
   (and found
        (= (complete-version found) (booster-impl-version b))
-       (not (behind-margin? b dm))
+       (not (behind? b dm))
        found))
 
 ;; XGBoost adds the rounds that are missing, but for a dart booster it predicts from
@@ -182,7 +199,7 @@
                              "given" len
                              "rows" rows
                              "outputs" width)))
-  (follow-margin! who b dm)
+  (follow-scores! who b dm)
   (unless (initialized? b)
     (check-gradients (first-output-width who b dm))
     (predict-first! who b dm))
@@ -247,18 +264,38 @@
   (and (positive? (booster-impl-version b)) (initialized? b)))
 
 ;; These too return the status of `raw`.
-(define (replace-model! b raw)
+;; metrics?: whether XGBoost makes the metrics again, as it does the objective.
+(define (replace-model! b raw #:metrics? [metrics? #f])
   (define (replace)
     (count-version! b)
     (forget-output-widths! b)
-    (begin0 (change-info! b (lambda () (change-config! b raw)))
-            (forget-bins! b)))
+    (set-booster-impl-checked! b #f)
+    (define status (change-info! b (lambda () (change-config! b raw))))
+    (forget-bins! b)
+    (when (eqv? status xgb-ok)
+      (forget-trained! b)
+      (when metrics?
+        (forget-scored! b)))
+    status)
   (call-as-uninterruptible replace))
 
+(define (forget-scored! b)
+  (set-booster-impl-scored! b (make-weak-hasheq)))
+
+(define (forget-trained! b)
+  (set-booster-impl-trained-on! b '())
+  (set-booster-impl-rooms! b '(#f)))
+
 ;; kind?: whether a booster without rounds may become one of gblinear, which takes no bins.
-(define (change-params! b raw #:outputs? [outputs? #t] #:kind? [kind? #t])
+;; first-score?: whether the base score, or what an objective makes of it, may be another.
+(define (change-params! b raw
+                        #:outputs? [outputs? #t]
+                        #:kind? [kind? #t]
+                        #:first-score? [first-score? #t])
   (define (change)
     (set-booster-impl-params! b (add1 (booster-impl-params b)))
+    (when first-score?
+      (set-booster-impl-first-scores! b (add1 (booster-impl-first-scores b))))
     (begin0 (cond
               [outputs?
                (forget-output-widths! b)

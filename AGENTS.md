@@ -202,7 +202,7 @@ in sub-collection modules (target ≤ 500 lines/file).
 - `xgboost/main.rkt` - facade for the high-level API; re-exports `core/*`.
 - `xgboost/core/*.rkt` - high-level implementation: `input`,
   `row-values`, `input-contracts`, `query-contracts`, `query-limits`, `training-contracts`,
-  `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`,
+  `kept-rankings`, `categories`, `category-contracts`, `prediction-contracts`, `features`, `global`,
   `constructor`, `dmatrix`, `quantile`, `quantile-contracts`,
   `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
   `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
@@ -223,6 +223,17 @@ in sub-collection modules (target ≤ 500 lines/file).
   which is `eq?` for matrices with the same bins; only for another one does the shim compare
   the splits with the bins. All that changes the trees, or the kind of booster, must call
   `forget-bins!`.
+  XGBoost ends the process, or goes by old data, for some data that its objectives and
+  metrics take. So what trains calls `check-queries` right before each round, as the last check,
+  and what evaluates calls `check-scored-labels` for each set. The native round or scoring
+  then goes through `train-checked!` or `score-checked`.
+  `core/kept-rankings.rkt` compares what a DMatrix is with what it was when XGBoost ranked it.
+  It notes that right after the native call, in uninterruptible mode: what runs there must not
+  call XGBoost, deliver log lines or run a callback. Of a call that failed it keeps both notes,
+  the old and the new, unless XGBoost surely refused to rank the data.
+  `check-queries` skips a round whose data and parameters are those that it last checked, so
+  what replaces a model or changes a parameter must go through `replace-model!` or
+  `change-params!`.
 - `xgboost/estimators.rkt` - the contracts of the `xgb-*-fit` functions, which `main.rkt`
   re-exports. A table in `core/hyperparameters.rkt` states each hyperparameter once: its
   default, contract and names in XGBoost; the tables of the ranker and the forests change
@@ -243,7 +254,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
   `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
-  `booster/{core,bins,kept-predictions,kept-outputs,output-widths,derived,predict,persist,inspect,slice-contract}`.
+  `booster/{core,bins,kept-predictions,kept-outputs,ruinous-params,output-widths,derived,predict,persist,inspect,slice-contract}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster,os-thread}.rkt` (`define-ffi-definer`
   bindings). A buffer of one block goes to the shim as the vector itself, never

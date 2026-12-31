@@ -132,7 +132,8 @@ read the same data. The contracts of this chapter use these names, which
  @item{@racketidfont{param-value/c}: the value of a parameter of XGBoost: a string,
   symbol, keyword, boolean, real number except NaN, or list of two or more real numbers.
   A number must have a finite float. Only @tt{gamma}, @tt{lambda}, @tt{alpha} and
-  @tt{min_child_weight}, by any of their names, can be @racket[+inf.0].}]
+  @tt{min_child_weight}, by any of their names, can be @racket[+inf.0]. The same holds for
+  numbers in a string, such as @racket["nan"] or @racket["inf"].}]
 
 Numbers become the nearest 32-bit floats. NaN, @racket[dataset-missing], a Polars
 null and the value of @racket[#:missing] are missing. A number that is infinite as
@@ -277,7 +278,8 @@ another argument are not features.
 Ranking data has @racket[group], the number of rows of each query, or
 @racket[qid], a non-decreasing query id per row, and then one weight per query. The
 objective @racket["rank:map"] cannot train with a query that has no rows, nor the booster
-@tt{gblinear} with a weight for each query.
+@tt{gblinear} with a weight for each query. The metrics @racket["ndcg"], @racket["map"] and
+@racket["pre"] do not take a weight per row.
 @racket[base-margin] is the raw score to start from, such as the @racket['margin]
 prediction of another model.
 @racket[upper] is @racket[+inf.0] for a right-censored row.
@@ -614,14 +616,17 @@ thread but one that moves to another OS thread meanwhile, as XGBoost keeps what 
 predicts for each OS thread. So after a change, do not use the booster in a
 @racket[make-parallel-thread-pool] of more than one.
 
-A ranking objective or metric keeps what it computed from the labels, weights and
-groups of a DMatrix: to change these after the first use, make a new DMatrix.
+XGBoost keeps what a ranking objective or metric computed from the labels, weights and
+groups of a DMatrix, and the order of the labels for @racket["survival:cox"] and
+@racket["cox-nloglik"]. Where that is wrong for the new ones, the next round or score is an
+error: make a new DMatrix. After a round or score that failed, XGBoost may have kept that or
+not, so the next one is an error unless it is right for both.
 }
 
 @defproc[(dmatrix-set-group! [dm dmatrix?] [sizes numbers/c]) void?]{
 Sets the number of rows of each query. The sizes must sum to the number of rows.
-@racket[dmatrix-group-ptr] returns their running sums. After the first use of
-@racket[dm], make a new DMatrix instead, as for labels and weights.
+@racket[dmatrix-group-ptr] returns their running sums. After a ranking objective or
+metric has used @racket[dm], make a new DMatrix instead, as for labels.
 }
 
 @deftogether[(@defproc[(dmatrix-set-feature-names! [dm dmatrix?] [names (listof string?)]) void?]
@@ -714,7 +719,11 @@ Trains a Booster for @racket[rounds] boosting rounds.
 @racket[labels]; only an @racket[objective-fn] does without them. The model keeps
 the data's feature names and categories. The keywords from @racket[#:labels] to
 @racket[#:unseen-category] are those of @racket[dmatrix], and an error for a DMatrix,
-which has its data already. Ranking data, bounds and margins need a DMatrix.
+which has its data already. Ranking data, bounds and margins need a DMatrix. Only a ranking
+objective trains with a weight for each query: another one needs a DMatrix without
+@racket[#:group] and @racket[#:qid], or without the weights. With
+@tt{lambdarank_unbiased}, no later round may have more rows than the first, or a longer query
+where @tt{lambdarank_pair_method} is @tt{mean}.
 
 An evaluation set in @racket[evals] is a name paired with a DMatrix. It may be a
 table or DataFrame when @racket[X] is one and @racket[labels] names its columns; it is
@@ -968,7 +977,24 @@ parameter that does not fit a model with rounds is an error, here and in @racket
        number;}
  @item{an objective with other outputs, such as @racket["reg:squarederror"] for a model of
        three classes or of @racket["reg:normal"];}
- @item{another kind of booster.}]
+ @item{another kind of booster;}
+ @item{a @tt{base_score} that is not above 0 for @racket["survival:aft"], or an infinite
+       @tt{lambda} for @tt{gblinear}.}]
+
+A new booster refuses the last of these in its first round, and @tt{num_trees} here: that is the
+number of trees that a model has. For a forest, set @tt{num_parallel_tree}.
+
+With a @tt{process_type} of @racket["update"], rounds change the trees of the model and add
+none. The model has no rounds then, and predicts its first score. Each round updates the trees
+of the next old one and adds them, so train as many rounds as the model had:
+
+@racketblock[
+(define rounds (booster-boosted-rounds model))
+(define refreshed
+  (train dnew
+         #:from model
+         #:rounds rounds
+         #:params '((process_type . "update") (updater . "refresh"))))]
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]
@@ -1270,7 +1296,9 @@ XGBoost's wire format; treat it as opaque.
 
 @defproc[(booster-set-config! [booster booster?] [config string?]) void?]{
 Loads a JSON configuration produced by @racket[booster-config]. For a model that
-has trained or was loaded, one of another objective or another number of outputs is an error.
+has trained or was loaded, one of another objective or another number of outputs is an error,
+and so is one whose biases of @tt{lambdarank_unbiased} are for more places of a query than
+those that the model learns.
 After an error the model is as it was.
 }
 

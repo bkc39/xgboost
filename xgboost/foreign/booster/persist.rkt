@@ -5,7 +5,8 @@
 
 (require "../error.rkt"
          "../raw/booster.rkt"
-         (only-in "kept-outputs.rkt" load-config!)
+         (only-in "../structs.rkt" booster-impl-scored)
+         (only-in "kept-outputs.rkt" load-config! loads-config?)
          (only-in "kept-predictions.rkt" replace-model!))
 
 (provide booster-save-model!
@@ -46,8 +47,12 @@
                        (xgb-booster-serialize-to-buffer/raw h capacity buf))))
 
 (define (booster-unserialize-from-bytes! h buf)
-  (xgb-check 'booster-unserialize-from-bytes!
-             (replace-model! h (lambda () (xgb-booster-unserialize-from-buffer/raw h buf)))))
+  (define who 'booster-unserialize-from-bytes!)
+  (define (load b)
+    (xgb-booster-unserialize-from-buffer/raw b buf))
+  (define metrics?
+    (and (positive? (hash-count (booster-impl-scored h))) (loads-config? who load)))
+  (xgb-check who (replace-model! h (lambda () (load h)) #:metrics? metrics?)))
 
 (define (booster-load-json-config! h config #:who [who 'booster-load-json-config!])
   (load-config! who h config))
