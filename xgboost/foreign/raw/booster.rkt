@@ -4,6 +4,8 @@
 ;; The cache argument to `create` is a list of DMatrix handles passed as a
 ;; C array of `void*`; `(_list i _DMatrix)` does the marshalling and feeds
 ;; the length via the auxiliary `_size` argument.
+;; The allocators here run in uninterruptible mode, where a parallel thread cannot enter atomic
+;; mode, as `allocator` does by itself.
 
 (require ffi/unsafe
          ffi/unsafe/alloc
@@ -64,7 +66,7 @@
         (_size = (length cache))
         -> _Booster/null)
   #:c-id xgb_booster_create
-  #:wrap (allocator xgb-booster-free/raw))
+  #:wrap (allocator xgb-booster-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-booster-reset/raw
   (_fun _Booster -> _int)
@@ -73,7 +75,7 @@
 (define-xgb xgb-booster-slice/raw
   (_fun _Booster _int _int _int -> _Booster/null)
   #:c-id xgb_booster_slice
-  #:wrap (allocator xgb-booster-free/raw))
+  #:wrap (allocator xgb-booster-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-booster-boosted-rounds/raw
   (_fun _Booster (out : (_ptr o _int))

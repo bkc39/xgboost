@@ -231,6 +231,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   It notes that right after the native call, in uninterruptible mode: what runs there must not
   call XGBoost, deliver log lines or run a callback. Of a call that failed it keeps both notes,
   the old and the new, unless XGBoost surely refused to rank the data.
+  A parallel thread (`#:pool`) that enters atomic mode in uninterruptible mode never ends. So a
+  native call that allocates there needs `#:merely-uninterruptible? #t` for its `allocator`.
   An update of trees (`process_type=update`) that has begun, or a round of one that failed, is
   not in the configuration or the snapshot of a booster, and a wrong round then ends the
   process. `foreign/booster/tree-updates.rkt` follows it, so each round must go through

@@ -92,6 +92,7 @@
     ("tests/new-objectives-test.rkt" 300)
     ("tests/output-width-test.rkt" 300)
     ("tests/peak-memory-test.rkt" 300)
+    ("tests/parallel-threads-test.rkt" 300)
     ("tests/plot-image-test.rkt" 300)
     ("tests/plot-importance-test.rkt" 300)
     ("tests/plot-load-test.rkt" 300)
