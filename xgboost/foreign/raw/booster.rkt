@@ -4,8 +4,8 @@
 ;; The cache argument to `create` is a list of DMatrix handles passed as a
 ;; C array of `void*`; `(_list i _DMatrix)` does the marshalling and feeds
 ;; the length via the auxiliary `_size` argument.
-;; The allocators here run in uninterruptible mode, where a parallel thread cannot enter atomic
-;; mode, as `allocator` does by itself.
+;; The allocators here run in uninterruptible mode, as those of dmatrix.rkt.  Some calls are in it
+;; already, and a parallel thread cannot enter atomic mode there, as `allocator` does by itself.
 
 (require ffi/unsafe
          ffi/unsafe/alloc

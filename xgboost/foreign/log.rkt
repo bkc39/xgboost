@@ -8,7 +8,8 @@
          (only-in racket/match == match)
          "raw/global.rkt")
 
-(provide deliver-log-lines!
+(provide capture-log-lines!
+         deliver-log-lines!
          set-log-sink!
          xgb-ok
          xgb-buffer-too-small)
@@ -20,6 +21,12 @@
 
 (define (set-log-sink! proc)
   (set! current-sink proc))
+
+;; A parallel thread makes its calls in an OS thread of its own, which has its own
+;; queue.
+(define (capture-log-lines!)
+  (when current-sink
+    (xgb-log-capture-thread/raw)))
 
 (define (not-break? v)
   (not (exn:break? v)))

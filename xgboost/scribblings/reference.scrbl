@@ -1743,11 +1743,12 @@ does the same by itself. To free the space, delete the directory.
 @section{Process Configuration}
 
 @defproc[(xgboost-global-config) string?]{
-Returns XGBoost's process-global configuration as a JSON string.
+Returns XGBoost's process-global configuration as a JSON string. A parallel thread, one with
+@racket[#:pool], has its own.
 }
 
 @defproc[(xgboost-set-global-config! [config string?]) void?]{
-Sets XGBoost's process-global configuration from a JSON string.
+Sets XGBoost's process-global configuration from a JSON string, or in a parallel thread its own.
 }
 
 @defproc[(xgboost-register-log-callback! [callback (or/c #f (-> string? any/c))])
@@ -1773,9 +1774,9 @@ still returns. A thread that the callback starts is not part of this: its calls
 deliver their own lines. So a callback must not wait for a thread whose own
 calls always log: each of those lines starts another such thread, without end.
 
-The queue is process-global: capture assumes one place calls XGBoost at a
-time, and a line logged by another place's call may be delivered with this
-one's.
+A parallel thread, one with @racket[#:pool], gets the lines of its own calls in
+the same way. Capture assumes that one place at a time has a callback: to
+unregister it ends the capture in all of them.
 }
 
 @(close-xgboost-eval ev)

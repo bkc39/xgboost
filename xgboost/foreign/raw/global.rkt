@@ -1,7 +1,7 @@
 #lang racket/base
 
 ;; Raw global XGBoost APIs: version, last-error, build info, global config,
-;; and the shim's log queue.
+;; and the shim's log queues.
 
 (require ffi/unsafe
          "library.rkt")
@@ -13,6 +13,7 @@
          xgb-set-global-config/raw
          xgb-log-capture-begin/raw
          xgb-log-capture-end/raw
+         xgb-log-capture-thread/raw
          xgb-log-drain/raw)
 
 (define-xgb xgb-version/raw
@@ -47,6 +48,10 @@
 (define-xgb xgb-log-capture-begin/raw
   (_fun -> _int)
   #:c-id xgb_log_capture_begin)
+
+(define-xgb xgb-log-capture-thread/raw
+  (_fun -> _int)
+  #:c-id xgb_log_capture_thread)
 
 (define-xgb xgb-log-capture-end/raw
   (_fun -> _int)
