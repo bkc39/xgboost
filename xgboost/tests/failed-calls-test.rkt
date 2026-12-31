@@ -396,22 +396,22 @@
   (test-case "a callback for the log may wait"
     (define body
       `((require (file ,(path->string main-file)))
-        (define times ',times)
+        (define y ',times)
         (define lines 0)
         (define (wait _line) ;; noqa
           (set! lines (add1 lines))
           (sync (thread (lambda () (sleep 0.01)))))
         (xgboost-register-log-callback! wait)
-        (define dm (dmatrix ',rows #:labels times))
+        (define dm (dmatrix ',rows #:labels y))
         (define params
           '((objective . "survival:cox") (tree_method . "exact") (updater . "grow_colmaker,prune")
             (nthread . 1) (max_depth . 2) (verbosity . 2) (eval_metric . "cox-nloglik")
             (eval_metric . "ams@0")))
         (define b (train dm #:rounds 1 #:params params))
         (define (use!)
-          (dmatrix-set-label! dm times)
+          (dmatrix-set-label! dm y)
           (booster-update-one-iter! b 1 dm)
-          (dmatrix-set-label! dm times)
+          (dmatrix-set-label! dm y)
           (void (booster-eval-one-iter b 1 (list (cons "valid" dm)))))
         (use!)
         (set! lines 0)
