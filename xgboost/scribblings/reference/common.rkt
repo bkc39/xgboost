@@ -20,7 +20,7 @@
                     (only-in plot/utils renderer2d?)
                     (only-in polars dataframe? series?)
                     racket/base
-                    racket/contract
+                    racket/contract/base
                     racket/dict
                     (only-in racket/flonum flvector flvector?)
                     (only-in racket/list flatten make-list)
@@ -30,8 +30,7 @@
          (only-in scribble/example examples)
          (only-in "../utils.rkt" close-xgboost-eval make-xgboost-eval))
 
-(provide close-xgboost-eval
-         examples
+(provide (all-from-out scribble/example "../utils.rkt")
          (contract-out [make-reference-eval (-> (-> any/c any))])
          (for-label (all-from-out datasets/core
                                   ffi/vector
@@ -40,7 +39,7 @@
                                   plot/utils
                                   polars
                                   racket/base
-                                  racket/contract
+                                  racket/contract/base
                                   racket/dict
                                   racket/flonum
                                   racket/list
