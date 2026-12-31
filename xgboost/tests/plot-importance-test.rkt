@@ -28,6 +28,7 @@
            (only-in racket/format ~a ~r)
            (only-in racket/list indexes-of make-list)
            (only-in racket/match match-define)
+           (only-in racket/math exact-ceiling)
            (only-in racket/string
                     string-contains?
                     string-join
@@ -38,6 +39,7 @@
            (only-in threading ~>)
            "../main.rkt"
            "../plot.rkt"
+           (only-in "../plot/text.rkt" text-width)
            "drawn.rkt"
            (only-in "estimator-data.rkt" X classes labels numbers)
            (only-in "fixtures.rkt" call-with-temporary-directory)
@@ -158,7 +160,10 @@
         (check-inside (plot-importance model #:width width #:values-format format)))))
 
   (test-case "a long name is shortened, and those that differ in the middle keep that"
-    (define texts (drawn-texts (plot-importance (model-of (cons "short" long) '(1 2 3 4 5)))))
+    ;; The names have two fifths of the picture: room for the shared start and end in any font.
+    (define width (exact-ceiling (* 5/2 (text-width "interaction…normalised"))))
+    (define texts
+      (drawn-texts (plot-importance (model-of (cons "short" long) '(1 2 3 4 5)) #:width width)))
     (check-not-false (member "short" texts))
     (for ([middle (in-list '("_age_" "_bmi_" "_glucose_" "_pressure_"))])
       (check-equal? (length (filter (lambda (text) (string-contains? text middle)) texts)) 1 middle))
