@@ -314,6 +314,10 @@ in sub-collection modules (target ≤ 500 lines/file).
   is therefore needed to build the manual. `tests/guide-test.rkt` checks what a chapter
   says of its results, `tests/changes-test.rkt` the names, calls and errors of its
   "Changes since" chapters, and `tests/docs-tags-test.rkt` that no tag is lost.
+- `xgboost/scribblings/reference/` - the pages of the reference, one for each topic, which
+  `scribblings/reference.scrbl` puts in order. `common.rkt` there has the bindings that all of
+  them link to, and the evaluator of their examples. A page has its own evaluator, so its
+  examples define what they use.
 
 Every new public API or user-visible feature should include an
 example-backed E2E test in the same change set unless that is impractical.

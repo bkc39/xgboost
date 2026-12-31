@@ -31,7 +31,9 @@
       "Sparse_and_columnar_inputs" "Stepping_a_custom_objective_by_hand" "The_CUDA_Build"
       "The___objective-fn_keyword" "The___params_bundle" "Training" "Training_a_ranker"
       "Updating_a_booster_s_parameters" "Version" "Version_and_build_information" "XGBoost"
-      "callbacks" "config" "continuing" "cross-validation" "data" "early-stopping"
+      "callbacks" "changed-errors-0.4" "changed-models-0.4" "changed-packages-0.4"
+      "changed-training-0.4" "changes-since-0.3" "changes-since-0.4" "config" "continuing"
+      "cross-validation" "data" "early-stopping"
       "ex-aft-survival" "ex-booster-attrs" "ex-booster-dumps" "ex-booster-lifecycle"
       "ex-booster-snapshot" "ex-callbacks" "ex-categorical" "ex-classifier" "ex-cross-validation"
       "ex-cuda-classification" "ex-cuda-regression" "ex-custom-objective"
@@ -43,9 +45,12 @@
       "ex-train-classifier" "ex-train-multiclass" "ex-train-regression" "ex-train-with-eval"
       "examples" "getting-started" "gpu-training" "guide-categories" "guide-input"
       "guide-row-values" "inspection" "metric-functions" "objectives" "own-loop" "parameters"
-      "prediction" "ranking" "recipes" "reference" "reference-callbacks" "reference-categories"
-      "reference-cv" "reference-estimators" "reference-estimators-save" "reference-feature-names"
-      "reference-input" "reference-plots" "reference-polars" "training" "tree-picture" "user-guide"))
+      "prediction" "ranking" "recipes" "reference" "reference-boosters" "reference-callbacks"
+      "reference-categories" "reference-cv" "reference-data" "reference-dmatrix"
+      "reference-estimators" "reference-estimators-save" "reference-feature-names"
+      "reference-foreign" "reference-input" "reference-plots" "reference-polars"
+      "reference-prediction" "reference-process" "reference-quantile" "reference-saving"
+      "reference-training" "training" "tree-picture" "user-guide"))
 
   (define terms
     '("dataframe" "dmatrix" "literate program" "query group" "right censored" "snapshot"))

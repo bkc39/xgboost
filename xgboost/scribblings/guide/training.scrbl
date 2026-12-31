@@ -242,7 +242,35 @@ learning rate. @racket[training-checkpoint] saves the model every so many rounds
 ]
 
 A booster brings its parameters along. A file does not have them, so give them again.
-Only the @tt{booster} cannot change: a @racket["gblinear"] model has no trees.
+The @tt{booster} cannot change, as a @racket["gblinear"] model has no trees, nor can the number of
+outputs, such as @tt{num_class}.
+
+@section[#:tag "named-objectives"]{An objective of XGBoost}
+
+XGBoost has many objectives by name, such as @racket["reg:absoluteerror"],
+@racket["count:poisson"] and @racket["survival:aft"]; the @secref["examples"] uses several.
+@racket[train] in the reference has a table of those that give each row several numbers.
+
+@racket["reg:squaredlog1perror"] compares logarithms, of 1 plus the number, so that an error
+counts by its share of the label. The labels must be above -1. By this error, the metric
+@tt{rmsle}, its model is better than that of the squared error:
+
+@examples[#:eval ev #:label #f
+(define (log-error objective)
+  (~> (train dtrain
+             #:rounds 50
+             #:max-depth 3
+             #:eta 0.1
+             #:objective objective
+             #:eval-metric "rmsle"
+             #:evals (list (cons "valid" dvalid))
+             #:verbose-eval #f)
+      booster-eval-history
+      (dict-ref "valid")
+      (dict-ref "rmsle")
+      last))
+(map log-error '("reg:squarederror" "reg:squaredlog1perror"))
+]
 
 @section[#:tag '("objectives"
                  "The___objective-fn_keyword"
@@ -260,9 +288,6 @@ row by its score. For half the squared error these are the error and 1:
 (define own
   (train dtrain #:rounds 50 #:max-depth 3 #:eta 0.1 #:objective-fn squared-error))
 ]
-
-XGBoost has many objectives by name, such as @racket["reg:absoluteerror"],
-@racket["count:poisson"] and @racket["survival:aft"]; the @secref["examples"] uses several.
 
 @section[#:tag "several-targets"]{Several targets}
 
