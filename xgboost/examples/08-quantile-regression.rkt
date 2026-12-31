@@ -10,9 +10,8 @@
 
 @margin-note{Source: @filepath{xgboost/examples/08-quantile-regression.rkt}}
 
-One number does not say how sure a model is. With several quantiles, a prediction is an
-interval. This program predicts the 10th, 50th and 90th percentile of the response of the
-patients of @secref["ex-regressor"]. The list in @tt{quantile_alpha} needs its parentheses:
+With several quantiles, a prediction is an interval. This program predicts the 10th, 50th and
+90th percentile of the response of the patients of @secref["ex-regressor"]:
 
 @chunk[<*>
 (require datasets/core
@@ -34,7 +33,7 @@ patients of @secref["ex-regressor"]. The list in @tt{quantile_alpha} needs its p
            #:rounds 100
            #:max-depth 1
            #:eta 0.05
-           #:params '((quantile_alpha . "(0.1,0.5,0.9)"))))
+           #:params '((quantile_alpha 0.1 0.5 0.9))))
   (predict model (dmatrix-slice patients (every-fourth start))))
 
 (printf "quantiles of the first patient: ~a\n" (first (intervals 0)))]

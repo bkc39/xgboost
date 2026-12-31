@@ -118,6 +118,7 @@
        (check-equal? (ev '(booster-boosted-rounds final))
                      (ev '(length (cdr (first (cv-result-scores scores))))))
        (check-equal? (ev '(map booster-boosted-rounds (list model longer))) '(50 75))
+       (check < (ev '(log-error "reg:squaredlog1perror")) (ev '(log-error "reg:squarederror")))
        (check-equal? (ev '(dmatrix-cols two-targets)) 9)
        (check-equal? (ev '(map (compose1 length booster-dump) (list by-target at-once)))
                      '(100 50))
