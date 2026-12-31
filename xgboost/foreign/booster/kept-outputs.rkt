@@ -15,6 +15,7 @@
          "../raw/booster.rkt"
          "../raw/global.rkt"
          "../structs.rkt"
+         (only-in "coefficients.rkt" has-coefficients?)
          (only-in "kept-predictions.rkt"
                   boosted-rounds
                   change-params!
@@ -166,7 +167,7 @@
   (define mixed? (not (equal? (forest model) (forest changed))))
   (when update?
     (check-resumes who b))
-  (check-changed who model changed (or updates-rest? (rounds? b)))
+  (check-changed who b model changed (or updates-rest? (rounds? b)))
   (when (and updates-rest? mixed?)
     (raise-arguments-error who
                            "the parameters give a round other trees than those to update"
@@ -366,15 +367,18 @@
     [(hash* ['name "reg:normal"]) '(1 . 2)]
     [_ #f]))
 
-(define (check-changed who model changed rounds?)
+(define (check-changed who b model changed rounds?)
   (define new-outputs (outputs changed))
-  (when rounds?
-    (check-outputs who (outputs model) new-outputs)
-    (unless (equal? (booster-name model) (booster-name changed))
-      (raise-arguments-error who
-                             "the rounds of the model are of another kind of booster"
-                             "booster of the model" (booster-name model)
-                             "booster of the parameters" (booster-name changed))))
+  (define same-booster? (equal? (booster-name model) (booster-name changed)))
+  ;; A linear model has coefficients for its outputs once it has predicted.
+  (define linear? (and same-booster? (equal? (booster-name model) "gblinear")))
+  (when (or rounds? (and linear? (has-coefficients? b)))
+    (check-outputs who (outputs model) new-outputs))
+  (when (and rounds? (not same-booster?))
+    (raise-arguments-error who
+                           "the rounds of the model are of another kind of booster"
+                           "booster of the model" (booster-name model)
+                           "booster of the parameters" (booster-name changed)))
   (check-outputs who new-outputs (named-outputs changed new-outputs))
   (check-outputs who
                  new-outputs

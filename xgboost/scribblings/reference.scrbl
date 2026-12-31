@@ -1323,6 +1323,10 @@ Returns one string per tree in @racket[booster]. Pass
 @racket[#:feature-names] and @racket[#:feature-types] together to substitute
 human-readable names into the dump. The names may have any character but NUL; the types
 are those of @racket[dmatrix-set-feature-types!].
+
+A model without rounds gives @racket['()]. A linear model, with the booster @tt{gblinear}, has
+no trees, and gives one string with its coefficients. Without rounds it has none, or zeros once it
+has predicted.
 }
 
 @defproc[(booster-feature-score [booster booster?]
@@ -1337,6 +1341,8 @@ Returns a hash with keys @racket['features], @racket['shape], and
 @racket['scores] describing per-feature importance. Pass
 @racket[#:importance-type] to choose @racket["weight"], @racket["gain"], or
 similar XGBoost importance modes.
+
+The scores of a linear model are its coefficients, and it is an error if it has none yet.
 }
 
 @defproc[(trees->dataframe [model model/c]) dataframe?]{

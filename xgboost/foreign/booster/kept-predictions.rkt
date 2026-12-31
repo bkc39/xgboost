@@ -43,6 +43,7 @@
          forget-scored!
          forget-trained!
          has-model?
+         initialized?
          replace-model!
          rounds?
          train!

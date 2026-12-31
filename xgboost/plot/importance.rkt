@@ -9,6 +9,7 @@
          (only-in racket/math exact-ceiling nan?)
          (only-in "../core/booster.rkt" booster-feature-score)
          (only-in "../core/model-contracts.rkt" model->booster)
+         (only-in "../foreign/booster/coefficients.rkt" no-coefficients?)
          (only-in "image.rkt" bitmap-limit write-image)
          (only-in "text.rkt" four-digits line-height short-names text-width))
 
@@ -18,15 +19,13 @@
 (define (lower? a b)
   (and (not (nan? b)) (or (nan? a) (< a b))))
 
-;; XGBoost has an error for a linear model without rounds.
-(define (no-coefficients? e)
-  (and (exn:fail? e) (regexp-match? #rx"Model is not initialized" (exn-message e))))
-
 ;; -> pairs of a name and a score, the largest last. Equal ones keep the order of the features.
 (define (importances who model importance-type limit)
+  (define b (model->booster model))
   (match-define (hash* ['features names] ['scores scores])
-    (with-handlers ([no-coefficients? (lambda (_) (hash 'features '() 'scores (f32vector)))])
-      (booster-feature-score (model->booster model) #:importance-type importance-type #:who who)))
+    (if (no-coefficients? b)
+        (hash 'features '() 'scores (f32vector))
+        (booster-feature-score b #:importance-type importance-type #:who who)))
   (when (null? names)
     (raise-arguments-error who "no feature has a score"
                            "model" model

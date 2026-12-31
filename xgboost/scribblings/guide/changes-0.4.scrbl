@@ -74,6 +74,8 @@ These calls raise an exception now:
  @item{the metric @tt{ams@"@"} or @racket["cox-nloglik"] with several labels for each row;}
  @item{the metric @tt{ams@"@"}, @racket["cox-nloglik"] or @racket["mphe"] with one label for
        each row and several outputs, as for several quantiles;}
+ @item{another number of outputs, such as another @tt{num_class}, for a model of @tt{gblinear}
+       without rounds that has predicted;}
  @item{gradients that are not one for each row and output, also in the first round;}
  @item{@racket[cv] or @racket[dmatrix-slice] of a DMatrix whose bounds are not one for each
        row;}
@@ -123,8 +125,9 @@ These work now: several labels for each row in @racket[#:labels], in
 @racket[xgb-classifier-fit], such a model in @racket[booster->xgb-classifier-result],
 the keyword @racket[#:multi-strategy] of the fits of estimators, @racket['contribs],
 @racket['interactions] and the gain of @racket[booster-feature-score] for
-@racket["multi_output_tree"], and @racket[#:base-margin] with the booster @racket["dart"] in
-@racket[inplace-predict].
+@racket["multi_output_tree"], @racket[#:base-margin] with the booster @racket["dart"] in
+@racket[inplace-predict], and @racket[booster-dump] for a linear model without rounds, which is
+empty.
 
 @racket[quantile-dmatrix] is new: a DMatrix that needs much less memory for training. It is an
 error to use it with a model that has a split inside one of its bins, where XGBoost would give
