@@ -60,11 +60,13 @@
   (define (write-too-much dir file)
     (define program (build-path dir "draw.rkt"))
     (write-program! program
-                    '(require (only-in pict disk hc-append) xgboost/plot/image)
-                    '(define picture (apply hc-append (for/list ([i (in-range 200)]) (disk 5))))
-                    '(define file (vector-ref (current-command-line-arguments) 0))
+                    '(require (only-in pict disk hc-append)
+                              (only-in racket/list make-list)
+                              xgboost/plot/image)
                     '(with-handlers ([exn:fail? (lambda (_) (exit 7))])
-                       (write-image 'draw picture file)))
+                       (write-image 'draw
+                                    (apply hc-append (make-list 200 (disk 5)))
+                                    (vector-ref (current-command-line-arguments) 0))))
     (define script "trap '' XFSZ; ulimit -f 8; \"$0\" \"$@\"; test $? = 7")
     (check-true (system* "/bin/sh" "-c" script (find-exe) program file)))
 

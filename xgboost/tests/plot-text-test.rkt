@@ -5,9 +5,9 @@
 (module+ test
   (require (only-in pict pict-width text)
            (only-in plot/no-gui plot-font-face plot-font-size)
+           (only-in racket/dict in-dict)
            (only-in racket/draw make-font)
            (only-in racket/format ~s)
-           (only-in racket/dict in-dict)
            (only-in racket/list check-duplicates)
            (only-in racket/string string-contains? string-prefix? string-trim)
            rackunit

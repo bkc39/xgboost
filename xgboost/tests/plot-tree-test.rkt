@@ -68,13 +68,11 @@
     (define (condition-of model)
       (match-define (list text) (texts-with #rx"^flag" (plot-tree model)))
       text)
-    (define (one-flag values labels . params)
-      (apply one-split "flag" values labels params))
-    (define halves '(#f #f #t #t))
-    (check-equal? (condition-of (one-flag halves steps)) "flag is false")
-    (check-equal? (condition-of (one-flag halves steps '(tree_method . "exact"))) "flag is false")
+    (define flag (one-split "flag" '(#f #f #t #t) steps))
+    (define exact (one-split "flag" '(#f #f #t #t) steps '(tree_method . "exact")))
+    (check-equal? (map condition-of (list flag exact)) '("flag is false" "flag is false"))
     (define some-missing (list #t #f #t #f polars-null polars-null))
-    (define only-missing-differ (one-flag some-missing '(10.0 10.0 10.0 10.0 20.0 20.0)))
+    (define only-missing-differ (one-split "flag" some-missing '(10.0 10.0 10.0 10.0 20.0 20.0)))
     (check-equal? (sorted-texts (plot-tree only-missing-differ))
                   (sort '("flag is true or false" "10" "20" "yes" "no, missing") string<?))
     (check-equal? (predict only-missing-differ
@@ -84,7 +82,7 @@
                                        (#"1E-3" . "flag is false")
                                        (#"1E0" . "flag is false")
                                        (#"1.5" . "flag is true or false")))])
-      (check-equal? (condition-of (with-threshold (one-flag halves steps) threshold)) text)))
+      (check-equal? (condition-of (with-threshold flag threshold)) text)))
 
   (test-case "a threshold is not rounded to another whole number"
     (for ([(sizes expected) (in-dict '(((1 2 123456 123457) . "size < 123456")
