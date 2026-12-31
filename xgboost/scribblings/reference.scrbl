@@ -59,6 +59,9 @@ there, as in Python:
 @itemlist[
  @item{A training with the objective @racket["rank:map"] and a query without rows ends
   the process.}
+ @item{Queries and weights are not checked: a weight for each query with
+  @racket["multi:softprob"] ends the process, and so do queries that changed after a ranking
+  metric used the DMatrix.}
  @item{A @racket["gblinear"] booster reads past the end of weights that are one for each
   query, so the model is wrong and differs from run to run.}
  @item{A prediction for a @racket[quantile-dmatrix] is wrong if a split of the model is inside
