@@ -177,14 +177,15 @@
                     metric)))
   ;; "ndcg" does not count them for data that it has ranked.
   (define ranks (findf ranking metrics))
-  (define weights (dmatrix-weight-length dm))
-  (define query-count (max 1 (queries dm)))
-  (when (and ranks (not (memv weights (list 0 query-count))))
-    (refuse s
-            (format "has ~a and ~a, and the metric ~a takes a weight for each query"
-                    (counted weights "weight" "weights")
-                    (counted query-count "query" "queries")
-                    ranks))))
+  (when ranks
+    (define weights (dmatrix-weight-length dm))
+    (define query-count (max 1 (queries dm)))
+    (unless (memv weights (list 0 query-count))
+      (refuse s
+              (format "has ~a and ~a, and the metric ~a takes a weight for each query"
+                      (counted weights "weight" "weights")
+                      (counted query-count "query" "queries")
+                      ranks)))))
 
 ;; This comes right before each scoring: a callback, objective or metric may change the
 ;; labels of a set and the metrics. The labels are counted last, as a callback for the log
