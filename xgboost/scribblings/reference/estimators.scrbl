@@ -1,15 +1,8 @@
 #lang scribble/manual
 
-@(require scribble/example
-          "utils.rkt"
-          (for-label (only-in datasets/core dataset-table?)
-                     (only-in polars dataframe?)
-                     racket/base
-                     racket/contract
-                     "../main.rkt"))
+@(require "common.rkt")
 
-@(define ev (make-xgboost-eval))
-@(ev '(require xgboost))
+@(define ev (make-reference-eval))
 
 @title[#:tag "reference-estimators"]{Estimators}
 
