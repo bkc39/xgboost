@@ -12,7 +12,7 @@
          "../raw/booster.rkt"
          (only-in "../structs.rkt" booster-impl-line-capacity set-booster-impl-line-capacity!)
          (only-in "derived.rkt" change-info!)
-         (only-in "kept-predictions.rkt" follow-margin! use-predictions!))
+         (only-in "kept-predictions.rkt" follow-scores! use-predictions!))
 
 (provide booster-set-attr!
          booster-delete-attr!
@@ -125,14 +125,22 @@
 ;; metrics should appear in the result line.  Returns a string like
 ;;   "[<iter>]\t<name>-<metric>:<value>\t..."
 ;; matching the format XGBoost prints during default training.
-(define (booster-eval-one-iter h iter eval-set #:who [who 'booster-eval-one-iter])
+;; `after!` gets the status of each native call, right after it.
+(define (booster-eval-one-iter h iter eval-set
+                               #:who [who 'booster-eval-one-iter]
+                               #:after [after! void])
   (match-define (list (cons names dmats) ...) eval-set) ;; noqa
   (define (evaluate capacity buf)
+    (define (raw)
+      (define-values (status len)
+        (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf))
+      (after! status)
+      (values status len))
     (for ([dm (in-list dmats)])
-      (follow-margin! who h dm))
+      (follow-scores! who h dm))
     (use-predictions! h
                       dmats
-                      (lambda () (xgb-booster-eval-one-iter/raw h iter dmats names capacity buf))
+                      raw
                       ;; The line does not tell how many values they are.
                       (lambda (_status _len) #f)))
   (define capacity (booster-impl-line-capacity h))

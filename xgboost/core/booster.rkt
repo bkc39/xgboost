@@ -32,9 +32,12 @@
          (prefix-in foreign:
                     (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config))
          (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!))
+         (only-in "../foreign/booster/ruinous-params.rkt" ruinous-params)
          (only-in "../foreign/structs.rkt" set-booster-impl-best-round!))
 
-(provide (struct-out traits)
+(provide (struct-out debiasing)
+         (struct-out ideal)
+         (struct-out traits)
          (struct-out trees)
          booster-num-feature
          booster-boosted-rounds
@@ -54,8 +57,10 @@
          booster-outputs
          booster-traits
          booster-tree-count
+         estimates-first-score?
          gblinear?
          multi-output-trees?
+         params-ideal
          param-key->string
          param-value->string
          params->pairs
@@ -221,31 +226,96 @@
     (~> b (booster-config #:who who) learner))
   (and (equal? device "cpu") (not (equal? kind "gblinear"))))
 
+(define (config-objective config)
+  (~> config learner (hash-ref 'objective) (hash-ref 'name)))
+
 (define (booster-objective b #:who who)
-  (~> b (booster-config #:who who) learner (hash-ref 'objective) (hash-ref 'name)))
+  (config-objective (booster-config b #:who who)))
 
 (define (booster-outputs b #:who who)
   (config-outputs (booster-config b #:who who)))
 
-;; The default metrics that query-limits.rkt may refuse, by objective.
-(define default-metrics
-  (hash "reg:pseudohubererror" "mphe" "survival:cox" "cox-nloglik"))
+;; Whether the first score of a model comes from the gradient of its objective.
+(define (estimates-first-score? b #:who who)
+  (match-define (hash* ['objective (hash* ['name objective])]
+                       ['learner_train_param (hash* ['boost_from_average average])])
+    (~> b (booster-config #:who who) learner))
+  (not (or (equal? average "0") (member objective '("survival:aft" "survival:cox")))))
 
-;; XGBoost adds the default metric to the configuration when it first scores.
+;; What XGBoost names the metric of an objective, but for a number after "@".
+(define default-metrics
+  (hash "binary:hinge" "error"
+        "binary:logistic" "logloss"
+        "binary:logitraw" "logloss"
+        "count:poisson" "poisson-nloglik"
+        "multi:softmax" "mlogloss"
+        "multi:softprob" "mlogloss"
+        "rank:map" "map"
+        "rank:ndcg" "ndcg"
+        "rank:pairwise" "ndcg"
+        "reg:absoluteerror" "mae"
+        "reg:expectileerror" "expectile"
+        "reg:gamma" "gamma-deviance"
+        "reg:logistic" "rmse"
+        "reg:normal" "normal-nloglik"
+        "reg:pseudohubererror" "mphe"
+        "reg:quantileerror" "quantile"
+        "reg:squarederror" "rmse"
+        "reg:squaredlog1perror" "rmsle"
+        "reg:squaredlogerror" "rmsle"
+        "reg:tweedie" "tweedie-nloglik"
+        "survival:aft" "aft-nloglik"
+        "survival:cox" "cox-nloglik"))
+
+;; XGBoost adds the default metric to the configuration when it first scores, and gives it the
+;; ranking parameters of the objective.
 (define (config-metrics config)
   (match-define (hash* ['metrics metrics]
-                       ['objective (hash* ['name objective])]
+                       ['objective (and objective (hash* ['name name]))]
                        ['learner_train_param (hash* ['disable_default_eval_metric disabled])])
     (learner config))
   (define default
-    (and (null? metrics) (equal? disabled "0") (hash-ref default-metrics objective #f)))
-  (if default
-      (list default)
-      (for/list ([metric (in-list metrics)]) (hash-ref metric 'name))))
+    (and (null? metrics) (equal? disabled "0") (hash-ref default-metrics name #f)))
+  (if default (list (hash-set objective 'name default)) metrics))
 
-;; What each round depends on: the number of outputs, the names of the metrics that score
-;; a DMatrix, and a `trees`, or #f for gblinear.
-(struct traits (outputs metrics trees))
+(define (config-ranking config)
+  (hash-ref (hash-ref (learner config) 'objective) 'lambdarank_param #f))
+
+;; The number of places of a query that count, given ranking parameters, or #f for all.
+(define (top-places params)
+  (match params
+    [(hash* ['lambdarank_pair_method "topk"] ['lambdarank_num_pair_per_sample pairs])
+     (if (equal? pairs unset-pairs) 32 (string->number pairs))]
+    [_ #f]))
+
+(define unset-pairs (number->string (sub1 (expt 2 32))))
+
+;; What "ndcg" takes of the best order of a query, given ranking parameters. gain: "1", or "0"
+;; where a label is its own gain. places: the `top-places`.
+(struct ideal (gain places) #:transparent)
+
+(define (params-ideal params)
+  (ideal (hash-ref params 'ndcg_exp_gain) (top-places params)))
+
+(define (ndcg-ideals metrics)
+  (for/list ([metric (in-list metrics)]
+             #:when (regexp-match? #rx"^ndcg" (hash-ref metric 'name)))
+    (~> metric (hash-ref 'lambdarank_param) params-ideal)))
+
+;; What each round depends on: the name of the objective, the number of outputs, the names of
+;; the metrics that score a DMatrix, a `trees`, or #f for gblinear, a `debiasing`, or #f, the
+;; `ruinous-params`, the ranking parameters of the objective, or #f, and the `ndcg-ideals`.
+(struct traits (objective outputs metrics trees debiasing ruinous ranking ideals))
+
+;; With lambdarank_unbiased, an objective learns how much the place of a row in its query
+;; counts. topk: the number of places, or #f if that depends on the queries.
+(struct debiasing (topk))
+
+(define (config-debiasing config)
+  (match (hash-ref (learner config) 'objective)
+    [(hash* ['lambdarank_param (and params (hash* ['lambdarank_unbiased "1"]))])
+     (debiasing (top-places params))]
+    [_ #f]))
 
 ;; The updaters that grow the trees, by name, and what they do with the values.
 (struct trees (updaters max-bin sparse-threshold))
@@ -262,7 +332,15 @@
 (define (booster-traits b #:who who)
   (define (derive)
     (define config (booster-config b #:who who))
-    (traits (config-outputs config) (config-metrics config) (config-trees config)))
+    (define metrics (config-metrics config))
+    (traits (config-objective config)
+            (config-outputs config)
+            (map (lambda (metric) (hash-ref metric 'name)) metrics)
+            (config-trees config)
+            (config-debiasing config)
+            (ruinous-params (learner config))
+            (config-ranking config)
+            (ndcg-ideals metrics)))
   (define (rounds?)
     (positive? (booster-boosted-rounds b #:who who)))
   (foreign:booster-config-derived b derive #:rounds? rounds?))

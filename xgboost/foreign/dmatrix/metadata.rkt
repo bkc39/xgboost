@@ -3,33 +3,43 @@
 ;; DMatrix metadata: setting and getting float / uint / string-feature info
 ;; fields (label, weight, base_margin, group, feature_name, feature_type, …).
 
-(require "../array-interface.rkt"
+(require (only-in ffi/vector u32vector->list u32vector-length)
+         "../array-interface.rkt"
          "../error.rkt"
          "../pointer.rkt"
          "../raw/dmatrix.rkt"
          "../structs.rkt")
 
-(provide dmatrix-set-float-info!
+(provide (struct-out contents)
+         dmatrix-set-float-info!
          dmatrix-set-uint-info!
          dmatrix-set-info-from-interface!
          dmatrix-set-feature-info!
          dmatrix-get-float-info
+         dmatrix-bounds-length
+         dmatrix-contents
+         dmatrix-derived
          dmatrix-float-info-length
          dmatrix-label-length
+         dmatrix-state
+         dmatrix-weight-length
          dmatrix-get-uint-info
          dmatrix-get-feature-info)
 
 ;; Other threads may use `h` at any time.  After the first count one may still find
-;; the old margin, and before the second one may already find the new.  So, too, the
-;; number of labels is forgotten twice.
+;; the old margin, and before the second one may already find the new.  So, too, what
+;; was derived is forgotten twice.
 (define (set-info! who h field raw data)
   (define (note-change!)
     (case field
       [("base_margin")
        (set-dmatrix-impl-margin-changes! h (add1 (dmatrix-impl-margin-changes h)))]
-      [("label") (set-dmatrix-impl-label-length! h (box #f))]
+      [("label" "weight" "group" "qid") (set-dmatrix-impl-derived! h (make-hasheq))]
       [else (void)])
     ((current-pointer-window-hook)))
+  (define state (hash-ref (dmatrix-impl-derived h) 'state #f))
+  (when (and state (member field '("label" "weight" "group" "qid")))
+    (set-state-old! state (read-contents h)))
   (xgb-check who
              (begin
                (note-change!)
@@ -69,16 +79,52 @@
              (with-borrowed h ([(rc len _ptr) (xgb-dmatrix-get-float-info/raw h field)])
                (values rc len))))
 
-;; Kept until the labels are set again.  A change while they are counted leaves the count in
-;; a box that no later call looks into.
+;; What `derive` makes of the labels, weights and queries, kept until one of them is set.  A
+;; change while it runs leaves the result in a table that no later call looks into.
+(define (dmatrix-derived h key derive)
+  (define kept (dmatrix-impl-derived h))
+  (define (derive!)
+    (define derived (derive))
+    (hash-set! kept key derived)
+    derived)
+  (hash-ref kept key derive!))
+
 (define (dmatrix-label-length h)
-  (define kept (dmatrix-impl-label-length h))
-  (cond
-    [(unbox kept)]
-    [else
-     (define len (dmatrix-float-info-length h "label"))
-     (set-box! kept len)
-     len]))
+  (dmatrix-derived h 'labels (lambda () (dmatrix-float-info-length h "label"))))
+
+(define (dmatrix-weight-length h)
+  (dmatrix-derived h 'weights (lambda () (dmatrix-float-info-length h "weight"))))
+
+;; Of the running sums of the queries: 0 without queries.
+(define (dmatrix-bounds-length h)
+  (define (read)
+    (xgb-check 'dmatrix-get-uint-info
+               (with-borrowed h ([(rc len _ptr) (xgb-dmatrix-get-uint-info/raw h "group_ptr")])
+                 (values rc len))))
+  (dmatrix-derived h 'bounds read))
+
+;; The running sums of the queries, of which data without them has one, the labels and the
+;; weights.
+(struct contents (bounds labels weights))
+
+(define (read-contents h)
+  (define bounds (dmatrix-get-uint-info h "group_ptr"))
+  (contents (if (zero? (u32vector-length bounds))
+                (list 0 (dmatrix-rows h))
+                (u32vector->list bounds))
+            (dmatrix-get-float-info h "label")
+            (dmatrix-get-float-info h "weight")))
+
+;; Stands for the contents of a DMatrix until one of them is set, and then has the old ones.
+;; They are read only for a state in use.
+(struct state ([old #:mutable]) #:authentic)
+
+(define (dmatrix-state h)
+  (dmatrix-derived h 'state (lambda () (state #f))))
+
+;; #f if they changed while the state was made.
+(define (dmatrix-contents h s)
+  (if (eq? s (dmatrix-state h)) (read-contents h) (state-old s)))
 
 (define (dmatrix-get-uint-info h field)
   (xgb-check 'dmatrix-get-uint-info

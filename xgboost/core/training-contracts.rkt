@@ -18,7 +18,7 @@
          (only-in racket/match match match-lambda)
          (only-in racket/math infinite? nan?)
          (only-in "../foreign.rkt" booster? dmatrix?)
-         (only-in "booster.rkt" param-key->string params->pairs)
+         (only-in "booster.rkt" param-key->string param-value->string params->pairs)
          (only-in "input-contracts.rkt"
                   agrees
                   data-source
@@ -163,19 +163,41 @@
 (define (too-large? v)
   (and (rational? v) (infinite? (real->double-flonum v))))
 
+(define no-float "the number has no finite float")
+
 (define (number-problem key v)
   (cond
     [(nan? v) "a parameter cannot be NaN"]
-    [(too-large? v) "the number has no finite float"]
+    [(too-large? v) no-float]
     [(rational? v) #f]
     [(and (positive? v) (member key unlimited)) #f]
     [else "this parameter cannot be infinite"]))
 
+;; How XGBoost reads a number in a text; so "nan" in a text of other words is not one.
+(define number-word
+  (pregexp (string-append "^[+-]?(?i:nan(\\(\\w*\\))?|inf(inity)?|(\\d+[.]?\\d*|[.]\\d+)"
+                          "(e[+-]?\\d+)?)$")))
+
+(define (word-problem key word)
+  (match word
+    [(pregexp #px"(?i:nan)") (number-problem key +nan.0)]
+    [(pregexp #px"^-(?i:inf)") (number-problem key -inf.0)]
+    [(pregexp #px"(?i:inf)") (number-problem key +inf.0)]
+    [_ (and (infinite? (string->number word 10 'number-or-false 'decimal-as-inexact)) no-float)]))
+
+(define (text-problem key text)
+  (define words (regexp-match* #px"(?i:nan)\\(\\w*\\)|[^][(),\\s]+" text))
+  (and (andmap (lambda (word) (regexp-match? number-word word)) words)
+       (for/or ([word (in-list words)]) (word-problem key word))))
+
 (define (value-problem key value)
   (match value
     [(? real?) (number-problem key value)]
-    [(? pair? (? param-value?)) (and (ormap too-large? value) "a number has no finite float")]
-    [(? param-value?) #f]
+    [(? pair? (? param-value?))
+     (if (ormap too-large? value)
+         "a number has no finite float"
+         (for/or ([n (in-list value)]) (number-problem key n)))]
+    [(? param-value?) (text-problem key (param-value->string value))]
     [(list (? param-value? only)) (~a (~s value) " is a list; write " (~s only))]
     [_ "expected a string, symbol, keyword, number, boolean or list of two or more numbers"]))
 

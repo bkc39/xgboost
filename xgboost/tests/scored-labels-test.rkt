@@ -195,10 +195,11 @@
                     (booster-boosted-rounds b)
                     (booster-config b))))
 
-  (define (calls-to-count-labels sets)
+  (define (calls-to-count-labels-and-weights sets)
     (native-calls (lambda ()
-                    (for ([set (in-list sets)])
-                      (foreign:dmatrix-get-float-info (cdr set) "label")))))
+                    (for* ([set (in-list sets)]
+                           [field (in-list '("label" "weight"))])
+                      (foreign:dmatrix-get-float-info (cdr set) field)))))
 
   (define (named-sets k n)
     (for/list ([i (in-range n)]) (cons (format "set ~a" i) (data k))))
@@ -214,7 +215,8 @@
       (define (calls-after change!)
         (change!)
         (calls-to-score b sets))
-      (check-equal? first-calls (+ later-calls (calls-to-read b) (calls-to-count-labels sets)))
+      (check-equal? first-calls
+                    (+ later-calls (calls-to-read b) (calls-to-count-labels-and-weights sets)))
       (check-equal? (calls-after (lambda () (booster-update-one-iter! b 2 dtrain))) later-calls)
       (check-equal? (calls-after (lambda () (booster-set-param! b "eta" 0.1))) later-calls)
       (check-equal? (calls-after (lambda () (booster-set-param! b "lambda" 2)))

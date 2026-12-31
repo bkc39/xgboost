@@ -232,8 +232,14 @@
   (test-case "the alphas of reg:expectileerror"
     (check-errors "reg:expectileerror" '() "expectile_alpha")
     (define range "expectile alpha must be in the range [0.0, 1.0]")
-    (for ([alpha (in-list '((0.5 1.5) (-0.5 0.5) 1.5 (0.1 +nan.0) (0.1 +inf.0) (-inf.0 0.1)))])
-      (check-errors "reg:expectileerror" (list (cons 'expectile_alpha alpha)) range))
+    (define infinite "this parameter cannot be infinite")
+    (for ([(alpha pattern) (in-hash (hash '(0.5 1.5) range
+                                          '(-0.5 0.5) range
+                                          1.5 range
+                                          '(0.1 +nan.0) "a parameter cannot be NaN"
+                                          '(0.1 +inf.0) infinite
+                                          '(-inf.0 0.1) infinite))])
+      (check-errors "reg:expectileerror" (list (cons 'expectile_alpha alpha)) pattern))
     (check-errors "reg:expectileerror" '((expectile_alpha . (0.9 0.1)))
                   "expectile alpha must be sorted in ascending order"))
 

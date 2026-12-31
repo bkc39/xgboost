@@ -81,15 +81,27 @@ These calls raise an exception now:
        @racket[booster-dump] with a name that has a NUL;}
  @item{@racket[booster-set-param!] with a value that @racket[#:params] does not take, such as
        a vector or a list of one number;}
- @item{an infinite parameter, such as @racket['(eta . +inf.0)], unless it is @tt{gamma},
-       @tt{lambda}, @tt{alpha} or @tt{min_child_weight};}
+ @item{an infinite parameter, such as @racket['(eta . +inf.0)] or @racket['(eta . "inf")],
+       unless it is @tt{gamma}, @tt{lambda}, @tt{alpha} or @tt{min_child_weight}, and
+       @racket["nan"], as NaN was already;}
+ @item{an infinite @tt{lambda} with @tt{gblinear}, a @tt{base_score} that is not above 0 with
+       @racket["survival:aft"], and @tt{num_trees} for a model without rounds;}
+ @item{a round with a weight for each query and an objective that does not rank. With
+       @racket["multi:softprob"] it ended the process;}
+ @item{a score of @racket["ndcg"] with a weight per row, set after its first score. It ignored
+       them;}
+ @item{a round or a score of a ranking objective or metric, @racket["survival:cox"] or
+       @racket["cox-nloglik"] with a DMatrix whose queries or labels changed after its first use.
+       It ended the process, or went by the old ones. Make a new DMatrix;}
+ @item{a round with @tt{lambdarank_unbiased} and more rows than in the first. It ended the
+       process;}
  @item{@racket[booster-set-param!] with an objective whose parameter is not set yet: give
        both to @racket[train], or set @tt{num_class} first on a new @racket[(booster)];}
  @item{@racket[booster-set-param!], @racket[booster-set-config!] or @racket[#:from] with
        parameters that give a model with rounds another number of outputs, such as another
        @tt{num_class}, or another number of numbers in @tt{quantile_alpha};}
  @item{@racket[booster-set-config!] with the configuration of another objective than the
-       model's;}
+       model's, or with biases of @tt{lambdarank_unbiased} for more places of a query;}
  @item{a @tt{process_type} of @racket["update"] for a model with @tt{dart}'s weights, with
        another number of outputs in its first rounds, or with trees that have fewer features
        than the model;}
@@ -100,6 +112,9 @@ is an error now. An error about a model that cannot be loaded names the function
 
 @racket[dmatrix-base-margin] and @racket[dmatrix-label] return a list for each row if a row
 has several numbers. It was one flat list.
+
+After a new @tt{base_score} or objective, a model predicts and scores a DMatrix that it has seen
+as any other. It kept the old first score.
 
 These work now: several labels for each row in @racket[#:labels], in
 @racket[dmatrix-set-label!] and in the @racket[y] of @racket[xgb-regressor-fit] and
