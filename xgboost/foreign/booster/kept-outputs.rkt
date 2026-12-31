@@ -8,7 +8,7 @@
 
 (require (only-in ffi/unsafe/atomic call-as-uninterruptible)
          (only-in json jsexpr->string string->jsexpr)
-         (only-in racket/dict dict-has-key? in-dict)
+         (only-in racket/dict in-dict)
          (only-in racket/format ~a)
          (only-in racket/match match match-define match-lambda)
          "../error.rkt"
@@ -16,13 +16,23 @@
          "../raw/global.rkt"
          "../structs.rkt"
          (only-in "kept-predictions.rkt"
+                  boosted-rounds
                   change-params!
                   forget-scored!
                   forget-trained!
                   has-model?
                   rounds?)
          (only-in "output-widths.rkt" booster-save-json-config)
-         (only-in "ruinous-params.rkt" needs-margins? ruinous-params))
+         (only-in "ruinous-params.rkt" needs-margins? ruinous-params)
+         (only-in "tree-updates.rkt"
+                  begin-update!
+                  change-update!
+                  change-updater!
+                  changes-trees?
+                  check-resumes
+                  forget-update!
+                  update-waits?
+                  updates?))
 
 (provide load-config!
          loads-config?
@@ -73,6 +83,11 @@
 
 (define (rate? key _value)
   (and (member key '("eta" "learning_rate")) #t))
+
+(define (last-value params name)
+  (for/last ([(key value) (in-dict params)]
+             #:when (equal? key name))
+    value))
 
 (define (all? right? params)
   (for/and ([(key value) (in-dict params)])
@@ -135,12 +150,28 @@
   (wrap-booster (or (and (not all-rounds?) (quietly slice)) (whole)) '()))
 
 ;; `raw` takes a booster and whether to be quiet: the copy has given its warnings.
-(define (change-model! who b raw #:all-rounds? [all-rounds? #f])
+;; update?: whether the process_type is "update" after it, and updater?: whether the updaters
+;; then change trees.
+(define (change-model! who b raw
+                       #:all-rounds? [all-rounds? #f]
+                       #:update? [update? #f]
+                       #:updater? [updater? #f])
   (define copy (copy-to-try who b all-rounds?))
   (define globals (xgb-check who (keep-globals (lambda () (raw copy #f)))))
   (define model (config-of who b))
   (define changed (config-of who copy))
-  (check-changed who model changed (rounds? b))
+  (define updates-rest? (and update? (update-waits? b)))
+  (define rounds (boosted-rounds b))
+  (define starts? (and update? (not (booster-impl-update b)) (> rounds (boosted-rounds copy))))
+  (define mixed? (not (equal? (forest model) (forest changed))))
+  (when update?
+    (check-resumes who b))
+  (check-changed who model changed (or updates-rest? (rounds? b)))
+  (when (and updates-rest? mixed?)
+    (raise-arguments-error who
+                           "the parameters give a round other trees than those to update"
+                           "trees to update" (unquoted-printing-string (forest model))
+                           "trees of the parameters" (unquoted-printing-string (forest changed))))
   (define ruinous (and (not (ruinous-params model)) (ruinous-params changed)))
   (unless (or (not ruinous) (and (needs-margins? ruinous) (booster-impl-margins? b)))
     (apply raise-arguments-error who ruinous))
@@ -151,6 +182,12 @@
       (xgb-set-global-config/raw globals))
     (when (and (eqv? status xgb-ok) (not same-objective?))
       (forget-trained! b))
+    (cond
+      [starts? (begin-update! b rounds updater?)]
+      [(and (eqv? status xgb-ok) (not (equal? (booster-name model) (booster-name changed))))
+       (forget-update! b)]
+      [(booster-impl-update b) (change-update! b update? updater? #:mixed? mixed?)]
+      [else (void)])
     status)
   (define first-score? (not (equal? (first-score model) (first-score changed))))
   (xgb-check who (change-params! b change #:first-score? first-score?)))
@@ -168,17 +205,27 @@
 
 (define (set-params! who b params)
   (check-tree-count who b params)
+  (define process (last-value params "process_type"))
+  (define updater? (changes-trees? (last-value params "updater")))
+  ;; A copy has no trees aside, and would put those that `b` has updated there.
+  (define for-copy
+    (if (booster-impl-update b)
+        (append params (if process '(("process_type" . "default")) '()))
+        params))
   (define (raw booster quiet?)
     (xgb-booster-set-params/raw booster
                                 (params->json (if quiet?
                                                   (append params '(("verbosity" . "0")))
-                                                  params))))
+                                                  for-copy))))
   (cond
     [(or (all? harmless? params) (not (has-model? b)))
      (define other? (not (all? harmless? params)))
      (xgb-check who
                 (change-params! b
-                                (lambda () (raw b #f))
+                                (lambda ()
+                                  (begin0 (raw b #f)
+                                          (unless (null? params)
+                                            (change-updater! b updater?))))
                                 #:outputs? (not (all? rate? params))
                                 #:kind? other?
                                 #:first-score? other?))]
@@ -186,14 +233,17 @@
      (with-handlers ([exn:fail? (lambda (e)
                                   (explain-error who b params)
                                   (raise e))])
-       (change-model! who b raw #:all-rounds? (dict-has-key? params "process_type")))]))
+       (change-model! who b raw
+                      #:all-rounds? process
+                      #:update? (if process (equal? process "update") (updates? b))
+                      #:updater? updater?))]))
 
 ;; XGBoost says of another number of outputs only that `base_score` does not match.
 (define (explain-error who b params)
   (define blank (blank-booster who))
   (define (set-all)
     (xgb-booster-set-params/raw blank (params->json params)))
-  (when (and (rounds? b) (eqv? (quietly set-all) xgb-ok))
+  (when (and (or (rounds? b) (update-waits? b)) (eqv? (quietly set-all) xgb-ok))
     (define model (outputs (config-of who b)))
     (define new (config-of who blank))
     (check-outputs who model (or (objective-outputs new) (named-outputs new model)))))
@@ -239,7 +289,7 @@
      (define biases (and same-version? (or-false learned-biases)))
      (when biases
        (check-biases who b biases))
-     (change-model! who b raw)
+     (change-model! who b raw #:update? (and (not same-version?) (updates? b)))
      ;; Without biases, XGBoost makes room again.
      (when (equal? biases '(0 . 0))
        (set-booster-impl-rooms! b '(#f)))]
@@ -277,6 +327,19 @@
 
 (define (booster-name learner)
   (hash-ref (hash-ref learner 'gradient_booster) 'name))
+
+;; The trees of a round, or #f if it has none.
+(define (forest learner)
+  (match-define (hash* ['learner_train_param (hash* ['multi_strategy strategy])]) learner)
+  (match-define (cons classes targets) (outputs learner))
+  (define n (max classes targets))
+  (match (hash-ref learner 'gradient_booster)
+    [(hash* ['gbtree_model_param (hash* ['num_parallel_tree trees])])
+     (cond
+       [(= n 1) (~a trees " for the output")]
+       [(equal? strategy "multi_output_tree") (~a trees " for all " n " outputs")]
+       [else (~a trees " for each of " n " outputs")])]
+    [_ #f]))
 
 ;; Outputs are a pair, as three classes are not three labels or alphas.
 (define (outputs learner)

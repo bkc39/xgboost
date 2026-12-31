@@ -342,16 +342,19 @@
     (positive? (booster-boosted-rounds b #:who who)))
   (foreign:booster-config-derived b derive #:rounds? rounds?))
 
-;; XGBoost saves a model without its multi_strategy, so the trees are counted: a
-;; round has one for each output, times those of its forest, unless a tree gives
-;; every output.
+;; XGBoost saves a model without its multi_strategy, so the trees are counted: a round has one
+;; for each output, times those of its forest, unless a tree gives every output, or the outputs
+;; were fewer.  Only the trees tell these two apart.
 (define (multi-output-trees? b #:who who)
   (define config (booster-config b #:who who))
   (define booster (gradient-booster config))
   (match (hash-ref booster 'gbtree booster)
     [(hash* ['gbtree_model_param (hash* ['num_trees trees] ['num_parallel_tree forest])])
      (define rounds (booster-boosted-rounds b #:who who))
-     (< (string->number trees) (* rounds (config-outputs config) (string->number forest)))]
+     (and (< (string->number trees)
+             (* rounds (config-outputs config) (string->number forest)))
+          (regexp-match? #rx#"\"size_leaf_vector\":\"([2-9]|1[0-9])"
+                         (foreign:booster-save-model-to-bytes b #:format "json")))]
     [_ #f]))
 
 (define (booster-set-config! b cfg)

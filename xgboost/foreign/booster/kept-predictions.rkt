@@ -32,9 +32,11 @@
          (only-in "output-widths.rkt"
                   booster-save-json-config
                   forget-output-widths!
-                  learn-output-width!))
+                  learn-output-width!)
+         (only-in "tree-updates.rkt" check-round forget-update! round-done!))
 
-(provide change-params!
+(provide boosted-rounds
+         change-params!
          count-version!
          create-booster
          follow-scores!
@@ -168,6 +170,7 @@
   (count-version! b)
   (define known? (known-bins? b dm))
   (define status (raw))
+  (round-done! b (eqv? status xgb-ok))
   (if (and known? (eqv? status xgb-ok))
       (trained-on-known-bins! b dm)
       (forget-bins! b))
@@ -226,6 +229,7 @@
        (if (status-or-size-ok? status)
            (list (train-now) status)
            (list status))]))
+  (check-round who b)
   ;; The last first, as XGBoost has the message of that one only.
   (for ([status (in-list (call-as-uninterruptible train))])
     (xgb-probe who status)))
@@ -251,8 +255,11 @@
 ;; Without rounds a use of another DMatrix may change the number of outputs, and
 ;; there are no trees to drop.  An error here is one in the prediction, too.
 (define (rounds? b)
+  (positive? (boosted-rounds b)))
+
+(define (boosted-rounds b)
   (define-values (status rounds) (xgb-booster-boosted-rounds/raw b))
-  (and (eqv? status xgb-ok) (positive? rounds)))
+  (if (eqv? status xgb-ok) rounds 0))
 
 (define (initialized? b)
   (define-values (status features) (xgb-booster-num-feature/raw b))
@@ -274,6 +281,7 @@
     (forget-bins! b)
     (when (eqv? status xgb-ok)
       (forget-trained! b)
+      (forget-update! b)
       (when metrics?
         (forget-scored! b)))
     status)

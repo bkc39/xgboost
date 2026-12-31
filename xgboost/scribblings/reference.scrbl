@@ -995,6 +995,17 @@ of the next old one and adds them, so train as many rounds as the model had:
          #:from model
          #:rounds rounds
          #:params '((process_type . "update") (updater . "refresh"))))]
+
+XGBoost goes back to the updaters of the @tt{tree_method} with each change of the parameters, so
+name @racket["refresh"] or @racket["prune"] in each. These are errors:
+
+@itemlist[
+ @item{an update of a model with @tt{dart}'s weights, of trees that give several outputs, as
+       with the @tt{multi_strategy} @racket["multi_output_tree"], or of rounds that differ in
+       the number of trees;}
+ @item{until all rounds are updated, another number of outputs, kind of booster or
+       @tt{num_parallel_tree}, or that @tt{multi_strategy};}
+ @item{a round after one that failed, as the model may have lost trees. Load it again.}]
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]

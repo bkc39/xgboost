@@ -103,8 +103,10 @@ These calls raise an exception now:
  @item{@racket[booster-set-config!] with the configuration of another objective than the
        model's, or with biases of @tt{lambdarank_unbiased} for more places of a query;}
  @item{a @tt{process_type} of @racket["update"] for a model with @tt{dart}'s weights, with
-       another number of outputs in its first rounds, or with trees that have fewer features
-       than the model;}
+       another number of outputs in its first rounds, or with trees that give several outputs or
+       have fewer features than the model;}
+ @item{while such an update runs, another number of outputs, kind of booster or
+       @tt{num_parallel_tree}, and a round after one that failed. They ended the process;}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
 A model that is cut off, or whose sizes or node numbers are wrong, could end the process, and

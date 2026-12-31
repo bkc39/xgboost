@@ -37,7 +37,8 @@
 ;;             nothing.  `bins` is the table of booster/bins.rkt.  `scored` and
 ;;             `trained-on` and `rooms`, two lists, are for core/kept-rankings.rkt, and
 ;;             `checked` for core/query-limits.rkt.  `margins?` tells whether the data to train
-;;             on had base margins, which take the place of the base score.
+;;             on had base margins, which take the place of the base score.  `update` is
+;;             for booster/tree-updates.rkt.
 ;;
 ;; The auto-generated struct predicate matches any wrapper, alive or not.
 ;; The exported `dmatrix?` / `booster?` predicates additionally require the
@@ -138,7 +139,8 @@
                              [trained-on #:mutable]
                              [rooms #:mutable]
                              [checked #:mutable]
-                             [margins? #:mutable])
+                             [margins? #:mutable]
+                             [update #:mutable])
   #:reflection-name 'booster
   #:property prop:cpointer 0
   #:property prop:custom-write
@@ -153,7 +155,7 @@
 
 (define (wrap-booster h cache)
   (booster-impl h cache '() 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 0 (box #f) (box #f)
-                (make-weak-hasheq) (make-weak-hasheq) '() '(#f) #f #f))
+                (make-weak-hasheq) (make-weak-hasheq) '() '(#f) #f #f #f))
 
 ;; What a ranking objective has kept: the DMatrix that it ranked, the state of its data, and
 ;; the parameters of the objective then.  XGBoost knows the DMatrix by its address, which
