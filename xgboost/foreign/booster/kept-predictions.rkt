@@ -29,6 +29,7 @@
          "../structs.rkt"
          (only-in "bins.rkt" forget-bins! known-bins? trained-on-known-bins!)
          (only-in "derived.rkt" change-config! change-info!)
+         (only-in "learning-rate.rkt" forget-rate! learn-rate! restore-rate!)
          (only-in "output-widths.rkt"
                   booster-save-json-config
                   forget-output-widths!
@@ -40,10 +41,12 @@
          count-version!
          create-booster
          follow-scores!
+         forget-predictions!
          forget-scored!
          forget-trained!
          has-model?
          initialized?
+         prepare-round!
          replace-model!
          rounds?
          train!
@@ -53,8 +56,10 @@
 (define max-kept 64)
 
 ;; `margin-changes` is of the DMatrix, and `first-scores` of the booster, when the kept
-;; predictions last followed them.  `first-scores` is #f before the first use, which leaves
-;; the first predictions, and `complete` unless they are of all the rounds.
+;; predictions last followed them.  An update of trees, which starts from the first score
+;; again, counts as a new one: its rounds would else pass for those before it.  `first-scores`
+;; is #f before the first use, which leaves the first predictions, and `complete` unless they
+;; are of all the rounds.
 (struct entry (handle thread
                       [margin-changes #:mutable]
                       [first-scores #:mutable]
@@ -166,13 +171,22 @@
   (when (behind? b dm)
     (xgb-check who (use-predictions! b (list dm) raw))))
 
+;; What each round needs before `train!`, which must not deliver log lines.
+(define (prepare-round! who b)
+  (check-round who b)
+  (learn-rate! who b))
+
 ;; The status of a round.  Even one that failed may have changed the predictions.
 (define (train! b dm raw)
   (count-version! b)
   (define known? (known-bins? b dm))
   (define status (raw))
-  (round-done! b (eqv? status xgb-ok))
-  (if (and known? (eqv? status xgb-ok))
+  (define ok? (eqv? status xgb-ok))
+  (round-done! b ok?)
+  (unless ok?
+    (restore-rate! b)
+    (forget-predictions! b))
+  (if (and known? ok?)
       (trained-on-known-bins! b dm)
       (forget-bins! b))
   status)
@@ -230,7 +244,7 @@
        (if (status-or-size-ok? status)
            (list (train-now) status)
            (list status))]))
-  (check-round who b)
+  (prepare-round! who b)
   ;; The last first, as XGBoost has the message of that one only.
   (for ([status (in-list (call-as-uninterruptible train))])
     (xgb-probe who status)))
@@ -277,6 +291,7 @@
   (define (replace)
     (count-version! b)
     (forget-output-widths! b)
+    (forget-rate! b)
     (set-booster-impl-checked! b #f)
     (define status (change-info! b (lambda () (change-config! b raw))))
     (forget-bins! b)
@@ -288,6 +303,9 @@
     status)
   (call-as-uninterruptible replace))
 
+(define (forget-predictions! b)
+  (set-booster-impl-first-scores! b (add1 (booster-impl-first-scores b))))
+
 (define (forget-scored! b)
   (set-booster-impl-scored! b (make-weak-hasheq)))
 
@@ -295,7 +313,8 @@
   (set-booster-impl-trained-on! b '())
   (set-booster-impl-rooms! b '(#f)))
 
-;; kind?: whether a booster without rounds may become one of gblinear, which takes no bins.
+;; kind?: whether a booster without rounds may become one of gblinear, which takes no bins, or
+;; one with another number of trees in a round.
 ;; first-score?: whether the base score, or what an objective makes of it, may be another.
 (define (change-params! b raw
                         #:outputs? [outputs? #t]
@@ -303,8 +322,9 @@
                         #:first-score? [first-score? #t])
   (define (change)
     (set-booster-impl-params! b (add1 (booster-impl-params b)))
+    (forget-rate! b #:trees? kind?)
     (when first-score?
-      (set-booster-impl-first-scores! b (add1 (booster-impl-first-scores b))))
+      (forget-predictions! b))
     (begin0 (cond
               [outputs?
                (forget-output-widths! b)

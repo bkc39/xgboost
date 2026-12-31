@@ -117,8 +117,13 @@ is an error now. An error about a model that cannot be loaded names the function
 @racket[dmatrix-base-margin] and @racket[dmatrix-label] return a list for each row if a row
 has several numbers. It was one flat list.
 
+In a parallel thread, one with @racket[#:pool], a DMatrix that cannot be made has its own error
+message, and the log callback gets the lines. After a round of a forest that failed, the model
+keeps its @tt{learning_rate}. It was divided by the trees of a round.
+
 After a new @tt{base_score} or objective, a model predicts and scores a DMatrix that it has seen
-as any other. It kept the old first score.
+as any other, and so it does while its trees are updated. It kept the old first score, or the
+predictions of the old trees.
 
 These work now: several labels for each row in @racket[#:labels], in
 @racket[dmatrix-set-label!] and in the @racket[y] of @racket[xgb-regressor-fit] and

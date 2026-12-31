@@ -261,6 +261,126 @@
     (check-equal? (predict reloaded X)
                   (predict (train others #:rounds 3 #:from model #:params refresh) X)))
 
+  ;; The predictions and the score of `b` for `data`, which it has used, are those of its copy.
+  (define (check-as-copy b data)
+    (define copy (reread b))
+    (define unused (dmatrix X #:labels (dmatrix-label data)))
+    (check-equal? (predict b data) (predict copy unused))
+    (check-equal? (booster-eval-one-iter b 0 (list (cons "used" data)))
+                  (booster-eval-one-iter copy 0 (list (cons "used" unused)))))
+
+  ;; XGBoost tells what it keeps by the number of rounds, which is the old one after the third.
+  (test-case "in an update, a matrix used before it has the predictions of the trees"
+    (define updates
+      (list refresh
+            '((process_type . "update") (updater . "prune") (gamma . 1e20))
+            '((process_type . "update") (updater . "refresh,prune") (gamma . 3.0))))
+    (for* ([entry (in-list kinds)]
+           [update (in-list updates)]
+           [custom? (in-list '(#f #t))]
+           [first-check (in-list '(0 2 3))])
+      (match-define (list* kind data params) entry)
+      (with-check-info (['kind kind] ['update update] ['custom? custom?] ['from first-check])
+        (define used (dmatrix X #:labels (dmatrix-label data)))
+        (define others (other-labels data))
+        (define b (apply fit used params))
+        (define gradient
+          (for*/list ([y (in-list numbers)] [output (in-range (if (eq? data two) 2 1))])
+            (- y output)))
+        (predict b others)
+        (check-as-copy b used)
+        (booster-set-params! b update)
+        (define later
+          (append refresh '((process_type . "default") (updater . "grow_quantile_histmaker"))))
+        (for ([round (in-range 5)])
+          (when (= round 3)
+            (booster-set-params! b later))
+          (if (and custom? (not (eq? data three)))
+              (booster-train-one-iter! b round others gradient (map (lambda (_) 1.0) gradient))
+              (booster-update-one-iter! b round others))
+          (when (>= round first-check)
+            (check-as-copy b used)
+            (check-as-copy b others))))))
+
+  (test-case "a round after an update has the gradients of the updated trees"
+    (define others (other-labels one))
+    (define used (dmatrix X #:labels numbers))
+    (define b (fit used))
+    (predict b used)
+    (booster-set-params! b refresh)
+    (go-on! b others 0)
+    (define copy (reread b))
+    (define new-trees
+      '((process_type . "default") (updater . "grow_quantile_histmaker") (max_depth . 2)))
+    (for ([(booster data) (in-parallel (list b copy)
+                                       (list used (dmatrix X #:labels numbers)))])
+      (booster-set-params! booster new-trees)
+      (booster-update-one-iter! booster 3 data))
+    (for ([x (in-list (predict b X))] [y (in-list (predict copy X))])
+      (check-= x y 1e-4)))
+
+  (test-case "a parameter that XGBoost refuses leaves an update as it was"
+    (define model (fit one))
+    (define others (other-labels one))
+    (define refreshed (predict (train others #:rounds 3 #:from model #:params refresh) X))
+    (define (refuse! b)
+      (for ([param (in-list '((process_type . "other") (multi_strategy . "other")))])
+        (check-exn #rx"^booster-set-param!: "
+                   (lambda () (booster-set-param! b (car param) (cdr param))))))
+    (for ([rounds (in-range 3)])
+      (define b (begun model others rounds))
+      (refuse! b)
+      (go-on! b others rounds)
+      (check-equal? (predict b X) refreshed))
+    (define failed (begun model others 1))
+    (booster-set-params! failed monotone)
+    (check-exn #rx"Monotonic constraint" (lambda () (booster-update-one-iter! failed 1 others)))
+    (refuse! failed)
+    (booster-set-params! failed refresh)
+    (refused read booster-update-one-iter! ("a round that updates trees failed before")
+             (booster-update-one-iter! failed 1 others)))
+
+  (test-case "another kind of booster has no part in an update that failed"
+    (define others (other-labels one))
+    (define b (begun (fit one) others 0))
+    (booster-set-params! b monotone)
+    (check-exn #rx"Monotonic constraint" (lambda () (booster-update-one-iter! b 0 others)))
+    (booster-set-params! b '((process_type . "default")
+                             (monotone_constraints . "(0)")
+                             (updater . "coord_descent")
+                             (booster . "gblinear")))
+    (booster-update-one-iter! b 0 others)
+    (check-equal? (booster-boosted-rounds b) 1))
+
+  (test-case "a number of trees that no round had does not end an update"
+    (define others (other-labels one))
+    (define model (fit one))
+    (define b (begun model others 0))
+    (booster-set-params! b '((process_type . "default") (num_parallel_tree . 2)))
+    (refused read booster-set-params!
+             ("the parameters give a round other trees than those to update" "1 for" "2 for")
+             (booster-set-params! b refresh))
+    (booster-set-param! b 'num_parallel_tree 1)
+    (booster-set-params! b refresh)
+    (go-on! b others 0)
+    (check-equal? (predict b X) (predict (train others #:rounds 3 #:from model #:params refresh) X)))
+
+  (test-case "the configuration of another version of XGBoost leaves an update as it was"
+    (define others (other-labels one))
+    (define model (fit one))
+    (define b (begun model others 1))
+    (define config
+      (regexp-replace #rx"\"version\":\\[[0-9,]*\\]" (booster-config b) "\"version\":[1,0,0]"))
+    (check-not-equal? config (booster-config b))
+    (booster-set-config! b config)
+    (go-on! b others 1)
+    (check-equal? (predict b X) (predict (train others #:rounds 3 #:from model #:params refresh) X))
+    (define waits (begun model others 1))
+    (booster-set-params! waits '((eta . 0.1)))
+    (booster-set-config! waits config)
+    (refused read booster-update-one-iter! ("an update of trees needs the updater refresh or prune")
+             (booster-update-one-iter! waits 1 others)))
+
   (test-case "a round of an update counts if the log callback raises after it"
     (define others (other-labels one))
     (define model (fit one))

@@ -6,19 +6,20 @@
 ;; An update of the trees needs a copy with all of them: whether it is refused depends on each,
 ;; and the native code gives a booster that it refuses its trees back, but not its predictions.
 
-(require (only-in ffi/unsafe/atomic call-as-uninterruptible)
-         (only-in json jsexpr->string string->jsexpr)
+(require (only-in json jsexpr->string string->jsexpr)
          (only-in racket/dict in-dict)
          (only-in racket/format ~a)
          (only-in racket/match match match-define match-lambda)
          "../error.rkt"
          "../raw/booster.rkt"
-         "../raw/global.rkt"
+         (only-in "../raw/global.rkt" xgb-set-global-config/raw)
          "../structs.rkt"
          (only-in "coefficients.rkt" has-coefficients?)
+         (only-in "global-config.rkt" keep-globals quietly)
          (only-in "kept-predictions.rkt"
                   boosted-rounds
                   change-params!
+                  forget-predictions!
                   forget-scored!
                   forget-trained!
                   has-model?
@@ -31,8 +32,10 @@
                   change-updater!
                   changes-trees?
                   check-resumes
+                  forest-to-update
                   forget-update!
                   update-waits?
+                  updater-changes-trees?
                   updates?))
 
 (provide load-config!
@@ -105,32 +108,6 @@
 (define (config-of who b)
   (read-learner (booster-save-json-config b #:who who)))
 
-;; The global configuration is of the OS thread, so other Racket threads share it.
-(define (global-config)
-  (define-values (_status size) (xgb-get-global-config/raw 0 #""))
-  (define config (make-bytes size))
-  (xgb-get-global-config/raw size config)
-  (bytes->string/utf-8 config))
-
-;; What `raw` returns, and the global configuration that it leaves if that is another one.
-(define (keep-globals raw)
-  (define before (global-config))
-  (define after #f)
-  (define (run)
-    (begin0 (raw)
-            (set! after (global-config))))
-  (define (keep)
-    (dynamic-wind void run (lambda () (xgb-set-global-config/raw before))))
-  (define result (call-as-uninterruptible keep))
-  (values result (and (not (equal? before after)) after)))
-
-(define (quietly raw)
-  (define (raw/quiet)
-    (xgb-set-global-config/raw "{\"verbosity\":0}")
-    (raw))
-  (define-values (result _globals) (keep-globals raw/quiet))
-  result)
-
 (define (blank-booster who)
   (wrap-booster (xgb-handle who (xgb-booster-create/raw '())) '()))
 
@@ -161,17 +138,16 @@
   (define globals (xgb-check who (keep-globals (lambda () (raw copy #f)))))
   (define model (config-of who b))
   (define changed (config-of who copy))
-  (define updates-rest? (and update? (update-waits? b)))
+  (define to-update (and update? (forest-to-update b)))
   (define rounds (boosted-rounds b))
   (define starts? (and update? (not (booster-impl-update b)) (> rounds (boosted-rounds copy))))
-  (define mixed? (not (equal? (forest model) (forest changed))))
   (when update?
     (check-resumes who b))
-  (check-changed who b model changed (or updates-rest? (rounds? b)))
-  (when (and updates-rest? mixed?)
+  (check-changed who b model changed (or to-update (rounds? b)))
+  (when (and to-update (not (equal? to-update (forest changed))))
     (raise-arguments-error who
                            "the parameters give a round other trees than those to update"
-                           "trees to update" (unquoted-printing-string (forest model))
+                           "trees to update" (unquoted-printing-string to-update)
                            "trees of the parameters" (unquoted-printing-string (forest changed))))
   (define ruinous (and (not (ruinous-params model)) (ruinous-params changed)))
   (unless (or (not ruinous) (and (needs-margins? ruinous) (booster-impl-margins? b)))
@@ -179,17 +155,21 @@
   (define same-objective? (equal? (objective-name model) (objective-name changed)))
   (define (change)
     (define status (quietly (lambda () (raw b #t))))
+    (when (eqv? status xgb-ok)
+      (follow))
+    status)
+  (define (follow)
     (when globals
       (xgb-set-global-config/raw globals))
-    (when (and (eqv? status xgb-ok) (not same-objective?))
+    (unless same-objective?
       (forget-trained! b))
     (cond
-      [starts? (begin-update! b rounds updater?)]
-      [(and (eqv? status xgb-ok) (not (equal? (booster-name model) (booster-name changed))))
-       (forget-update! b)]
-      [(booster-impl-update b) (change-update! b update? updater? #:mixed? mixed?)]
-      [else (void)])
-    status)
+      [starts?
+       (begin-update! b rounds (forest changed) updater?)
+       (forget-predictions! b)]
+      [(not (equal? (booster-name model) (booster-name changed))) (forget-update! b)]
+      [(booster-impl-update b) (change-update! b (forest changed) update? updater?)]
+      [else (void)]))
   (define first-score? (not (equal? (first-score model) (first-score changed))))
   (xgb-check who (change-params! b change #:first-score? first-score?)))
 
@@ -211,7 +191,7 @@
   ;; A copy has no trees aside, and would put those that `b` has updated there.
   (define for-copy
     (if (booster-impl-update b)
-        (append params (if process '(("process_type" . "default")) '()))
+        (append params (if (equal? process "update") '(("process_type" . "default")) '()))
         params))
   (define (raw booster quiet?)
     (xgb-booster-set-params/raw booster
@@ -224,9 +204,10 @@
      (xgb-check who
                 (change-params! b
                                 (lambda ()
-                                  (begin0 (raw b #f)
-                                          (unless (null? params)
-                                            (change-updater! b updater?))))
+                                  (define status (raw b #f))
+                                  (unless (or (null? params) (not (eqv? status xgb-ok)))
+                                    (change-updater! b updater?))
+                                  status)
                                 #:outputs? (not (all? rate? params))
                                 #:kind? other?
                                 #:first-score? other?))]
@@ -290,7 +271,9 @@
      (define biases (and same-version? (or-false learned-biases)))
      (when biases
        (check-biases who b biases))
-     (change-model! who b raw #:update? (and (not same-version?) (updates? b)))
+     (change-model! who b raw
+                    #:update? (and (not same-version?) (updates? b))
+                    #:updater? (and (not same-version?) (updater-changes-trees? b)))
      ;; Without biases, XGBoost makes room again.
      (when (equal? biases '(0 . 0))
        (set-booster-impl-rooms! b '(#f)))]

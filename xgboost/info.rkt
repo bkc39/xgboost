@@ -84,6 +84,7 @@
     ("tests/kept-rankings-test.rkt" 300)
     ("tests/keyword-test.rkt" 300)
     ("tests/label-rows-test.rkt" 300)
+    ("tests/learning-rate-test.rkt" 300)
     ("tests/linear-model-test.rkt" 300)
     ("tests/many-matrices-test.rkt" 300)
     ("tests/metric-fn-test.rkt" 300)

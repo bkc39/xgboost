@@ -12,11 +12,11 @@
                   count-version!
                   create-booster
                   follow-scores!
+                  prepare-round!
                   replace-model!
                   train!
                   train-with-gradients!
-                  use-predictions!)
-         (only-in "tree-updates.rkt" check-round))
+                  use-predictions!))
 
 (provide booster-create
          booster-reset!
@@ -71,7 +71,7 @@
     (after! status)
     status)
   (follow-scores! who h dtrain)
-  (check-round who h)
+  (prepare-round! who h)
   (xgb-check who (use-predictions! h (list dtrain) raw)))
 
 (define (booster-train-one-iter! h iter dtrain grad hess #:who [who 'booster-train-one-iter!])

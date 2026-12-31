@@ -12,8 +12,12 @@
            "../foreign.rkt"
            (submod "../foreign.rkt" unsafe)
            (only-in "../foreign/array-interface.rkt" f32-array-interface with-array-interfaces)
+           (only-in "../foreign/booster/kept-predictions.rkt" train!)
            (only-in "../foreign/pointer.rkt" current-pointer-window-hook)
-           (only-in "../foreign/raw.rkt" xgb-booster-train-one-iter/raw)
+           (only-in "../foreign/raw.rkt"
+                    xgb-booster-refresh-predictions/raw
+                    xgb-booster-set-params/raw
+                    xgb-booster-train-one-iter/raw)
            "used-matrices.rkt")
 
   (test-case "every use after a change of the margin starts from the new one"
@@ -91,6 +95,25 @@
     (booster-reset! b)
     (booster-reset! slice)
     (check-both (margin 1 #:seed 2)))
+
+  ;; A round may fail after it has changed the kept predictions, as when memory runs out.
+  (test-case "a round that fails does not leave predictions behind"
+    (define-values (b dm) (train-kind '(("base_score" . "0.5"))))
+    (define other (matrix '()))
+    (define before (prediction b dm))
+    (prediction b other)
+    (define (set-first-score! score)
+      (define params (format "{\"params\":[[\"base_score\",\"~a\"]]}" score))
+      (check-equal? (xgb-booster-set-params/raw b params) 0))
+    (define (spoil!)
+      (set-first-score! 7)
+      (for ([used (in-list (list dm other))])
+        (check-equal? (xgb-booster-refresh-predictions/raw b used) 0))
+      (set-first-score! 0.5)
+      1)
+    (check-equal? (train! b dm spoil!) 1)
+    (check-equal? (prediction b dm) before)
+    (check-equal? (evaluation b other) (evaluation b (matrix '()))))
 
   (test-case "every setter of the margin counts"
     (define-values (b dm) (train-kind '()))

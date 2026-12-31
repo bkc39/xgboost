@@ -138,6 +138,7 @@
                              [first-scores #:mutable]
                              [derived #:mutable]
                              [config-derived #:mutable]
+                             [rate #:mutable]
                              [bins #:mutable]
                              [scored #:mutable]
                              [trained-on #:mutable]
@@ -159,7 +160,7 @@
 
 (define (wrap-booster h cache)
   (booster-impl h cache '() 0 #f 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 0 (box #f)
-                (box #f) (make-weak-hasheq) (make-weak-hasheq) '() '(#f) #f #f #f))
+                (box #f) (box #f) (make-weak-hasheq) (make-weak-hasheq) '() '(#f) #f #f #f))
 
 ;; What a ranking objective has kept: the DMatrix that it ranked, the state of its data, and
 ;; the parameters of the objective then.  XGBoost knows the DMatrix by its address, which

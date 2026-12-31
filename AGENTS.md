@@ -8,7 +8,7 @@ This repository provides Racket bindings for XGBoost. The Racket package is now 
 - `(require xgboost/foreign)` is the contracted low-level wrapper layer. Returns `dmatrix` / `booster` wrapper structs over cpointers tagged `_DMatrix` / `_Booster`. The raw layer wires `(allocator … (deallocator))` so handles are still GC-reclaimed; the safe surface no longer exports explicit-free helpers.
 - `(require (submod xgboost/foreign unsafe))` exposes `dmatrix-free!` and `booster-free!` for callers that need deterministic release (long-lived processes, very large in-flight matrices, migration from legacy explicit-free code). Both are idempotent: a second call hits the cpointer tag guard and raises `exn:fail:contract` instead of double-freeing.
 - `(require xgboost/foreign/raw)` is the direct C FFI layer.
-- Every native call in the safe layer returns through `xgb-check` / `xgb-probe` / `xgb-handle` (`foreign/error.rkt`), which checks the status and delivers queued log lines; the GC finalizer path (the `*-free/raw` deallocators) is the only call outside them.
+- Every native call in the safe layer returns through `xgb-check` / `xgb-probe` / `xgb-handle` (`foreign/error.rkt`), which checks the status and delivers the log lines that the calling OS thread has queued; the GC finalizer path (the `*-free/raw` deallocators) is the only call outside them.
 
 The native bridge is a C++ shared library, `libxgbcompat`, built with CMake and linked against `pkgs.xgboost`.
 
@@ -233,10 +233,18 @@ in sub-collection modules (target ≤ 500 lines/file).
   the old and the new, unless XGBoost surely refused to rank the data.
   A parallel thread (`#:pool`) that enters atomic mode in uninterruptible mode never ends. So a
   native call that allocates there needs `#:merely-uninterruptible? #t` for its `allocator`.
+  Outside it, atomic mode moves the call of a parallel thread to the main OS thread, and
+  XGBoost keeps its last error, log callback and global configuration for each OS thread: so
+  every `allocator` of `foreign/raw` has that keyword.
   An update of trees (`process_type=update`) that has begun, or a round of one that failed, is
   not in the configuration or the snapshot of a booster, and a wrong round then ends the
   process. `foreign/booster/tree-updates.rkt` follows it, so each round must go through
-  `train!`, after `check-round`.
+  `train!`, after `prepare-round!`. A native call that changes the trees without a new count of
+  rounds, or that starts an update, must call `forget-predictions!`: XGBoost tells the
+  predictions that it keeps by that count alone. What our records say of a change of the
+  parameters is stored only once the native call has returned 0.
+  XGBoost leaves the learning rate of a forest divided after a round that failed;
+  `foreign/booster/learning-rate.rkt` puts it right.
   `check-queries` skips a round whose data and parameters are those that it last checked, so
   what replaces a model or changes a parameter must go through `replace-model!` or
   `change-params!`.
@@ -261,7 +269,7 @@ in sub-collection modules (target ≤ 500 lines/file).
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,
   `pointer`, `structs`, `global`, `array-interface`, `dmatrix/{create,metadata,ops}`,
-  `booster/{core,bins,coefficients,kept-predictions,kept-outputs,tree-updates,ruinous-params,output-widths,derived,predict,persist,inspect,slice-contract}`.
+  `booster/{core,bins,coefficients,kept-predictions,kept-outputs,tree-updates,learning-rate,global-config,ruinous-params,output-widths,derived,predict,persist,inspect,slice-contract}`.
 - `xgboost/foreign/raw.rkt` - facade for the direct C FFI layer; re-exports
   `foreign/raw/{library,global,dmatrix,booster,os-thread}.rkt` (`define-ffi-definer`
   bindings). A buffer of one block goes to the shim as the vector itself, never
