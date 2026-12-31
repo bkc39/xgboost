@@ -35,7 +35,7 @@
                   set-booster-impl-trained-on!
                   set-dmatrix-impl-risk-order!
                   trained-on)
-         (only-in "booster.rkt" debiasing-topk traits)
+         (only-in "booster.rkt" debiasing-topk ideal-gain ideal-places params-ideal traits)
          (only-in "input.rkt" refuse))
 
 (provide check-kept-gradients
@@ -63,22 +63,31 @@
 (define (degree? label)
   (and (<= 0 label) (< label 32) (<= (- label (floor label)) tolerance)))
 
-;; gains: the `traits-gains` of the metrics of that kind, or that of the objective. With "1" a
-;; label counts as the whole number below it.
-(define (takes-labels? kind gains labels)
+;; ideals: the `traits-ideals` of the metrics of that kind, or that of the objective. With the
+;; gain "1" a label counts as the whole number below it.
+(define (takes-labels? kind ideals labels)
   (case kind
     [("map" "pre") (andmap binary? labels)]
-    [("ndcg") (or (not (member "1" gains)) (andmap degree? labels))]
+    [("ndcg") (or (not (member "1" (map ideal-gain ideals))) (andmap degree? labels))]
     [else #t]))
 
-(define (degrees gains labels)
-  (if (member "0" gains) labels (map truncate labels)))
+(define (degrees ideals labels)
+  (if (member "0" (map ideal-gain ideals)) labels (map truncate labels)))
 
-(define (sorted-queries bounds labels)
-  (for/fold ([sorted '()] [rest labels] #:result sorted)
+;; The most places of a query that one of them takes.
+(define (most-places ideals)
+  (for/fold ([most 0]) ([ideal (in-list ideals)])
+    (max most (or (ideal-places ideal) +inf.0))))
+
+;; The labels of the first `places` of each query, in the best order.
+(define (best-labels bounds labels places)
+  (for/fold ([best '()] [rest labels] #:result best)
             ([start (in-list bounds)] [end (in-list (cdr bounds))])
     (define-values (query others) (split-at rest (- end start)))
-    (values (cons (sort query >) sorted) others)))
+    (define top
+      (for/list ([label (in-list (sort query >))] [_ (in-range places)])
+        label))
+    (values (cons top best) others)))
 
 (define (mean-weight weights)
   (if (null? weights) 1.0 (/ (apply + weights) (length weights))))
@@ -98,15 +107,15 @@
   (bytes=? (float-bytes a) (float-bytes b)))
 
 ;; then, now: states of `dm`. gradients?: whether an objective ranked it, not a metric.
-(define (ranks-the-same? kind gains dm then now #:gradients? gradients?)
+(define (ranks-the-same? kind ideals dm then now #:gradients? gradients?)
   (match-define (contents bounds labels weights) (dmatrix-contents dm now))
   (define (same-order? old-labels)
     (define new (f32vector->list labels))
-    (define (sorted numbers)
-      (sorted-queries bounds (degrees gains numbers)))
-    (and (takes-labels? kind gains new)
+    (define (best numbers)
+      (best-labels bounds (degrees ideals numbers) (most-places ideals)))
+    (and (takes-labels? kind ideals new)
          (or (not (equal? kind "ndcg"))
-             (equal? (sorted (f32vector->list old-labels)) (sorted new)))))
+             (equal? (best (f32vector->list old-labels)) (best new)))))
   (match (dmatrix-contents dm then)
     [#f #f]
     [(contents old-bounds old-labels old-weights)
@@ -118,18 +127,18 @@
 
 ;; Whether XGBoost surely refused to rank that. It does so before it keeps anything, but may take
 ;; a label for its remainder by 2^32.
-(define (never-ranked? kind gains dm state)
+(define (never-ranked? kind ideals dm state)
   (match (dmatrix-contents dm state)
     [(contents bounds labels weights)
      (define numbers (f32vector->list labels))
      (or (not (memv (f32vector-length weights) (list 0 (sub1 (length bounds)))))
          (and (for/and ([label (in-list numbers)]) (< label (expt 2 32)))
-              (for/and ([gain (in-list gains)]) (not (takes-labels? kind (list gain) numbers)))))]
+              (for/and ([ideal (in-list ideals)]) (not (takes-labels? kind (list ideal) numbers)))))]
     [_ #f]))
 
-;; What `dm` was when a kind of metric ranked it for `b`, and the gains of its metrics then.
+;; What `dm` was when a kind of metric ranked it for `b`, and the ideals of its metrics then.
 ;; certain?: #f if it may not have.
-(struct ranked (state gains certain?) #:authentic)
+(struct ranked (state ideals certain?) #:authentic)
 
 ;; Lists of `ranked` by kind and OS thread, any of which XGBoost may have kept.
 (define (scored-states b dm)
@@ -138,40 +147,39 @@
 (define (rankings metrics)
   (remove-duplicates (filter values (map ranking metrics))))
 
-(define (kind-gains kind gains)
-  (if (equal? kind "ndcg") gains '(#f)))
+(define (kind-ideals kind ideals)
+  (if (equal? kind "ndcg") ideals '(#f)))
 
-;; A metric ranks again if its gain is another one. A booster only gets more metrics.
-(define (ranks-again? then gains)
-  (for/and ([old (in-list (ranked-gains then))]
-            [new (in-list gains)])
+;; A metric ranks again if its ideal is another one. A booster only gets more metrics.
+(define (ranks-again? then ideals)
+  (for/and ([old (in-list (ranked-ideals then))]
+            [new (in-list ideals)])
     (not (equal? old new))))
 
-(define (changed-metric b dm kinds all-gains)
+(define (changed-metric b dm kinds all-ideals)
   (define states (scored-states b dm))
   (define now (dmatrix-state dm))
   (define (right? kind then)
-    (match-define (ranked state old-gains certain?) then)
-    (define gains (kind-gains kind all-gains))
+    (match-define (ranked state ideals certain?) then)
     (or (eq? state now)
-        (ranks-again? then gains)
-        (ranks-the-same? kind gains dm state now #:gradients? #f)
-        (and (not certain?) (never-ranked? kind old-gains dm state))))
+        (ranks-again? then (kind-ideals kind all-ideals))
+        (ranks-the-same? kind ideals dm state now #:gradients? #f)
+        (and (not certain?) (never-ranked? kind ideals dm state))))
   (for/first ([kind (in-list kinds)]
               #:unless (for/and ([then (in-list (hash-ref states (cons kind (os-thread)) '()))])
                          (right? kind then)))
     kind))
 
-(define (note-rankings! b dm kinds all-gains #:certain? certain?)
+(define (note-rankings! b dm kinds all-ideals #:certain? certain?)
   (define now (dmatrix-state dm))
   (define (add kind old)
-    (define gains (kind-gains kind all-gains))
+    (define ideals (kind-ideals kind all-ideals))
     (define (same? then)
-      (and (eq? (ranked-state then) now) (equal? (ranked-gains then) gains)))
+      (and (eq? (ranked-state then) now) (equal? (ranked-ideals then) ideals)))
     (cond
-      [certain? (list (ranked now gains #t))]
+      [certain? (list (ranked now ideals #t))]
       [(ormap same? old) old]
-      [else (cons (ranked now gains #f) old)]))
+      [else (cons (ranked now ideals #f) old)]))
   (define states
     (for/fold ([states (scored-states b dm)]) ([kind (in-list kinds)])
       (hash-update states (cons kind (os-thread)) (lambda (old) (add kind old)) '())))
@@ -257,9 +265,9 @@
 
 ;; t: the traits of `b`, whose metrics score `dm`.
 (define (check-kept-scores s b dm t)
-  (match-define (struct* traits ([metrics metrics] [gains gains])) t)
+  (match-define (struct* traits ([metrics metrics] [ideals ideals])) t)
   (define kinds (rankings metrics))
-  (define metric (and (pair? kinds) (changed-metric b dm kinds gains)))
+  (define metric (and (pair? kinds) (changed-metric b dm kinds ideals)))
   (when metric
     (refuse s (format kept-queries metric)))
   (when (ormap risk? metrics)
@@ -273,7 +281,7 @@
 ;; score!: scores `dms` with the metrics of `t`, and gives the status to its argument, right
 ;; after the native call.
 (define (keep-scores! b dms t score!)
-  (match-define (struct* traits ([metrics metrics] [gains gains])) t)
+  (match-define (struct* traits ([metrics metrics] [ideals ideals])) t)
   (define kinds (rankings metrics))
   (define risk-metric? (ormap risk? metrics))
   (define before (map dmatrix-state dms))
@@ -283,7 +291,7 @@
   (define (note! status)
     (for ([dm (in-list dms)] [state (in-list before)] [order (in-list sorted)])
       (define certain? (used? dm state status))
-      (note-rankings! b dm kinds gains #:certain? certain?)
+      (note-rankings! b dm kinds ideals #:certain? certain?)
       (when order
         (note-risk-order! dm order #:certain? certain?))))
   (score! (if (or (pair? kinds) risk-metric?) note! void)))
@@ -303,9 +311,6 @@
   (match-define (cons new-rows new-topk) (places-of dm debiased))
   (and (<= new-rows rows) (<= (min new-topk (longest-query dm)) topk)))
 
-(define (params-gains params)
-  (list (hash-ref params 'ndcg_exp_gain)))
-
 ;; t: the traits of `b`, whose objective gives the gradients.
 (define (check-kept-gradients s b dm t)
   (match-define (struct* traits ([objective objective] [debiasing debiased] [ranking params])) t)
@@ -314,11 +319,12 @@
   (define (right? last)
     (match-define (trained-on last-dm then old-params certain?) last)
     (define kind (ranking objective))
+    (define ideals (list (params-ideal params)))
     (or (not (eq? last-dm dm))
         (eq? then now)
         (not (equal? old-params params))
-        (ranks-the-same? kind (params-gains params) dm then now #:gradients? #t)
-        (and (not certain?) (never-ranked? kind (params-gains params) dm then))))
+        (ranks-the-same? kind ideals dm then now #:gradients? #t)
+        (and (not certain?) (never-ranked? kind ideals dm then))))
   (unless (andmap right? (booster-impl-trained-on b))
     (refuse s (format kept-gradients objective)))
   (when debiased

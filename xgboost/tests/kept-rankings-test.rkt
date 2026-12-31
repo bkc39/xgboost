@@ -165,6 +165,26 @@
     (dmatrix-set-group! negative six)
     (check-equal? (score b negative) (direct-score "ndcg" (data sides #:group six))))
 
+  ;; Two of each query are the same as in `grades`, and best.
+  (define worse (for/list ([grade (in-list grades)]) (if (< grade 5) 0 grade)))
+
+  (test-case "ndcg@2 takes other labels after the best two of each query"
+    (define (relabeled b before after)
+      (define dm (data before #:group two))
+      (score b dm)
+      (dmatrix-set-label! dm after)
+      dm)
+    (for ([metric (in-list '("ndcg@2" ("ndcg@2" "ndcg@1")))])
+      (define b (scoring metric))
+      (check-equal? (score b (relabeled b grades worse))
+                    (direct-score metric (data worse #:group two))))
+    (for ([metric (in-list '("ndcg@2" ("ndcg@1" "ndcg") ("ndcg@2" "ndcg@12")))]
+          [after (in-list (list sides worse worse))])
+      (define b (scoring metric))
+      (define dm (relabeled b grades after))
+      (check-refused 'read 'booster-eval-one-iter (metric-problem "evals" "ndcg")
+                     (lambda () (score b dm)))))
+
   (test-case "a metric that a model gets later has kept nothing"
     (define dm (data sides #:group two))
     (define b (scoring "map"))
@@ -279,9 +299,9 @@
     (define same (data grades #:group two #:weights '(1 2)))
     (define (copy #:labels [labels grades] #:group [sizes two] #:weights [weights '(1 2)])
       (lambda () (data labels #:group sizes #:weights weights)))
-    (define (check-change objective change! changed-copy)
+    (define (check-change objective change! changed-copy . params)
       (define dm (data grades #:group two #:weights '(1 2)))
-      (check-trains (list (cons 'objective objective))
+      (check-trains (cons (cons 'objective objective) params)
                     (list (lambda () dm) (changed dm change!))
                     (list (copy) changed-copy)))
     (for ([objective (in-list '("rank:ndcg" "rank:pairwise"))])
@@ -300,7 +320,9 @@
                             (dmatrix-set-weight! dm (query-weights six))
                             dm))
                     (list (copy) (copy) (copy #:group six #:weights (query-weights six)))))
-    (check-change "rank:pairwise" (lambda (dm) (dmatrix-set-label! dm sides)) (copy #:labels sides)))
+    (check-change "rank:pairwise" (lambda (dm) (dmatrix-set-label! dm sides)) (copy #:labels sides))
+    (check-change "rank:ndcg" (lambda (dm) (dmatrix-set-label! dm worse)) (copy #:labels worse)
+                  '(lambdarank_num_pair_per_sample . 2)))
 
   (test-case "batches that are freed train as those that are kept"
     (define params '(objective . "rank:ndcg"))
