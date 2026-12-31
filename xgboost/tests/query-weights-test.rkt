@@ -305,6 +305,20 @@
       (check-regexp-match (regexp (string-append "valid-" (regexp-quote metric) ":[0-9]"))
                           (score b dm))))
 
+  (test-case "a ranking metric refuses a weight for each row, scored before or not"
+    (define labels (classes 2))
+    (for ([metric (in-list '("ndcg" "ndcg@3" "map" "pre@2"))])
+      (define b (train (dmatrix rows #:labels labels) #:rounds 1 #:params quiet #:eval-metric metric))
+      (define dm (dmatrix rows #:labels labels))
+      (define before (score b dm))
+      (dmatrix-set-weight! dm row-weights)
+      (for ([weighed (in-list (list dm (dmatrix rows #:labels labels #:weights row-weights)))])
+        (check-refused 'read 'booster-eval-one-iter
+                       (list (format "evals has 24 weights and 1 query, and the metric ~a takes" metric)
+                             "evaluation set: \"valid\"")
+                       (lambda () (score b weighed))))
+      (check-equal? (score b (dmatrix rows #:labels labels)) before)))
+
   (test-case "the metric of each objective is known before it is in the configuration"
     (for ([objective (in-hash-keys objectives)])
       (define dm (data objective void))

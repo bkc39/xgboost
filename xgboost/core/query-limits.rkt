@@ -46,7 +46,8 @@
                   check-kept-scores
                   keep-gradients!
                   keep-scores!
-                  next-training))
+                  next-training
+                  ranking))
 
 (provide check-evaluation-bins
          check-known-bins
@@ -173,7 +174,17 @@
             (format (string-append "has a weight for each query, and the metric ~a takes one for "
                                    "each row; make the DMatrix without the weights, or give "
                                    "another #:eval-metric, as \"ndcg\"")
-                    metric))))
+                    metric)))
+  ;; "ndcg" does not count them for data that it has ranked.
+  (define ranks (findf ranking metrics))
+  (define weights (dmatrix-weight-length dm))
+  (define query-count (max 1 (queries dm)))
+  (when (and ranks (not (memv weights (list 0 query-count))))
+    (refuse s
+            (format "has ~a and ~a, and the metric ~a takes a weight for each query"
+                    (counted weights "weight" "weights")
+                    (counted query-count "query" "queries")
+                    ranks))))
 
 ;; This comes right before each scoring: a callback, objective or metric may change the
 ;; labels of a set and the metrics. The labels are counted last, as a callback for the log
@@ -202,7 +213,7 @@
 ;; score!: scores `dms`, once `check-scored-labels` has refused none, and gives the status of
 ;; the native call to its argument.
 (define (score-checked who b dms score!)
-  (keep-scores! who b dms (booster-traits b #:who who) score!))
+  (keep-scores! b dms (booster-traits b #:who who) score!))
 
 ;; For some objectives, XGBoost would train trees without a split.
 (define (check-labels who b dtrain)
@@ -258,7 +269,7 @@
        (define t (booster-traits b #:who who))
        (check-empty-query who (traits-objective t) dtrain)
        (check-kept-gradients (subject who "the data" '()) b dtrain t)
-       (set-checked-next! now (next-training b dtrain t)))
+       (set-checked-next! now (next-training dtrain t)))
      (set-booster-impl-checked! b now)
      (checked-next now)]))
 
@@ -266,7 +277,7 @@
 ;; call to its argument.
 (define (train-checked! who b iter dtrain train!)
   (define next (check-queries who b dtrain))
-  (keep-gradients! who b iter dtrain next train!))
+  (keep-gradients! b iter dtrain next train!))
 
 (define hist-updaters '("grow_quantile_histmaker" "grow_gpu_hist"))
 

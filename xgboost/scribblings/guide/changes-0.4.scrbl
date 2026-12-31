@@ -88,6 +88,8 @@ These calls raise an exception now:
        @racket["survival:aft"], and @tt{num_trees} for a model without rounds;}
  @item{a round with a weight for each query and an objective that does not rank. With
        @racket["multi:softprob"] it ended the process;}
+ @item{a score of @racket["ndcg"] with a weight per row, set after its first score. It ignored
+       them;}
  @item{a round or a score of a ranking objective or metric, @racket["survival:cox"] or
        @racket["cox-nloglik"] with a DMatrix whose queries or labels changed after its first use.
        It ended the process, or went by the old ones. Make a new DMatrix;}

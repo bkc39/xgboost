@@ -7,16 +7,17 @@
 ;; the process: so it is refused, unless what is kept is right for the new ones too.
 ;;
 ;; `keep-gradients!` and `keep-scores!` note what XGBoost keeps, right after each round and
-;; scoring.  One that failed may have kept something or not: both are noted until a copy of the
-;; booster has shown how far it got.
+;; scoring.  One that failed may have kept something or not, so both are noted: the next use has
+;; to be right with each.  No other thread runs then, so they only store: a call of XGBoost could
+;; run a callback for the log, which may wait.
 
 (require (only-in ffi/unsafe memcpy)
          (only-in ffi/vector f32vector->cpointer f32vector->list f32vector-length)
          (only-in racket/flonum flsingle)
          (only-in racket/list remove-duplicates split-at)
-         (only-in racket/match == match match-define struct*)
-         (only-in "../foreign.rkt" dmatrix-cols dmatrix-rows)
-         (only-in "../foreign/booster/failed-calls.rkt" metrics-tried predicts?)
+         (only-in racket/match match match-define struct*)
+         (only-in threading ~>)
+         (only-in "../foreign.rkt" dmatrix-rows)
          (only-in "../foreign/dmatrix/metadata.rkt"
                   contents
                   dmatrix-contents
@@ -26,23 +27,15 @@
          (only-in "../foreign/error.rkt" status-or-size-ok?)
          (only-in "../foreign/raw/os-thread.rkt" os-thread)
          (only-in "../foreign/structs.rkt"
+                  booster-impl-rooms
                   booster-impl-scored
                   booster-impl-trained-on
                   dmatrix-impl-risk-order
+                  set-booster-impl-rooms!
                   set-booster-impl-trained-on!
                   set-dmatrix-impl-risk-order!
-                  trained-on
-                  trained-on-places
-                  trained-on?)
-         (only-in "booster.rkt"
-                  booster-num-feature
-                  booster-objective
-                  booster-outputs
-                  debiasing-topk
-                  metric-gain
-                  traits
-                  traits-gains
-                  traits-metrics)
+                  trained-on)
+         (only-in "booster.rkt" debiasing-topk traits)
          (only-in "input.rkt" refuse))
 
 (provide check-kept-gradients
@@ -123,16 +116,20 @@
               (same-mean? (f32vector->list old-weights) (f32vector->list weights)))
           (or (same-floats? old-labels labels) (same-order? old-labels)))]))
 
-;; Whether XGBoost ranks data that it can predict, for one output, and does not refuse it.
-(define (ranks? kind gains dm outputs)
-  (match-define (contents bounds labels weights) (dmatrix-contents dm (dmatrix-state dm)))
-  (and (= outputs 1)
-       (= (f32vector-length labels) (dmatrix-rows dm))
-       (memv (f32vector-length weights) (list 0 (sub1 (length bounds))))
-       (takes-labels? kind gains (f32vector->list labels))))
+;; Whether XGBoost surely refused to rank that. It does so before it keeps anything, but may take
+;; a label for its remainder by 2^32.
+(define (never-ranked? kind gains dm state)
+  (match (dmatrix-contents dm state)
+    [(contents bounds labels weights)
+     (define numbers (f32vector->list labels))
+     (or (not (memv (f32vector-length weights) (list 0 (sub1 (length bounds)))))
+         (and (for/and ([label (in-list numbers)]) (< label (expt 2 32)))
+              (for/and ([gain (in-list gains)]) (not (takes-labels? kind (list gain) numbers)))))]
+    [_ #f]))
 
 ;; What `dm` was when a kind of metric ranked it for `b`, and the gains of its metrics then.
-(struct ranked (state gains) #:authentic)
+;; certain?: #f if it may not have.
+(struct ranked (state gains certain?) #:authentic)
 
 ;; Lists of `ranked` by kind and OS thread, any of which XGBoost may have kept.
 (define (scored-states b dm)
@@ -154,32 +151,39 @@
   (define states (scored-states b dm))
   (define now (dmatrix-state dm))
   (define (right? kind then)
+    (match-define (ranked state old-gains certain?) then)
     (define gains (kind-gains kind all-gains))
-    (or (eq? (ranked-state then) now)
+    (or (eq? state now)
         (ranks-again? then gains)
-        (ranks-the-same? kind gains dm (ranked-state then) now #:gradients? #f)))
+        (ranks-the-same? kind gains dm state now #:gradients? #f)
+        (and (not certain?) (never-ranked? kind old-gains dm state))))
   (for/first ([kind (in-list kinds)]
               #:unless (for/and ([then (in-list (hash-ref states (cons kind (os-thread)) '()))])
                          (right? kind then)))
     kind))
 
-;; certain?: whether XGBoost surely ranked `dm` for each of `kinds`.
-(define (add-rankings states dm kinds all-gains #:certain? certain?)
+(define (note-rankings! b dm kinds all-gains #:certain? certain?)
   (define now (dmatrix-state dm))
-  (for/fold ([states states]) ([kind (in-list kinds)])
-    (define key (cons kind (os-thread)))
+  (define (add kind old)
     (define gains (kind-gains kind all-gains))
-    (match (hash-ref states key '())
-      [(list (ranked (== now eq?) (== gains))) states] ;; noqa
-      [old (hash-set states key (cons (ranked now gains) (if certain? '() old)))])))
+    (define (same? then)
+      (and (eq? (ranked-state then) now) (equal? (ranked-gains then) gains)))
+    (cond
+      [certain? (list (ranked now gains #t))]
+      [(ormap same? old) old]
+      [else (cons (ranked now gains #f) old)]))
+  (define states
+    (for/fold ([states (scored-states b dm)]) ([kind (in-list kinds)])
+      (hash-update states (cons kind (os-thread)) (lambda (old) (add kind old)) '())))
+  (hash-set! (booster-impl-scored b) dm states))
 
-(define (set-scored-states! b dm states)
-  (unless (eq? states (scored-states b dm))
-    (hash-set! (booster-impl-scored b) dm states)))
+;; possible: the states of the labels any of which XGBoost may have sorted, with #f for none.
+;; checked: the last one that each order is right for. ties?: whether equal labels are in the
+;; order of the rows too.
+(struct risk-order (possible checked ties?) #:authentic)
 
-;; sorted: the state of the labels that XGBoost sorted. checked: the last one that their order
-;; is right for. ties?: whether equal labels are in the order of the rows too.
-(struct risk-order (sorted checked ties?) #:authentic)
+(define (risk-order-of dm)
+  (or (dmatrix-impl-risk-order dm) (risk-order '(#f) #f #f)))
 
 ;; The labels without their signs, or #f.
 (define (risk-times dm state)
@@ -187,10 +191,17 @@
     [(contents _ labels _) (map abs (f32vector->list labels))]
     [_ #f]))
 
+(define (label-count dm state)
+  (if (eq? state (dmatrix-state dm))
+      (dmatrix-label-length dm)
+      (match (dmatrix-contents dm state)
+        [(contents _ labels _) (f32vector-length labels)]
+        [_ #f])))
+
 ;; XGBoost sorts them again if there are more or fewer.
 (define (sorts-again? dm sorted now)
-  (define old (risk-times dm sorted))
-  (and old (not (= (length old) (length (risk-times dm now))))))
+  (define old (label-count dm sorted))
+  (and old (not (= old (label-count dm now)))))
 
 (define (same-order? dm sorted now ties?)
   (define old (risk-times dm sorted))
@@ -207,23 +218,26 @@
                  index))))
 
 ;; ties?: whether the order of equal labels counts, as it does for the objective.
-(define (risk-order-changed? dm #:ties? ties?)
-  (match (dmatrix-impl-risk-order dm)
-    [(risk-order sorted checked checked-ties?)
-     (define now (dmatrix-state dm))
-     (not (or (and (eq? checked now) (or checked-ties? (not ties?)))
-              (sorts-again? dm sorted now)
-              (same-order? dm sorted now ties?)))]
-    [_ #f]))
-
-(define (note-risk-order! dm #:ties? ties?)
+(define (check-risk-order s dm #:ties? ties?)
+  (match-define (risk-order possible checked checked-ties?) (risk-order-of dm))
   (define now (dmatrix-state dm))
-  (match (dmatrix-impl-risk-order dm)
-    [(risk-order sorted checked checked-ties?)
-     (unless (and (eq? checked now) (or checked-ties? (not ties?)))
-       (define new-sorted (if (sorts-again? dm sorted now) now sorted))
-       (set-dmatrix-impl-risk-order! dm (risk-order new-sorted now ties?)))]
-    [_ (set-dmatrix-impl-risk-order! dm (risk-order now now #t))]))
+  (unless (and (eq? checked now) (or checked-ties? (not ties?)))
+    (for ([sorted (in-list possible)]
+          #:when sorted)
+      (unless (or (sorts-again? dm sorted now) (same-order? dm sorted now ties?))
+        (refuse s kept-order)))
+    (set-dmatrix-impl-risk-order! dm (risk-order possible now ties?))))
+
+;; What the `possible` ones are after a use of `now`.
+(define (sorted-after dm now)
+  (define (after sorted)
+    (if (and sorted (not (sorts-again? dm sorted now))) sorted now))
+  (~> (risk-order-of dm) risk-order-possible (map after _) (remove-duplicates eq?)))
+
+(define (note-risk-order! dm sorted #:certain? certain?)
+  (match-define (risk-order possible checked ties?) (risk-order-of dm))
+  (define all (remove-duplicates (cons (dmatrix-state dm) (append sorted possible)) eq?))
+  (set-dmatrix-impl-risk-order! dm (risk-order (if certain? sorted all) checked ties?)))
 
 (define kept-queries
   (string-append "has other queries or labels than when the metric ~a scored it first, and "
@@ -248,80 +262,31 @@
   (define metric (and (pair? kinds) (changed-metric b dm kinds gains)))
   (when metric
     (refuse s (format kept-queries metric)))
-  (when (and (ormap risk? metrics) (risk-order-changed? dm #:ties? #f))
-    (refuse s kept-order)))
+  (when (ormap risk? metrics)
+    (check-risk-order s dm #:ties? #f)))
 
-;; use: gets a procedure for the status of a native call, to call right after it. note!: gets
-;; whether that failed. settle!: notes what a call that failed has kept; if that cannot be
-;; known, what `note!` has noted stays.
-(define (call-with-notes use #:note note! #:settle settle!)
-  (define failed? #f)
-  (define (after! status)
-    (set! failed? (not (status-or-size-ok? status)))
-    (note! failed?))
-  (define (settle-and-raise e)
-    (with-handlers ([exn:fail? void])
-      (parameterize-break #f
-        (settle!)))
-    (raise e))
-  (with-handlers ([(lambda (_e) failed?) settle-and-raise])
-    (use after!)))
+;; Whether `dm` was used as it was in the state `before`: a callback for the log may have changed
+;; it before the native call.
+(define (used? dm before status)
+  (and (status-or-size-ok? status) (eq? before (dmatrix-state dm))))
 
-;; What to restore for `dm` if a call has kept nothing. now: its state before the call, as a
-;; callback for the log may change it after that.
-(struct notes (dm now states order) #:authentic)
-
-(define (unchanged? n)
-  (eq? (notes-now n) (dmatrix-state (notes-dm n))))
-
-;; score!: scores `dms` with the metrics of `t`, and gives the status to its argument.
-(define (keep-scores! who b dms t score!)
-  (define metrics (traits-metrics t))
+;; score!: scores `dms` with the metrics of `t`, and gives the status to its argument, right
+;; after the native call.
+(define (keep-scores! b dms t score!)
+  (match-define (struct* traits ([metrics metrics] [gains gains])) t)
   (define kinds (rankings metrics))
   (define risk-metric? (ormap risk? metrics))
-  (if (or (pair? kinds) risk-metric?)
-      (keep-rankings! who b dms kinds (traits-gains t) score! #:risk-metric? risk-metric?)
-      (score! void)))
-
-(define (keep-rankings! who b dms kinds gains score! #:risk-metric? risk-metric?)
-  (define before
-    (for/list ([dm (in-list dms)])
-      (notes dm (dmatrix-state dm) (scored-states b dm) (dmatrix-impl-risk-order dm))))
-  (define (note-order! dm)
-    (note-risk-order! dm #:ties? #f))
-  (define (note! failed?)
-    (for ([dm (in-list dms)])
-      (define states (scored-states b dm))
-      (set-scored-states! b dm (add-rankings states dm kinds gains #:certain? (not failed?)))
-      (when risk-metric?
-        (note-order! dm))))
-  (define (settle!)
-    (define tried (and (andmap unchanged? before) (metrics-tried who b dms)))
-    (define outputs (booster-outputs b #:who who))
-    (define (settle-matrix! dm passed failed)
-      (define names (map metric-name passed))
-      (define failed-kind (and failed (ranking (metric-name failed))))
-      (define kept?
-        (and failed-kind (ranks? failed-kind (list (metric-gain failed)) dm outputs)))
-      (define ranking-names (if kept? (cons failed-kind names) names))
-      (set-scored-states!
-       b
-       dm
-       (add-rankings (scored-states b dm) dm (rankings ranking-names) gains #:certain? #t))
-      (when (ormap risk? names)
-        (note-order! dm)))
-    (when tried
-      (for ([n (in-list before)])
-        (set-scored-states! b (notes-dm n) (notes-states n))
-        (set-dmatrix-impl-risk-order! (notes-dm n) (notes-order n)))
-      (for ([dm (in-list dms)]
-            [metrics (in-list tried)])
-        (match-define (cons passed failed) metrics)
-        (settle-matrix! dm passed failed))))
-  (call-with-notes score! #:note note! #:settle settle!))
-
-(define (metric-name metric)
-  (hash-ref metric 'name))
+  (define before (map dmatrix-state dms))
+  (define sorted
+    (for/list ([dm (in-list dms)] [state (in-list before)])
+      (and risk-metric? (sorted-after dm state))))
+  (define (note! status)
+    (for ([dm (in-list dms)] [state (in-list before)] [order (in-list sorted)])
+      (define certain? (used? dm state status))
+      (note-rankings! b dm kinds gains #:certain? certain?)
+      (when order
+        (note-risk-order! dm order #:certain? certain?))))
+  (score! (if (or (pair? kinds) risk-metric?) note! void)))
 
 (define (longest-query dm)
   (define (find)
@@ -346,63 +311,57 @@
   (match-define (struct* traits ([objective objective] [debiasing debiased] [ranking params])) t)
   (define now (dmatrix-state dm))
   ;; With other parameters it ranks again.
-  (define (right? last-dm then old-params)
+  (define (right? last)
+    (match-define (trained-on last-dm then old-params certain?) last)
+    (define kind (ranking objective))
     (or (not (eq? last-dm dm))
         (eq? then now)
         (not (equal? old-params params))
-        (ranks-the-same? (ranking objective) (params-gains params) dm then now #:gradients? #t)))
-  (for ([last (in-list (booster-impl-trained-on b))])
-    (match-define (trained-on last-dm then old-params places) last)
-    (unless (right? last-dm then old-params)
-      (refuse s (format kept-gradients objective)))
-    (unless (or (not places) (not debiased) (places-fit? dm debiased places))
-      (refuse s kept-places)))
-  (when (and (risk? objective) (risk-order-changed? dm #:ties? #t))
-    (refuse s kept-order)))
+        (ranks-the-same? kind (params-gains params) dm then now #:gradients? #t)
+        (and (not certain?) (never-ranked? kind (params-gains params) dm then))))
+  (unless (andmap right? (booster-impl-trained-on b))
+    (refuse s (format kept-gradients objective)))
+  (when debiased
+    (for ([places (in-list (booster-impl-rooms b))]
+          #:when places)
+      (unless (places-fit? dm debiased places)
+        (refuse s kept-places))))
+  (when (risk? objective)
+    (check-risk-order s dm #:ties? #t)))
 
-;; What the next round on `dm` will keep: a `trained-on`, 'order for that of the labels, or #f.
-(define (next-training b dm t)
+;; What a round of a ranking objective is on: its parameters, and the places that
+;; lambdarank_unbiased would make room for, or #f.
+(struct ranking-round (params places) #:authentic)
+
+;; What the next round on `dm` will keep: a `ranking-round`, 'order for that of the labels, or #f.
+(define (next-training dm t)
   (match-define (struct* traits ([objective objective] [debiasing debiased] [ranking params])) t)
   (cond
-    [(ranking objective)
-     (define places
-       (or (ormap trained-on-places (booster-impl-trained-on b))
-           (and debiased (places-of dm debiased))))
-     (trained-on dm (dmatrix-state dm) params places)]
+    [(ranking objective) (ranking-round params (and debiased (places-of dm debiased)))]
     [(risk? objective) 'order]
     [else #f]))
 
-;; next: the `next-training`. train!: trains round `iter`, and gives the status to its argument.
-(define (keep-gradients! who b iter dm next train!)
-  (define last-kept (booster-impl-trained-on b))
-  (define last-order (dmatrix-impl-risk-order dm))
-  (define now (dmatrix-state dm))
-  (define (note! failed?)
-    (if (trained-on? next)
-        (set-booster-impl-trained-on! b (cons next (if failed? last-kept '())))
-        (note-risk-order! dm #:ties? #t)))
-  ;; What XGBoost checks before the data gets to the objective.
-  (define (gets-gradients?)
-    (and (= (booster-num-feature b #:who who) (dmatrix-cols dm)) (predicts? who b dm)))
-  (define (settle-ranking!)
-    (match-define (trained-on _ _ params places) next)
-    (define kind (ranking (booster-objective b #:who who)))
-    (define outputs (booster-outputs b #:who who))
-    (define kept?
-      (and (gets-gradients?) (ranks? kind (params-gains params) dm outputs)))
-    ;; It makes room in round 0 alone.
-    (define room? (or (zero? iter) (ormap trained-on-places last-kept)))
-    (define new (trained-on dm now params (and room? places)))
-    (set-booster-impl-trained-on! b (if kept? (list new) last-kept)))
-  (define (settle-order!)
-    (define labels (dmatrix-label-length dm))
-    (unless (and (positive? labels)
-                 (gets-gradients?)
-                 (= labels (* (dmatrix-rows dm) (booster-outputs b #:who who))))
-      (set-dmatrix-impl-risk-order! dm last-order)))
-  (define (settle!)
-    (when (eq? now (dmatrix-state dm))
-      (if (trained-on? next) (settle-ranking!) (settle-order!))))
-  (if next
-      (call-with-notes train! #:note note! #:settle settle!)
-      (train! void)))
+;; next: the `next-training`. train!: trains round `iter`, and gives the status to its argument,
+;; right after the native call.
+(define (keep-gradients! b iter dm next train!)
+  (define before (dmatrix-state dm))
+  (match next
+    [#f (train! void)]
+    ['order
+     (define sorted (sorted-after dm before))
+     (train! (lambda (status)
+               (note-risk-order! dm sorted #:certain? (used? dm before status))))]
+    [_ (train! (lambda (status)
+                 (note-round! b iter dm next #:certain? (used? dm before status))))]))
+
+;; XGBoost makes room in round 0 alone, and once.
+(define (note-round! b iter dm next #:certain? certain?)
+  (match-define (ranking-round params places) next)
+  (define kept (booster-impl-trained-on b))
+  (define new (trained-on dm (dmatrix-state dm) params certain?))
+  (set-booster-impl-trained-on! b (cons new (if certain? '() kept)))
+  (define rooms (booster-impl-rooms b))
+  (define rooms-after
+    (for/list ([room (in-list rooms)])
+      (or room (and (zero? iter) places))))
+  (set-booster-impl-rooms! b (remove-duplicates (append rooms-after (if certain? '() rooms)))))

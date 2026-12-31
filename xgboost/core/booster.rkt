@@ -56,7 +56,6 @@
          booster-traits
          estimates-first-score?
          gblinear?
-         metric-gain
          multi-output-trees?
          param-key->string
          param-value->string

@@ -278,7 +278,8 @@ another argument are not features.
 Ranking data has @racket[group], the number of rows of each query, or
 @racket[qid], a non-decreasing query id per row, and then one weight per query. The
 objective @racket["rank:map"] cannot train with a query that has no rows, nor the booster
-@tt{gblinear} with a weight for each query.
+@tt{gblinear} with a weight for each query. The metrics @racket["ndcg"], @racket["map"] and
+@racket["pre"] do not take a weight per row.
 @racket[base-margin] is the raw score to start from, such as the @racket['margin]
 prediction of another model.
 @racket[upper] is @racket[+inf.0] for a right-censored row.
@@ -618,7 +619,8 @@ predicts for each OS thread. So after a change, do not use the booster in a
 XGBoost keeps what a ranking objective or metric computed from the labels, weights and
 groups of a DMatrix, and the order of the labels for @racket["survival:cox"] and
 @racket["cox-nloglik"]. Where that is wrong for the new ones, the next round or score is an
-error: make a new DMatrix.
+error: make a new DMatrix. After a round or score that failed, XGBoost may have kept that or
+not, so the next one is an error unless it is right for both.
 }
 
 @defproc[(dmatrix-set-group! [dm dmatrix?] [sizes numbers/c]) void?]{

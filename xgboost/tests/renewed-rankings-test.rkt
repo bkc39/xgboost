@@ -112,6 +112,21 @@
       (dmatrix-set-group! dm two)
       (check-score-refused b dm)))
 
+  (test-case "a snapshot makes the metrics again, if it is not of another version"
+    (define b (scoring "ndcg"))
+    (define dm (data sides #:group two))
+    (score b dm)
+    (dmatrix-set-group! dm six)
+    (define snapshot (foreign:booster-serialize-to-bytes b))
+    (define other (regexp-replace* #rx#"(version[^i]*i)\3" snapshot #"\\1\2"))
+    (check-not-equal? other snapshot)
+    (foreign:booster-unserialize-from-bytes! b other)
+    (check-score-refused b dm)
+    (foreign:booster-unserialize-from-bytes! b snapshot)
+    (check-scores b dm (data sides #:group six))
+    (dmatrix-set-group! dm two)
+    (check-score-refused b dm))
+
   (test-case "a configuration leaves what the objective has ranked"
     (define dm (data sides #:group two))
     (define b (ranker "rank:ndcg"))

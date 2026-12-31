@@ -39,6 +39,7 @@
          create-booster
          follow-scores!
          forget-scored!
+         forget-trained!
          has-model?
          replace-model!
          rounds?
@@ -272,7 +273,7 @@
     (define status (change-info! b (lambda () (change-config! b raw))))
     (forget-bins! b)
     (when (eqv? status xgb-ok)
-      (set-booster-impl-trained-on! b '())
+      (forget-trained! b)
       (when metrics?
         (forget-scored! b)))
     status)
@@ -280,6 +281,10 @@
 
 (define (forget-scored! b)
   (set-booster-impl-scored! b (make-weak-hasheq)))
+
+(define (forget-trained! b)
+  (set-booster-impl-trained-on! b '())
+  (set-booster-impl-rooms! b '(#f)))
 
 ;; kind?: whether a booster without rounds may become one of gblinear, which takes no bins.
 ;; first-score?: whether the base score, or what an objective makes of it, may be another.

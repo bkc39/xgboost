@@ -15,13 +15,17 @@
          "../raw/booster.rkt"
          "../raw/global.rkt"
          "../structs.rkt"
-         (only-in "kept-predictions.rkt" change-params! forget-scored! has-model? rounds?)
+         (only-in "kept-predictions.rkt"
+                  change-params!
+                  forget-scored!
+                  forget-trained!
+                  has-model?
+                  rounds?)
          (only-in "output-widths.rkt" booster-save-json-config)
          (only-in "ruinous-params.rkt" needs-margins? ruinous-params))
 
-(provide copy-to-try
-         load-config!
-         quietly
+(provide load-config!
+         loads-config?
          set-params!)
 
 (define (size? n)
@@ -111,6 +115,9 @@
   (define-values (result _globals) (keep-globals raw/quiet))
   result)
 
+(define (blank-booster who)
+  (wrap-booster (xgb-handle who (xgb-booster-create/raw '())) '()))
+
 ;; A model of gblinear, or without rounds, has no slice, but is small.
 (define (copy-to-try who b all-rounds?)
   (define (slice)
@@ -143,7 +150,7 @@
     (when globals
       (xgb-set-global-config/raw globals))
     (when (and (eqv? status xgb-ok) (not same-objective?))
-      (set-booster-impl-trained-on! b '()))
+      (forget-trained! b))
     status)
   (define first-score? (not (equal? (first-score model) (first-score changed))))
   (xgb-check who (change-params! b change #:first-score? first-score?)))
@@ -183,13 +190,26 @@
 
 ;; XGBoost says of another number of outputs only that `base_score` does not match.
 (define (explain-error who b params)
-  (define blank (wrap-booster (xgb-handle who (xgb-booster-create/raw '())) '()))
+  (define blank (blank-booster who))
   (define (set-all)
     (xgb-booster-set-params/raw blank (params->json params)))
   (when (and (rounds? b) (eqv? (quietly set-all) xgb-ok))
     (define model (outputs (config-of who b)))
     (define new (config-of who blank))
     (check-outputs who model (or (objective-outputs new) (named-outputs new model)))))
+
+;; Whether XGBoost takes the configuration of a snapshot, and so makes the metrics again, or
+;; skips it, as that of another version. load: loads the snapshot into a booster.
+(define (loads-config? who load)
+  (define unusual "pre@7654321")
+  (define blank (blank-booster who))
+  (define (try)
+    (xgb-booster-set-params/raw blank (params->json (list (cons "eval_metric" unusual))))
+    (load blank))
+  (define (metrics)
+    (for/list ([metric (in-list (hash-ref (config-of who blank) 'metrics))])
+      (hash-ref metric 'name)))
+  (and (eqv? (quietly try) xgb-ok) (not (member unusual (metrics)))))
 
 (define (config-version config)
   (hash-ref (string->jsexpr config) 'version))
@@ -220,8 +240,9 @@
      (when biases
        (check-biases who b biases))
      (change-model! who b raw)
+     ;; Without biases, XGBoost makes room again.
      (when (equal? biases '(0 . 0))
-       (forget-places! b))]
+       (set-booster-impl-rooms! b '(#f)))]
     [else (xgb-check who (change-params! b (lambda () (raw b))))]))
 
 ;; How many places of a query lambdarank_unbiased has a bias for, of the rows with the higher
@@ -238,20 +259,13 @@
 ;; as it was made for the first round.
 (define (check-biases who b biases)
   (match-define (cons higher lower) biases)
-  (define places (ormap trained-on-places (booster-impl-trained-on b)))
-  (when (and places (or (> higher (cdr places)) (< lower higher)))
+  (for ([places (in-list (booster-impl-rooms b))]
+        #:when (and places (or (> higher (cdr places)) (< lower higher))))
     (raise-arguments-error who
                            (string-append "the configuration does not have the lambdarank_unbiased "
                                           "biases of as many places of a query as the model learns")
                            "places of the model" (cdr places)
                            "places of the configuration" (min higher lower))))
-
-;; Without biases, XGBoost makes room again.
-(define (forget-places! b)
-  (set-booster-impl-trained-on! b
-                                (for/list ([last (in-list (booster-impl-trained-on b))])
-                                  (match-define (trained-on dm state params _) last)
-                                  (trained-on dm state params #f))))
 
 (define (objective-name learner)
   (hash-ref (hash-ref learner 'objective) 'name))
