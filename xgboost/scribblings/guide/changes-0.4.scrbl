@@ -25,7 +25,7 @@ In bytes from @racket[booster->bytes] only the model is read: give the parameter
 
 @racket[trees->dataframe] is new. It gives the trees of a model as one table. The
 module @racketmodname[xgboost/plot] is new too: its @racket[plot-importance] draws the importance
-of the features.
+of the features, @racket[plot-tree] a tree, and @racket[plot-eval-history] the scores by round.
 
 @section[#:tag "changed-training-0.4"]{Training}
 

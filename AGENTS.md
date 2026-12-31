@@ -206,8 +206,8 @@ in sub-collection modules (target ≤ 500 lines/file).
   `constructor`, `dmatrix`, `quantile`, `quantile-contracts`,
   `booster`, `evaluation`, `callback`, `train`, `folds`, `cv`, `predict`, `persist`,
   `parameter-table`, `hyperparameters`, `classes`, `estimator-attribute`,
-  `estimator-contracts`, `fit-matrix`, `estimator`, `ranker`, `model-contracts`, `trees`. `cv` trains with
-  the loop of `train.rkt`.
+  `estimator-contracts`, `fit-matrix`, `estimator`, `ranker`, `model-contracts`, `tree-nodes`,
+  `trees`. `cv` trains with the loop of `train.rkt`.
   Every input to `dmatrix`, `train`, `cv`, `predict` and the setters goes through
   `core/input.rkt`, the labels, weights and margins of its rows through `core/row-values.rkt`; `core/categories.rkt` codes the categorical columns, and keeps the categories in the
   DMatrix struct and in the model's attribute `xgboost-rkt:categories`. The input never
@@ -252,10 +252,11 @@ in sub-collection modules (target ≤ 500 lines/file).
   in place where Python's do, as `dart` rounds otherwise.
   The attribute `xgboost-rkt:estimator` keeps the classes and the missing marker.
 - `xgboost/plot.rkt` - facade, with the contracts, of the plots in `xgboost/plot/*.rkt`:
-  `importance`, `image` (files) and `text` (the numbers and names in a plot). They use
+  `importance`, `tree` with `layout` (the places of its nodes), `history`, `image` (files) and
+  `text` (the numbers and names in a plot). They use
   `plot/no-gui` and `pict`, never `plot` or `racket/gui`, so they need no display. `main.rkt`
   must not require them: `tests/plot-load-test.rkt` checks that `xgboost` does not load the
-  plot library. `tests/drawn.rkt` reads the texts and bars of a picture.
+  plot library. `tests/drawn.rkt` reads the texts, bars, boxes and lines of a picture.
 - `xgboost/foreign.rkt` - facade for the safe contracted layer; re-exports
   `foreign/*` and defines the `unsafe` submodule.
 - `xgboost/foreign/*.rkt` - safe-layer implementation: `error`, `log`,

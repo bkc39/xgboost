@@ -32,7 +32,8 @@
          (prefix-in foreign:
                     (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config))
          (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!))
-         (only-in "../foreign/booster/ruinous-params.rkt" ruinous-params))
+         (only-in "../foreign/booster/ruinous-params.rkt" ruinous-params)
+         (only-in "../foreign/structs.rkt" set-booster-impl-best-round!))
 
 (provide (struct-out debiasing)
          (struct-out ideal)
@@ -55,6 +56,7 @@
          booster-objective
          booster-outputs
          booster-traits
+         booster-tree-count
          estimates-first-score?
          gblinear?
          multi-output-trees?
@@ -179,6 +181,7 @@
   (attribute-value 'booster-best-score b best-score-key string->score "a number"))
 
 (define (booster-set-best! b round score)
+  (set-booster-impl-best-round! b round)
   (booster-set-attr! b best-iteration-key (number->string round))
   (booster-set-attr! b best-score-key (score->string score number->string)))
 
@@ -347,15 +350,23 @@
 ;; were fewer.  Only the trees tell these two apart.
 (define (multi-output-trees? b #:who who)
   (define config (booster-config b #:who who))
+  (define-values (total forest) (config-tree-counts config))
+  (define rounds (booster-boosted-rounds b #:who who))
+  (and (< total (* rounds (config-outputs config) forest))
+       (regexp-match? #rx#"\"size_leaf_vector\":\"([2-9]|1[0-9])"
+                      (foreign:booster-save-model-to-bytes b #:format "json"))))
+
+;; -> how many trees there are, and in a forest. A linear model has none.
+(define (config-tree-counts config)
   (define booster (gradient-booster config))
   (match (hash-ref booster 'gbtree booster)
-    [(hash* ['gbtree_model_param (hash* ['num_trees trees] ['num_parallel_tree forest])])
-     (define rounds (booster-boosted-rounds b #:who who))
-     (and (< (string->number trees)
-             (* rounds (config-outputs config) (string->number forest)))
-          (regexp-match? #rx#"\"size_leaf_vector\":\"([2-9]|1[0-9])"
-                         (foreign:booster-save-model-to-bytes b #:format "json")))]
-    [_ #f]))
+    [(hash* ['gbtree_model_param (hash* ['num_trees total] ['num_parallel_tree forest])])
+     (values (string->number total) (string->number forest))]
+    [_ (values 0 0)]))
+
+(define (booster-tree-count b #:who who)
+  (define-values (total _forest) (config-tree-counts (booster-config b #:who who)))
+  total)
 
 (define (booster-set-config! b cfg)
   (foreign:booster-load-json-config! b cfg #:who 'booster-set-config!))

@@ -13,25 +13,42 @@
 
 (provide four-digits
          line-height
+         one-line
+         plot-text
          short-names
          shorten
-         text-width)
+         text-width
+         threshold-digits)
 
-;; Four significant digits, with an exponent only for sizes that need many zeros.
-(define (four-digits x)
+;; x with the number of significant digits that `digits-for` gives for its order of magnitude,
+;; and an exponent only for sizes that need many zeros, those above `largest` or below -4.
+(define (significant x digits-for largest)
   (cond
     [(not (rational? x)) (number->string x)]
     [(zero? x) "0"]
     [else
      (define magnitude (order-of-magnitude (abs (inexact->exact x))))
-     (if (<= -4 magnitude 6)
-         (~r (round-to x (- magnitude 3)) #:precision (max 0 (- 3 magnitude)))
-         (~r x #:notation 'exponential #:precision 3))]))
+     (define decimals (- (digits-for magnitude) 1 magnitude))
+     (if (<= -4 magnitude largest)
+         (~r (round-to x (- decimals)) #:precision (max 0 decimals))
+         (~r x #:notation 'exponential #:precision (+ magnitude decimals)))]))
 
-;; x, to the nearest multiple of a power of ten.
+(define (four-digits x)
+  (significant x (lambda (_magnitude) 4) 6))
+
+;; A threshold has six digits, or all of its whole part. XGBoost keeps nine at most.
+(define (threshold-digits x)
+  (significant x (lambda (magnitude) (if (> magnitude 9) 9 (max 6 (add1 magnitude)))) 9))
+
+;; plot and pict draw one line, and a control character as a box.
+(define (one-line name)
+  (regexp-replace* #px"\\p{Cc}|\\p{Zl}|\\p{Zp}" name " "))
+
+;; x, to the nearest multiple of a power of ten. A half goes up, so that the same whole numbers
+;; are below the result as are below x.
 (define (round-to x power)
   (define unit (expt 10 power))
-  (* unit (round (/ (inexact->exact x) unit))))
+  (* unit (floor (+ (/ (inexact->exact x) unit) 1/2))))
 
 ;; A string as plot draws it. The sizes of `text` are pixels, and those of plot points.
 (define (plot-text string)

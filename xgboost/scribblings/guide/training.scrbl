@@ -9,7 +9,8 @@
                      racket/function
                      racket/list
                      threading
-                     "../../main.rkt"))
+                     "../../main.rkt"
+                     "../../plot.rkt"))
 
 @(define ev (make-xgboost-eval))
 
@@ -85,7 +86,15 @@ told otherwise:
 ]
 
 @racket[eval-history->dataframe] makes a Polars @tech{DataFrame} of them, with a column such
-as @racket["valid-rmse"] for each metric of each set.
+as @racket["valid-rmse"] for each metric of each set. @racket[plot-eval-history], of
+@racketmodname[xgboost/plot], draws them, with a dotted line at the best round:
+
+@examples[#:eval ev #:label #f
+(require xgboost/plot)
+(plot-eval-history stopped #:metric "rmse")
+]
+
+The scores of the training rows keep falling, and those of the others do not.
 
 @section[#:tag "cross-validation"]{Cross-validation}
 
