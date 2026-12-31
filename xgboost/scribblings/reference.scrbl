@@ -18,6 +18,7 @@
                               plot-title
                               plot-width
                               plot-y-ticks
+                              plot-y-transform
                               vrule)
                      (only-in plot/utils renderer2d?)
                      (only-in polars dataframe? series?)
@@ -1392,12 +1393,19 @@ Draws the tree of number @racket[tree-idx], from 0, without Graphviz. A model of
 has a tree for each class in every round.
 
 A box has the condition of a split, or the value of a leaf. A row for which the condition is true
-takes the branch @tt{yes}, and one without a value the branch that is @tt{missing} too. Numbers
-have four significant digits. A split of categories has their names, or their codes if the model
-does not have the names. It shows at most five, and how many more there are, as does a leaf with
-several values. A split of a boolean column is @tt{flag < 1}, which is true for @racket[#f]. Long
-names are shortened. @racket[with-stats?] adds the @tt{Gain} and @tt{Cover} of
-@racket[trees->dataframe], which has all of a tree in full.
+takes the branch @tt{yes}, and one without a value the branch that is @tt{missing} too. A
+threshold has six significant digits, or all of its whole part if that is longer, and an exponent
+from 10,000,000,000 on. Other numbers have four digits.
+
+A split of categories has their names, or their codes if the model does not have the names. It
+shows at most five, and how many more there are, as does a leaf with several values. The condition
+on a boolean column is @tt{flag is false}. A split that only separates the rows with a value from
+those without has @tt{flag is true or false}, or @tt{flag is neither true nor false}. A name with a
+control character, or that could be read as something else, is written as @racket[write] does. Long
+names are shortened.
+
+@racket[with-stats?] adds the @tt{Gain} and @tt{Cover} of @racket[trees->dataframe], which has all
+of a tree in full.
 
 @racket[rankdir] is @racket["TB"], downwards, or @racket["LR"], to the right, which suits trees
 deeper than three. A picture of more than 32,767 pixels in width or height is an error, unless
@@ -1410,13 +1418,17 @@ deeper than three. A picture of more than 32,767 pixels in width or height is an
            [#:metric metric (or/c #f string?) #f]
            [#:title title (or/c #f string?) (plot-title)]
            [#:width width exact-positive-integer? (plot-width)]
-           [#:height height exact-positive-integer? (plot-height)]
+           [#:height height (or/c #f exact-positive-integer?) #f]
            [#:out-file out-file (or/c #f image-path/c) #f]) pict?]{
 Draws the scores of each evaluation set by round, for a trained model or for what
 @racket[booster-eval-history] returned. Each metric has a plot of @racket[width] and
-@racket[height], one below the other. With @racket[metric] there is only that one.
+@racket[height], one below the other. With @racket[metric] there is only that one. A
+@racket[height] of @racket[#f] is @racket[(plot-height)], or more if the legend needs it. A
+picture of more than 32,767 pixels in width or height is an error, unless @racket[out-file] has it
+in another format than PNG.
 
-A dotted line marks the best round of a model that was trained with early stopping. The rounds
+A dotted line marks the best round of a model if the training that gave the scores had early
+stopping. The rounds
 of a model that continues another, with @racket[#:from], follow those of the other. A score
 that is not a finite number leaves a gap. Long names are shortened.
 
@@ -1434,11 +1446,14 @@ to combine with others:
 
 @racketblock[
 (plot-pict (list (eval-history-renderers model #:metric "rmse") (vrule 10)))]
+
+For a logarithmic axis, set @racket[plot-y-transform] around both calls.
 }
 
 @defthing[image-path/c flat-contract?]{
 The path of a picture: a @racket[path-string?] that ends in @filepath{.png},
-@filepath{.pdf}, @filepath{.svg} or @filepath{.eps}, in capitals or not.
+@filepath{.pdf}, @filepath{.svg} or @filepath{.eps}, in capitals or not. An existing file is
+replaced once all of the new picture is written.
 }
 
 @section{Prediction}

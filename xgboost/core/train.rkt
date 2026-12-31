@@ -24,8 +24,10 @@
                              booster-update-one-iter!))
          (prefix-in foreign: (only-in "../foreign/booster/inspect.rkt" booster-eval-one-iter))
          (only-in "../foreign/structs.rkt"
+                  booster-impl-best-round
                   booster-impl-log
                   dmatrix-impl-from-file?
+                  set-booster-impl-best-round!
                   set-booster-impl-cache!
                   set-booster-impl-earlier-rounds!
                   set-booster-impl-log!)
@@ -190,6 +192,7 @@
       [(? foreign:booster? replacement)
        (unless (or (eq? replacement from) (pair? (booster-impl-log replacement)))
          (set-booster-impl-log! replacement log)
+         (set-booster-impl-best-round! replacement (booster-impl-best-round model))
          (set-booster-impl-earlier-rounds! replacement earlier-rounds))
        replacement]
       [_ model])))

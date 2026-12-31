@@ -5,6 +5,7 @@
 (require (only-in pict vl-append)
          (only-in plot/no-gui
                   function
+                  id-transform
                   lines
                   plot-font-size
                   plot-height
@@ -13,16 +14,21 @@
                   plot-title
                   plot-width
                   plot-x-ticks
+                  plot-x-transform
+                  plot-y-transform
                   vrule)
          (only-in plot/utils pre-tick-value ticks ticks-format ticks-layout)
          (only-in racket/dict in-dict)
          (only-in racket/list append*)
          (only-in racket/match match match-define)
-         (only-in "../core/booster.rkt" booster-best-iteration)
-         (only-in "../core/evaluation.rkt" booster-first-round history-metrics)
+         (only-in racket/math exact-ceiling)
+         (only-in "../core/evaluation.rkt"
+                  booster-first-round
+                  booster-history-best
+                  history-metrics)
          (only-in "../core/model-contracts.rkt" ->history model->booster)
-         (only-in "image.rkt" check-image-size write-image)
-         (only-in "text.rkt" one-line short-names shorten))
+         (only-in "image.rkt" bitmap-limit check-picture-size write-image)
+         (only-in "text.rkt" line-height one-line short-names shorten))
 
 (provide eval-history-renderers
          plot-eval-history)
@@ -38,16 +44,17 @@
 ;; first, best: the number of the first round, and of the best one or #f.
 (struct scored (history first best))
 
-(define (->scored who history)
+(define (->scored history)
   (define scores (->history history))
   (cond
     [(eq? scores history) (scored scores 0 #f)]
     [else
      (define b (model->booster history))
-     (scored scores (booster-first-round b) (booster-best-iteration b #:who who))]))
+     (scored scores (booster-first-round b) (booster-history-best b))]))
 
-;; -> the ends of an axis with a little room around the numbers.
-(define (with-room numbers)
+;; -> the ends of an axis with a little room around the numbers. A logarithmic one has no room
+;; at 0 or below it.
+(define (with-room numbers transform)
   (match (map inexact->exact numbers)
     ['() (values 0 1)]
     [exact
@@ -55,7 +62,9 @@
      (define most (apply max exact))
      (define size (if (= least most) (abs most) (- most least)))
      (define room (if (zero? size) 1 (* 1/25 size)))
-     (values (- least room) (+ most room))]))
+     (define low (- least room))
+     (define any-low? (or (equal? transform id-transform) (not (positive? least))))
+     (values (if any-low? low (max low (/ least 2))) (+ most room))]))
 
 ;; Whether a score has no neighbour to draw a line to.
 (define (lonely? scores)
@@ -73,8 +82,9 @@
                  #:when (and (equal? own metric) (pair? scores)))
       (values set scores)))
   (define end (+ start (apply max (map length all-scores)) -1))
-  (define-values (x-min x-max) (with-room (list start end)))
-  (define-values (y-min y-max) (with-room (filter rational? (append* all-scores))))
+  (define-values (x-min x-max) (with-room (list start end) (plot-x-transform)))
+  (define-values (y-min y-max) 
+    (with-room (filter rational? (append* all-scores)) (plot-y-transform)))
   (define curves
     (for/list ([label (in-list (short-names (map one-line sets) (* 1/3 width)))]
                [scores (in-list all-scores)]
@@ -103,13 +113,13 @@
                    #:width 2
                    #:style style
                    #:label label)])))
-  (if (and best (<= start best end))
+  (if best
       (append curves
               (list (vrule best #:color "dimgray" #:width 2 #:style 'dot #:label "best round")))
       curves))
 
 (define (eval-history-renderers history #:metric [metric #f])
-  (define s (->scored 'eval-history-renderers history))
+  (define s (->scored history))
   (metric-renderers s (or metric (car (history-metrics (scored-history s)))) (plot-width)))
 
 (define (round-ticks own first)
@@ -124,17 +134,24 @@
 (define (crowded? history height)
   (> (* 2 (plot-font-size) (length history)) (* 1/3 height)))
 
+;; Room for a legend beside each of `plots` plots, as long as they fit in a bitmap.
+(define (height-for sets plots)
+  (define needed (exact-ceiling (* (line-height) (+ 4 (* 4/3 sets)))))
+  (max (plot-height) (min needed (quotient bitmap-limit plots))))
+
 (define (plot-eval-history history
                            #:metric [metric #f]
                            #:title [title (plot-title)]
                            #:width [width (plot-width)]
-                           #:height [height (plot-height)]
+                           #:height [own-height #f]
                            #:out-file [out-file #f])
-  (define s (->scored 'plot-eval-history history))
+  (define s (->scored history))
   (define metrics (if metric (list metric) (history-metrics (scored-history s))))
-  (when out-file
-    (check-image-size 'plot-eval-history width (* (length metrics) height) out-file))
-  (define plots
+  (define plots (length metrics))
+  (define height (or own-height (height-for (length (scored-history s)) plots)))
+  (check-picture-size 'plot-eval-history width (* plots height) out-file
+                      "#:metric, a smaller size, or an #:out-file of another format than PNG")
+  (define pictures
     (parameterize ([plot-x-ticks (round-ticks (plot-x-ticks) (scored-first s))]
                    [plot-legend-anchor (if (crowded? (scored-history s) height)
                                            'outside-right-top
@@ -147,9 +164,9 @@
                    #:width width
                    #:height height))))
   (define picture
-    (match plots
-      [(list plot) plot]
-      [_ (apply vl-append plots)]))
+    (match pictures
+      [(list one) one]
+      [_ (apply vl-append pictures)]))
   (when out-file
     (write-image 'plot-eval-history picture out-file))
   picture)

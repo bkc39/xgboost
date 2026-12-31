@@ -12,12 +12,16 @@
          (only-in racket/sequence in-slice)
          (only-in racket/string string-append*)
          (only-in "../foreign/booster/inspect.rkt" parse-metric)
-         (only-in "../foreign/structs.rkt" booster-impl-earlier-rounds booster-impl-log)
+         (only-in "../foreign/structs.rkt"
+                  booster-impl-best-round
+                  booster-impl-earlier-rounds
+                  booster-impl-log)
          (only-in "booster.rkt" score->string))
 
 (provide add-scores
          booster-eval-history
          booster-first-round
+         booster-history-best
          check-same-metrics
          check-same-names
          eval-history->dataframe
@@ -120,6 +124,10 @@
 
 ;; The number in the model of the first round of its history.
 (define booster-first-round booster-impl-earlier-rounds)
+
+;; The number of the best round of its history, or #f. The attribute that
+;; `booster-best-iteration` reads may be of an earlier training.
+(define booster-history-best booster-impl-best-round)
 
 ;; The metrics that have a score, in the order of the first set.
 (define (history-metrics history)

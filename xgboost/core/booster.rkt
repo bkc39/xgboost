@@ -31,7 +31,8 @@
          (only-in "../foreign/booster/output-widths.rkt" config-outputs)
          (prefix-in foreign:
                     (only-in "../foreign/booster/output-widths.rkt" booster-save-json-config))
-         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!)))
+         (prefix-in foreign: (only-in "../foreign/booster/persist.rkt" booster-load-json-config!))
+         (only-in "../foreign/structs.rkt" set-booster-impl-best-round!))
 
 (provide (struct-out traits)
          (struct-out trees)
@@ -175,6 +176,7 @@
   (attribute-value 'booster-best-score b best-score-key string->score "a number"))
 
 (define (booster-set-best! b round score)
+  (set-booster-impl-best-round! b round)
   (booster-set-attr! b best-iteration-key (number->string round))
   (booster-set-attr! b best-score-key (score->string score number->string)))
 

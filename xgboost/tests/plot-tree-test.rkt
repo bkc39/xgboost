@@ -47,12 +47,51 @@
     (for* ([(model condition)
             (in-dict (list (cons size "size < 3")
                            (cons (one-split "ratio" '(0.5 1.5 2.5 3.5) steps) "ratio < 2.5")
-                           (cons (one-split "flag" '(#f #f #t #t) steps) "flag < 1")
                            (cons kind "kind in {b}")))]
            [rankdir (in-list directions)])
       (define branches (if (eq? model kind) '("no, missing" "yes") '("yes" "no, missing")))
       (check-equal? (sorted-texts (plot-tree model #:rankdir rankdir))
                     (sort (list* condition "10" "20" branches) string<?))))
+
+  ;; The model with another threshold in its first split, as JSON.
+  (define (with-threshold model threshold)
+    (~> model
+        (booster->model-bytes #:format "json")
+        (regexp-replace #rx#"\"split_conditions\":[[][^,]*" _
+                        (bytes-append #"\"split_conditions\":[" threshold))
+        model-bytes->booster))
+
+  (define (texts-with pattern picture)
+    (filter (lambda (text) (regexp-match? pattern text)) (drawn-texts picture)))
+
+  (test-case "the condition on a boolean column is in words"
+    (define (condition-of model)
+      (match-define (list text) (texts-with #rx"^flag" (plot-tree model)))
+      text)
+    (define (one-flag values labels . params)
+      (apply one-split "flag" values labels params))
+    (define halves '(#f #f #t #t))
+    (check-equal? (condition-of (one-flag halves steps)) "flag is false")
+    (check-equal? (condition-of (one-flag halves steps '(tree_method . "exact"))) "flag is false")
+    (define some-missing (list #t #f #t #f polars-null polars-null))
+    (define only-missing-differ (one-flag some-missing '(10.0 10.0 10.0 10.0 20.0 20.0)))
+    (check-equal? (sorted-texts (plot-tree only-missing-differ))
+                  (sort '("flag is true or false" "10" "20" "yes" "no, missing") string<?))
+    (check-equal? (predict only-missing-differ
+                           (dataframe (list (series some-missing #:name "flag"))))
+                  '(10.0 10.0 10.0 10.0 20.0 20.0))
+    (for ([(threshold text) (in-dict '((#"0E0" . "flag is neither true nor false")
+                                       (#"1E-3" . "flag is false")
+                                       (#"1E0" . "flag is false")
+                                       (#"1.5" . "flag is true or false")))])
+      (check-equal? (condition-of (with-threshold (one-flag halves steps) threshold)) text)))
+
+  (test-case "a threshold is not rounded to another whole number"
+    (for ([(sizes expected) (in-dict '(((1 2 123456 123457) . "size < 123456")
+                                       ((1.0 2.0 2019.5 2020.0) . "size < 2019.5")
+                                       ((1 2 1700000000 1700000512) . "size < 1700000000")))])
+      (check-equal? (texts-with #rx"size" (plot-tree (one-split "size" sizes steps)))
+                    (list expected))))
 
   ;; Checks that the texts are at whole pixels, as others are cut, and none is over the next.
   (define (check-texts picture)
@@ -94,7 +133,7 @@
   (define (drawn-tree picture)
     (for/list ([one (in-list (drawn-labels picture))])
       (match (label-text one)
-        [(regexp #rx"^(.*) (<|in) " (list _ feature _)) feature]
+        [(regexp #rx"^(.*) (<|in|is) " (list _ feature _)) feature]
         [(and branch (regexp #rx"^(yes|no)")) branch]
         [_ "leaf"])))
 
@@ -225,9 +264,6 @@
                #:categorical #t
                '(max_cat_to_onehot . 1)))
 
-  (define (texts-with pattern picture)
-    (filter (lambda (text) (regexp-match? pattern text)) (drawn-texts picture)))
-
   ;; The codes that go to "Yes", which are more than five.
   (define (yes-codes model)
     (first (series->list (ref (trees->dataframe model) "Category"))))
@@ -268,7 +304,10 @@
 
   (test-case "a long name is shortened, and an unusual one is seen"
     (for ([(name expected) (in-dict '(("größe 高さ" . "größe 高さ < 3")
-                                      ("a\nb\u0007c\u2028d" . "a b c d < 3")
+                                      ("a\nb\u0007c\u2028d" . "\"a\\nb\\ac\\u2028d\" < 3")
+                                      ("a\tb" . "\"a\\tb\" < 3")
+                                      ("\"a\\tb\"" . "\"\\\"a\\\\tb\\\"\" < 3")
+                                      ("a b" . "a b < 3")
                                       ("a, b" . "\"a, b\" < 3")))])
       (check-equal? (condition name) expected))
     (define long (make-string 10000 #\W))
@@ -292,7 +331,8 @@
 
   (test-case "a category that looks like none, or like several, has quotes"
     (for ([(kind expected)
-           (in-dict '(("" . "\"\"") ("a, c" . "\"a, c\"") ("a\n" . "\"a \"") (7 . "7")))])
+           (in-dict '(("" . "\"\"") ("a, c" . "\"a, c\"") ("a\n" . "\"a\\n\"")
+                                                    ("+7" . "\"+7\"") ("+7a" . "+7a") (7 . "7")))])
       (define others (if (string? kind) '("p" "q") '(8 9)))
       (define odd
         (one-split "kind"
@@ -312,12 +352,7 @@
                   (sort '("size < -inf.0" "+nan.0" "+inf.0" "yes" "no, missing") string<?)))
 
   (test-case "the threshold of whole numbers is one"
-    (define halfway
-      (~> size
-          (booster->model-bytes #:format "json")
-          (regexp-replace #rx#"\"split_conditions\":[[][^,]*" _ #"\"split_conditions\":[2.5")
-          model-bytes->booster))
-    (check-equal? (texts-with #rx"size" (plot-tree halfway)) '("size < 3")))
+    (check-equal? (texts-with #rx"size" (plot-tree (with-threshold size #"2.5"))) '("size < 3")))
 
   (test-case "a tree of one leaf has one box"
     (define picture (plot-tree (one-split "size" '(1 1 1 1) steps)))

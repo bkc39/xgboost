@@ -24,8 +24,9 @@
 ;;             in a struct field pins their lifetime to ours, no global
 ;;             retention table required.  `log` is that of the training that made
 ;;             it, its scores by round with the newest first, `earlier-rounds` how many
-;;             rounds the model had before it, and `line-capacity` the buffer size
-;;             its evaluation lines need.  `widths` has the number
+;;             rounds the model had before it, and `best-round` its best round, or #f
+;;             without early stopping.  `line-capacity` is the buffer size its
+;;             evaluation lines need, and `widths` has the number
 ;;             of values for a row by output.  The rest is for
 ;;             booster/kept-predictions.rkt:
 ;;             `entries` has what XGBoost may keep predictions for, and `uses` the
@@ -119,6 +120,7 @@
 (struct booster-impl (handle [cache #:mutable]
                              [log #:mutable]
                              [earlier-rounds #:mutable]
+                             [best-round #:mutable]
                              [line-capacity #:mutable]
                              uses
                              widths
@@ -141,8 +143,8 @@
 (define booster-cache booster-impl-cache)
 
 (define (wrap-booster h cache)
-  (booster-impl h cache '() 0 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 (box #f) (box #f)
-                (make-weak-hasheq)))
+  (booster-impl h cache '() 0 #f 512 (make-weak-hasheq) (make-hasheq) '(() . ()) 0 0 (box #f)
+                (box #f) (make-weak-hasheq)))
 
 (define (booster-free! b)
   (define h (booster-handle b))

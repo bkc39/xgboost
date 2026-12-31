@@ -39,7 +39,7 @@
         (#:metric [metric (history) (metric/c history)]
          #:title [title (or/c #f string?)]
          #:width [width exact-positive-integer?]
-         #:height [height exact-positive-integer?]
+         #:height [height (or/c #f exact-positive-integer?)]
          #:out-file [out-file (or/c #f image-path/c)])
         [result pict?])]
   [plot-importance

@@ -7,11 +7,17 @@
   (require "../private/test-runtime.rkt" ;; noqa
            (only-in pict pict-height pict-width)
            (only-in plot/no-gui
+                    log-ticks
+                    log-transform
+                    plot-font-size
+                    plot-height
                     plot-legend-anchor
                     plot-pict
                     plot-pict-bounds
                     plot-pict-plot->dc
                     plot-width
+                    plot-y-ticks
+                    plot-y-transform
                     renderer2d?)
            (only-in racket/file file->bytes)
            (only-in racket/format ~a)
@@ -20,11 +26,12 @@
            rackunit
            "../main.rkt"
            "../plot.rkt"
+           (only-in "../plot/text.rkt" line-height)
            "drawn.rkt"
            (only-in "estimator-data.rkt" X X-test booster-of numbers numbers-test)
            (only-in "fixtures.rkt" call-with-temporary-directory)
            (only-in "refusal.rkt" check-refused refused)
-           (only-in "regression-fit.rkt" evals fit scores-of))
+           (only-in "regression-fit.rkt" deval evals fit params scores-of))
 
   (define (has-text? picture text)
     (and (member text (drawn-texts picture)) #t))
@@ -105,8 +112,30 @@
     (check-no-best (plot-rmse two-metrics))
     (define saving (early-stopping #:rounds 5 #:save-best? #t))
     (check-best (plot-rmse (fit #:rounds 200 #:callbacks (list saving))) best)
-    (booster-set-attr! stopped "best_iteration" "100000")
-    (check-no-best (plot-rmse stopped)))
+    (define (whole b)
+      (booster-slice b 0 (booster-boosted-rounds b)))
+    (define slicing (list (training-callback #:after-training whole)))
+    (check-best (plot-rmse (fit #:rounds 200 #:early-stopping-rounds 5 #:callbacks slicing)) best))
+
+  (test-case "the best round of an earlier training is not in the plot"
+    (define stopped (fit #:rounds 200 #:early-stopping-rounds 5))
+    (define rounds (booster-boosted-rounds stopped))
+    ;; Refreshes the leaves, from the first round on.
+    (define (refreshed . callbacks)
+      (fit #:rounds rounds
+           #:from stopped
+           #:evals (list (cons "eval" deval))
+           #:params (append '((process_type . "update") (updater . "refresh")) params)
+           #:callbacks callbacks))
+    (define without (refreshed))
+    (check-equal? (length (scores-of without "eval" "rmse")) rounds)
+    (check-equal? (booster-best-iteration without) (booster-best-iteration stopped))
+    (check-no-best (plot-rmse without))
+    (define with-own (refreshed (early-stopping #:rounds rounds #:maximize? #t)))
+    (check-equal? (booster-best-iteration with-own) 0)
+    (check-best (plot-rmse with-own) 0)
+    (booster-set-attr! stopped "best_iteration" "1")
+    (check-best (plot-rmse stopped) (- rounds 6)))
 
   (test-case "the rounds of a continued model follow those before it"
     (define start (fit #:rounds 4))
@@ -157,6 +186,23 @@
     (for ([scores (in-list '((-1.7e308 1.7e308) (4.9e-324 0.0)))])
       (check-equal? (map length (drawn-curves (plot-eval-history (apply of scores)))) '(2))))
 
+  (test-case "positive scores have a plot with a logarithmic axis"
+    (match-define (vector _ (vector low _))
+      (plot-pict-bounds (plot-eval-history (of 0.69 1e-9))))
+    (check < low -0.01)
+    (parameterize ([plot-y-transform log-transform] [plot-y-ticks (log-ticks)])
+      (for ([scores (in-list '((0.69 0.1 0.01) (1.0 1e-9) (0.5)))])
+        (define history (apply of scores))
+        (for ([picture (in-list (list (plot-eval-history history)
+                                      (plot-pict (eval-history-renderers history))))])
+          (define place (plot-pict-plot->dc picture))
+          (match-define (list drawn) (drawn-curves picture))
+          ;; plot adds points between the rounds.
+          (for ([point (in-list (curve scores))])
+            (match-define (vector x y) (place point))
+            (check-true (for/or ([at (in-list drawn)])
+                          (and (< (abs (- (car at) x)) 0.01) (< (abs (- (cdr at) y)) 0.01)))))))))
+
   (test-case "sets may have different numbers of rounds, and lack a metric"
     (define history '(("a" ("m" 1.0 2.0 3.0)) ("b" ("m" 2.0) ("n" 1.0)) ("c" ("m"))))
     (check-curves (plot-eval-history history #:metric "m")
@@ -196,6 +242,22 @@
     (define heights (map cdr (append-map values (drawn-curves (plot-eval-history history)))))
     (check > (- (apply max heights) (apply min heights)) 250))
 
+  (define (sets n . metrics)
+    (for/list ([i (in-range n)])
+      (cons (~a "set " i) (for/list ([metric (in-list metrics)]) (list metric (+ i 1.0) (+ i 0.0))))))
+
+  (test-case "a picture is high enough for its legend, unless its height is given"
+    (for* ([size (in-list '(1 2))] [n (in-list '(10 15 60))])
+      (parameterize ([plot-font-size (* size (plot-font-size))])
+        (define picture (plot-eval-history (sets n "m")))
+        (define entries
+          (filter (lambda (one) (regexp-match? #rx"^set" (label-text one))) (drawn-labels picture)))
+        (check-equal? (length entries) n)
+        (check < (+ (apply max (map label-y entries)) (* 3/2 (line-height))) (pict-height picture))))
+    (check-equal? (pict-height (plot-eval-history (sets 3 "m"))) (plot-height))
+    (check-equal? (pict-height (plot-eval-history (sets 60 "m") #:height 300)) 300)
+    (check-equal? (pict-height (plot-eval-history (sets 800 "a" "b" "c"))) 32766))
+
   (test-case "the renderers draw what the plot does"
     (define stopped (fit #:rounds 200 #:early-stopping-rounds 5))
     (check-equal? (length (eval-history-renderers two-metrics)) 2)
@@ -231,11 +293,14 @@
        (check-equal? (drawn-curves (plot-eval-history two-metrics #:out-file file))
                      (drawn-curves (plot-eval-history two-metrics)))
        (check-regexp-match #rx#"^<[?]xml" (file->bytes file))
-       (define large (build-path dir "a.png"))
-       (refused read plot-eval-history
-                ("a PNG file has at most 32767 pixels" "height: 32768")
-                (plot-eval-history two-metrics #:height 16384 #:out-file large))
-       (check-false (file-exists? large)))))
+       (define png (build-path dir "a.png"))
+       (define problem "more than 32767 pixels in width or height; try #:metric")
+       (for ([out-file (in-list (list png #f))])
+         (refused read plot-eval-history (problem "height: 32768")
+                  (plot-eval-history two-metrics #:height 16384 #:out-file out-file)))
+       (check-false (file-exists? png))
+       (define high (plot-eval-history two-metrics #:height 16384 #:out-file file))
+       (check-equal? (pict-height high) 32768))))
 
   (test-case "what has no such scores is refused"
     (define (both-refused pattern model)

@@ -32,9 +32,16 @@
                   split?
                   tree-nodes
                   tree-root)
-         (only-in "image.rkt" bitmap-limit png-path? write-image)
+         (only-in "image.rkt" check-picture-size write-image)
          (only-in "layout.rkt" arrange branch placed placed-children placed-depth)
-         (only-in "text.rkt" four-digits line-height one-line plot-text short-names text-width))
+         (only-in "text.rkt"
+                  four-digits
+                  line-height
+                  one-line
+                  plot-text
+                  short-names
+                  text-width
+                  threshold-digits))
 
 (provide plot-tree)
 
@@ -52,10 +59,21 @@
   (define more (- (length all) (length texts)))
   (string-join (if (zero? more) texts (append texts (list (~a "+" more)))) ", "))
 
-;; A name that would be seen as another, or as nothing, has quotes.
+;; A name that would be seen as another, as several or as nothing is written as a string.
 (define (visible name)
-  (define line (one-line (~a name)))
-  (if (regexp-match? #rx"^$|^ | $|, " line) (~s line) line))
+  (define string (~a name))
+  (if (and (equal? (one-line string) string)
+           (not (regexp-match? #px"^$|^ | $|, |^\"|^[+]\\d+$" string)))
+      string
+      (~s string)))
+
+;; Which of the two values, 0 and 1, are below the threshold.
+(define (flag-condition name threshold)
+  (~a name
+      (match (list (< 0 threshold) (< 1 threshold))
+        ['(#t #t) " is true or false"]
+        ['(#t #f) " is false"]
+        [_ " is neither true nor false"])))
 
 ;; -> a short text for each of `names`.
 (define (shortener names lines)
@@ -85,8 +103,11 @@
     (define name (short-name (name-of node)))
     (cond
       [codes (~a name " in {" (listed (map short-category (categories-of node)) codes) "}")]
-      [(equal? (feature-type feature) "int") (~a name " < " (four-digits (ceiling threshold)))]
-      [else (~a name " < " (four-digits threshold))])))
+      [else
+       (match (feature-type feature)
+         ["i" (flag-condition name threshold)]
+         ["int" (~a name " < " (threshold-digits (ceiling threshold)))]
+         [_ (~a name " < " (threshold-digits threshold))])])))
 
 (define (leaf-text outputs)
   (match outputs
@@ -231,15 +252,11 @@
   (define root (tree-root (list-ref (model-trees b) tree-idx)))
   (define-values (items width height)
     (lay-out (tree->branch b root with-stats? across) down? across along))
-  (when (and (> (max width height) bitmap-limit) (or (not out-file) (png-path? out-file)))
-    (raise-arguments-error 'plot-tree
-                           (~a "the picture would have more than " bitmap-limit
-                               " pixels in width or height; try #:rankdir "
-                               (if down? "\"LR\"" "\"TB\"")
-                               ", an #:out-file of another format than PNG, or trees->dataframe")
-                           "tree" tree-idx
-                           "width" width
-                           "height" height))
+  (check-picture-size 'plot-tree width height out-file
+                      (~a "#:rankdir "
+                          (if down? "\"LR\"" "\"TB\"")
+                          ", an #:out-file of another format than PNG, or trees->dataframe")
+                      "tree" tree-idx)
   (define picture (draw-items (items) width height))
   (when out-file
     (write-image 'plot-tree picture out-file))
