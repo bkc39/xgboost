@@ -43,9 +43,12 @@
       "ex-train-classifier" "ex-train-multiclass" "ex-train-regression" "ex-train-with-eval"
       "examples" "getting-started" "gpu-training" "guide-categories" "guide-input"
       "guide-row-values" "inspection" "metric-functions" "objectives" "own-loop" "parameters"
-      "prediction" "ranking" "recipes" "reference" "reference-callbacks" "reference-categories"
-      "reference-cv" "reference-estimators" "reference-estimators-save" "reference-feature-names"
-      "reference-input" "reference-plots" "reference-polars" "training" "tree-picture" "user-guide"))
+      "prediction" "ranking" "recipes" "reference" "reference-boosters" "reference-callbacks"
+      "reference-categories" "reference-cv" "reference-data" "reference-dmatrix"
+      "reference-estimators" "reference-estimators-save" "reference-feature-names"
+      "reference-foreign" "reference-input" "reference-plots" "reference-polars"
+      "reference-prediction" "reference-process" "reference-quantile" "reference-saving"
+      "reference-training" "training" "tree-picture" "user-guide"))
 
   (define terms
     '("dataframe" "dmatrix" "literate program" "query group" "right censored" "snapshot"))
