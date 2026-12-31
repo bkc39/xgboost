@@ -7,7 +7,7 @@
 @section[#:tag "reference-input"]{Input}
 
 @racket[dmatrix], @racket[train], @racket[predict] and @racket[inplace-predict]
-read the same data. The contracts of this chapter use these names, which
+read the same data. The contracts of this reference use these names, which
 @racketmodname[xgboost] does not export:
 
 @itemlist[

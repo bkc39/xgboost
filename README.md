@@ -1,6 +1,6 @@
 # xgboost
 
-Racket bindings for [XGBoost](https://xgboost.readthedocs.io/), the
+Racket bindings for [XGBoost](https://xgboost.readthedocs.io/) 3.5.0, the
 gradient-boosting library.
 
 ```racket
@@ -23,9 +23,19 @@ The [manual](https://docs.racket-lang.org/xgboost/) has
   the first chapter of the user guide,
 - the [Modeling Cookbook](https://docs.racket-lang.org/xgboost/examples.html), a
   complete program for each kind of task,
-- the [reference](https://docs.racket-lang.org/xgboost/reference.html),
-- [Changes since 0.4](https://docs.racket-lang.org/xgboost/changes-since-0_4.html) and
-  [since 0.3](https://docs.racket-lang.org/xgboost/changes-since-0_3.html).
+- the [reference](https://docs.racket-lang.org/xgboost/reference.html).
+
+Version 0.5 adds
+
+- several labels for each row,
+- objectives for expectiles, for a mean with its variance, and for errors by their share,
+- `quantile-dmatrix`, and fits that need much less memory,
+- the trees of a model as a table, and plots of trees, importances and scores,
+- builds for CUDA 12 and CUDA 13.
+
+Before an update, read [Changes since
+0.4](https://docs.racket-lang.org/xgboost/changes-since-0_4.html), or [since
+0.3](https://docs.racket-lang.org/xgboost/changes-since-0_3.html).
 
 ## Installation
 
@@ -35,7 +45,7 @@ raco pkg install xgboost
 
 This also installs the XGBoost library, for Linux on x86_64 and aarch64 with
 glibc 2.28 or later, and for macOS 12 or later on Apple silicon. On x86_64 Linux
-with an NVIDIA GPU it also downloads the CUDA build that fits: see
+with an NVIDIA GPU it also downloads the build for CUDA 12 or CUDA 13 that fits: see
 [Training on a GPU](https://docs.racket-lang.org/xgboost/config.html).
 
 ## Development

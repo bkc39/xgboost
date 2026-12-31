@@ -8,7 +8,7 @@
 
 This is the complete contract reference for the high-level
 @racketmodname[xgboost] API. For a task-oriented walkthrough, start with the
-@secref["getting-started"] chapter of the @secref["user-guide"] above.
+@secref["getting-started"] chapter of the @secref["user-guide"].
 
 @racketblock[
 (require datasets/core xgboost)
