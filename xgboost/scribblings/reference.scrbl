@@ -67,6 +67,9 @@ there, as in Python:
 @itemlist[
  @item{A training with the objective @racket["rank:map"] and a query without rows ends
   the process.}
+ @item{Queries and weights are not checked: a weight for each query with
+  @racket["multi:softprob"] ends the process, and so do queries that changed after a ranking
+  metric used the DMatrix.}
  @item{A @racket["gblinear"] booster reads past the end of weights that are one for each
   query, so the model is wrong and differs from run to run.}
  @item{A prediction for a @racket[quantile-dmatrix] is wrong if a split of the model is inside
@@ -1003,6 +1006,17 @@ of the next old one and adds them, so train as many rounds as the model had:
          #:from model
          #:rounds rounds
          #:params '((process_type . "update") (updater . "refresh"))))]
+
+XGBoost goes back to the updaters of the @tt{tree_method} with each change of the parameters, so
+name @racket["refresh"] or @racket["prune"] in each. These are errors:
+
+@itemlist[
+ @item{an update of a model with @tt{dart}'s weights, of trees that give several outputs, as
+       with the @tt{multi_strategy} @racket["multi_output_tree"], or of rounds that differ in
+       the number of trees;}
+ @item{until all rounds are updated, another number of outputs, kind of booster or
+       @tt{num_parallel_tree}, or that @tt{multi_strategy};}
+ @item{a round after one that failed, as the model may have lost trees. Load it again.}]
 }
 
 @defproc[(booster-update-one-iter! [booster booster?]
@@ -1320,6 +1334,10 @@ Returns one string per tree in @racket[booster]. Pass
 @racket[#:feature-names] and @racket[#:feature-types] together to substitute
 human-readable names into the dump. The names may have any character but NUL; the types
 are those of @racket[dmatrix-set-feature-types!].
+
+A model without rounds gives @racket['()]. A linear model, with the booster @tt{gblinear}, has
+no trees, and gives one string with its coefficients. Without rounds it has none, or zeros once it
+has predicted.
 }
 
 @defproc[(booster-feature-score [booster booster?]
@@ -1334,6 +1352,8 @@ Returns a hash with keys @racket['features], @racket['shape], and
 @racket['scores] describing per-feature importance. Pass
 @racket[#:importance-type] to choose @racket["weight"], @racket["gain"], or
 similar XGBoost importance modes.
+
+The scores of a linear model are its coefficients, and it is an error if it has none yet.
 }
 
 @defproc[(trees->dataframe [model model/c]) dataframe?]{
@@ -1723,11 +1743,12 @@ does the same by itself. To free the space, delete the directory.
 @section{Process Configuration}
 
 @defproc[(xgboost-global-config) string?]{
-Returns XGBoost's process-global configuration as a JSON string.
+Returns XGBoost's process-global configuration as a JSON string. A parallel thread, one with
+@racket[#:pool], has its own.
 }
 
 @defproc[(xgboost-set-global-config! [config string?]) void?]{
-Sets XGBoost's process-global configuration from a JSON string.
+Sets XGBoost's process-global configuration from a JSON string, or in a parallel thread its own.
 }
 
 @defproc[(xgboost-register-log-callback! [callback (or/c #f (-> string? any/c))])
@@ -1753,9 +1774,9 @@ still returns. A thread that the callback starts is not part of this: its calls
 deliver their own lines. So a callback must not wait for a thread whose own
 calls always log: each of those lines starts another such thread, without end.
 
-The queue is process-global: capture assumes one place calls XGBoost at a
-time, and a line logged by another place's call may be delivered with this
-one's.
+A parallel thread, one with @racket[#:pool], gets the lines of its own calls in
+the same way. Capture assumes that one place at a time has a callback: to
+unregister it ends the capture in all of them.
 }
 
 @(close-xgboost-eval ev)

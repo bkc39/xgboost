@@ -130,6 +130,12 @@
       (define loaded (model-bytes->booster source))
       (check-equal? (predict loaded classes) (predict continued classes))
       (check-equal? (trees loaded) 8)
+      (for ([contributions (in-list (predict loaded classes #:output 'approx-contribs))]
+            [margins (in-list (predict loaded classes #:output 'margin))]
+            #:when #t
+            [contribution (in-list contributions)]
+            [margin (in-list margins)])
+        (check-within (apply + contribution) margin 1e-5))
       (check-equal? (trees (fit-classes loaded '(max_bin . 16) '(tree_method . "hist"))) 14))
     ;; An update takes three trees a round, and the first two rounds have one each.
     (check-exn (lambda (e)

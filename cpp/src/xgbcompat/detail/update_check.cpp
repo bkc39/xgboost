@@ -35,24 +35,55 @@ bool has_vector_leaves(BoosterHandle booster) {
          std::string_view::npos;
 }
 
-void check_trees(const Learner& before, const Learner& now,
-                 bool vector_leaves) {
+int rounds_of(BoosterHandle booster) {
+  int rounds = 0;
+  check(XGBoosterBoostedRounds(booster, &rounds), "XGBoosterBoostedRounds");
+  return rounds;
+}
+
+[[noreturn]] void refuse_update(const std::string& problem) {
+  refuse("XGBoost cannot update the model: " + problem);
+}
+
+void check_rounds(const Learner& before, std::int64_t iteration) {
   const std::string trees = std::to_string(before.trees.size());
-  const auto iteration = static_cast<std::size_t>(
-      now.parallel_trees.value_or(1) * (vector_leaves ? 1 : outputs_of(now)));
-  if (before.trees.size() % iteration != 0) {
-    refuse("XGBoost cannot update the model: it has " + trees +
-           " trees, but an iteration has " + std::to_string(iteration));
+  if (static_cast<std::int64_t>(before.trees.size()) % iteration != 0) {
+    refuse_update("it has " + trees + " trees, but an iteration has " +
+                  std::to_string(iteration));
   }
+  const auto& ends = before.iterations.values;
+  for (std::size_t i = 1; i < ends.size(); ++i) {
+    const std::int64_t size = ends[i] - ends[i - 1];
+    if (size != iteration) {
+      refuse_update("iteration " + std::to_string(i - 1) + " has " +
+                    std::to_string(size) + " trees, but one of an update has " +
+                    std::to_string(iteration));
+    }
+  }
+}
+
+void check_trees(BoosterHandle booster, const Learner& before) {
+  if (before.tree_weights.size.value_or(0) != 0)
+    refuse_update("dart gave its trees weights");
+  // The snapshot of a booster that has kept the weights is an error.
+  const Learner now = read_snapshot(snapshot(booster));
+  const std::int64_t outputs = outputs_of(now);
+  if (std::ranges::any_of(
+          before.trees,
+          [](const TreeSize& tree) { return tree.outputs > 1; }) ||
+      (outputs > 1 && has_vector_leaves(booster))) {
+    refuse_update(
+        "a tree gives several outputs (multi_strategy is multi_output_tree)");
+  }
+  check_rounds(before, now.parallel_trees.value_or(1) * outputs);
   const std::int64_t features = now.features.value_or(0);
   const auto narrow = std::ranges::find_if(
       before.trees,
       [&](const TreeSize& tree) { return tree.features < features; });
   if (narrow != before.trees.end()) {
-    refuse("XGBoost cannot update the model: tree " +
-           std::to_string(narrow - before.trees.begin()) + " has " +
-           std::to_string(narrow->features) + " features, but the model has " +
-           std::to_string(features));
+    refuse_update("tree " + std::to_string(narrow - before.trees.begin()) +
+                  " has " + std::to_string(narrow->features) +
+                  " features, but the model has " + std::to_string(features));
   }
 }
 
@@ -67,9 +98,9 @@ void set_params(BoosterHandle booster, std::string_view params,
   const std::string before{snapshot(booster)};
   set();
   try {
-    const Learner now = read_snapshot(snapshot(booster));
-    if (now.trees.empty())
-      check_trees(read_snapshot(before), now, has_vector_leaves(booster));
+    const Learner model = read_snapshot(before);
+    if (!model.trees.empty() && rounds_of(booster) == 0)
+      check_trees(booster, model);
   } catch (...) {
     check(XGBoosterUnserializeFromBuffer(booster, before.data(), before.size()),
           "XGBoosterUnserializeFromBuffer");

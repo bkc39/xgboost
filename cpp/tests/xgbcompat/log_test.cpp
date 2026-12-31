@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "xgbcompat/support/fixtures.hpp"
@@ -84,6 +85,37 @@ TEST(XgbLogTest, CaptureEndRestoresDefaultSinkAndDropsQueue) {
   EXPECT_EQ(xgb_log_drain(0, nullptr, &len, &count), 0);
   EXPECT_EQ(len, 0u);
   EXPECT_EQ(count, 0u);
+}
+
+TEST(XgbLogTest, EachCapturedThreadHasItsOwnQueue) {
+  ASSERT_EQ(xgb_log_capture_begin(), 0);
+  std::vector<std::string> own;
+  std::thread([&own] {
+    ASSERT_EQ(xgb_log_capture_thread(), 0);
+    train_with_unused_parameter();
+    own = drain_lines();
+  }).join();
+  EXPECT_TRUE(mentions_unused(own));
+  EXPECT_TRUE(drain_lines().empty());
+  ASSERT_EQ(xgb_log_capture_end(), 0);
+}
+
+TEST(XgbLogTest, CaptureEndDropsTheQueuesOfOtherThreads) {
+  ASSERT_EQ(xgb_log_capture_begin(), 0);
+  std::vector<std::string> left;
+  std::thread([&left] {
+    ASSERT_EQ(xgb_log_capture_thread(), 0);
+    train_with_unused_parameter();
+    std::thread([] { ASSERT_EQ(xgb_log_capture_end(), 0); }).join();
+    left = drain_lines();
+  }).join();
+  EXPECT_TRUE(left.empty());
+}
+
+TEST(XgbLogTest, NoThreadIsCapturedWithoutACapture) {
+  ASSERT_EQ(xgb_log_capture_thread(), 0);
+  train_with_unused_parameter();
+  EXPECT_TRUE(drain_lines().empty());
 }
 
 TEST(XgbLogTest, ForeignLogCallbackRegistrationIsNotExported) {

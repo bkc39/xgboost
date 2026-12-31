@@ -12,6 +12,7 @@
                   count-version!
                   create-booster
                   follow-scores!
+                  prepare-round!
                   replace-model!
                   train!
                   train-with-gradients!
@@ -70,6 +71,7 @@
     (after! status)
     status)
   (follow-scores! who h dtrain)
+  (prepare-round! who h)
   (xgb-check who (use-predictions! h (list dtrain) raw)))
 
 (define (booster-train-one-iter! h iter dtrain grad hess #:who [who 'booster-train-one-iter!])

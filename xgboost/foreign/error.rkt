@@ -45,6 +45,7 @@
     [_ (error who "XGBoost returned NULL: ~a" message)]))
 
 (define (call-xgb who ok? thunk)
+  (capture-log-lines!)
   (call-with-values
    thunk
    (lambda results

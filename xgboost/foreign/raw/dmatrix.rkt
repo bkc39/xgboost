@@ -7,7 +7,9 @@
 ;;   _DMatrix/null  — nullable cpointer type (used for NULL-on-error returns)
 ;;   DMatrix?       — predicate
 ;;
-;; The deallocator must be defined before the allocator references it.
+;; The deallocator must be defined before the allocator references it.  The allocators run in
+;; uninterruptible mode: in atomic mode, a parallel thread has its calls made by another OS
+;; thread, and XGBoost keeps its last error and its log callback for each.
 
 (require ffi/unsafe
          ffi/unsafe/alloc
@@ -64,17 +66,17 @@
         (missing : _real)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_mat
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-dmatrix-create-from-uri/raw
   (_fun _string/utf-8 -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_uri
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-dmatrix-create-from-dense/raw
   (_fun _string/utf-8 _string/utf-8 -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_dense
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-dmatrix-create-from-csr/raw
   (_fun (indptr : _u64vector)
@@ -86,7 +88,7 @@
         (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_csr
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-dmatrix-create-from-csc/raw
   (_fun (indptr : _u64vector)
@@ -98,12 +100,12 @@
         (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_csc
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-dmatrix-create-from-columnar/raw
   (_fun _string/utf-8 _string/utf-8 -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_columnar
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 ;; `table` is from `f32-column-table`.
 (define-xgb xgb-dmatrix-create-from-columns/raw
@@ -113,7 +115,7 @@
         (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_create_from_columns
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 ;; XGBoost does not check that it is given a real proxy, so only one has this type.
 (define-cpointer-type _ProxyDMatrix _DMatrix)
@@ -121,7 +123,7 @@
 (define-xgb xgb-proxy-dmatrix-create/raw
   (_fun -> _ProxyDMatrix/null)
   #:c-id xgb_proxy_dmatrix_create
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-quantile-dmatrix-create-from-dense/raw
   (_fun _ProxyDMatrix
@@ -132,7 +134,7 @@
         (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_quantile_dmatrix_create_from_dense
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-quantile-dmatrix-create-from-csr/raw
   (_fun _ProxyDMatrix
@@ -146,7 +148,7 @@
         (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_quantile_dmatrix_create_from_csr
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-quantile-dmatrix-create-from-csc/raw
   (_fun _ProxyDMatrix
@@ -160,7 +162,7 @@
         (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_quantile_dmatrix_create_from_csc
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 ;; `table` is from `f32-column-table`.
 (define-xgb xgb-quantile-dmatrix-create-from-columns/raw
@@ -172,7 +174,7 @@
         (config : _string/utf-8)
         -> _DMatrix/null)
   #:c-id xgb_quantile_dmatrix_create_from_columns
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-dmatrix-slice/raw
   (_fun _DMatrix
@@ -181,7 +183,7 @@
         _int
         -> _DMatrix/null)
   #:c-id xgb_dmatrix_slice
-  #:wrap (allocator xgb-dmatrix-free/raw))
+  #:wrap (allocator xgb-dmatrix-free/raw #:merely-uninterruptible? #t))
 
 (define-xgb xgb-dmatrix-set-float-info/raw
   (_fun _DMatrix

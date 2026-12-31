@@ -11,6 +11,7 @@
          (only-in "../pointer.rkt" cblock->f32vector)
          "../raw/booster.rkt"
          (only-in "../structs.rkt" booster-impl-line-capacity set-booster-impl-line-capacity!)
+         (only-in "coefficients.rkt" no-coefficients?)
          (only-in "derived.rkt" change-info!)
          (only-in "kept-predictions.rkt" follow-scores! use-predictions!))
 
@@ -60,10 +61,9 @@
      (xgb-booster-get-str-feature-info/raw h field capacity buf))))
 
 (define (booster-dump-model h #:format [fmt "text"] #:with-stats? [stats? #f])
-  (copy-nul-separated-result
-   'booster-dump-model
-   (lambda (capacity buf)
-     (xgb-booster-dump-model/raw h fmt (if stats? 1 0) capacity buf))))
+  (define (raw capacity buf)
+    (xgb-booster-dump-model/raw h fmt (if stats? 1 0) capacity buf))
+  (if (no-coefficients? h) '() (copy-nul-separated-result 'booster-dump-model raw)))
 
 (define (booster-dump-model-with-features h feature-names feature-types
                                           #:format [fmt "text"]
@@ -73,12 +73,13 @@
            "feature name count ~a does not match feature type count ~a"
            (length feature-names)
            (length feature-types)))
-  (copy-nul-separated-result
-   'booster-dump-model-with-features
-   (lambda (capacity buf)
-     (xgb-booster-dump-model-with-features/raw h feature-names feature-types
-                                               fmt (if stats? 1 0)
-                                               capacity buf))))
+  (define (raw capacity buf)
+    (xgb-booster-dump-model-with-features/raw h feature-names feature-types
+                                              fmt (if stats? 1 0)
+                                              capacity buf))
+  (if (no-coefficients? h)
+      '()
+      (copy-nul-separated-result 'booster-dump-model-with-features raw)))
 
 (define (json-quote-string s)
   (format "~s" s))
@@ -102,6 +103,9 @@
                                #:feature-names [feature-names #f]
                                #:config [config #f]
                                #:who [who 'booster-feature-score])
+  (when (no-coefficients? h)
+    (raise-arguments-error who "a linear model has no coefficients before its first round"
+                           "booster" h))
   (define cfg (or config (feature-score-config importance-type feature-names)))
   ;; As in `copy-bytes-result`, there are calls until one fits.
   (let loop ([feature-capacity 0] [shape-capacity 0] [score-capacity 0])

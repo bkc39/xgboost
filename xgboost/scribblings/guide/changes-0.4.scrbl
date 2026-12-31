@@ -74,6 +74,8 @@ These calls raise an exception now:
  @item{the metric @tt{ams@"@"} or @racket["cox-nloglik"] with several labels for each row;}
  @item{the metric @tt{ams@"@"}, @racket["cox-nloglik"] or @racket["mphe"] with one label for
        each row and several outputs, as for several quantiles;}
+ @item{another number of outputs, such as another @tt{num_class}, for a model of @tt{gblinear}
+       without rounds that has predicted;}
  @item{gradients that are not one for each row and output, also in the first round;}
  @item{@racket[cv] or @racket[dmatrix-slice] of a DMatrix whose bounds are not one for each
        row;}
@@ -103,8 +105,10 @@ These calls raise an exception now:
  @item{@racket[booster-set-config!] with the configuration of another objective than the
        model's, or with biases of @tt{lambdarank_unbiased} for more places of a query;}
  @item{a @tt{process_type} of @racket["update"] for a model with @tt{dart}'s weights, with
-       another number of outputs in its first rounds, or with trees that have fewer features
-       than the model;}
+       another number of outputs in its first rounds, or with trees that give several outputs or
+       have fewer features than the model;}
+ @item{while such an update runs, another number of outputs, kind of booster or
+       @tt{num_parallel_tree}, and a round after one that failed. They ended the process;}
  @item{@racket['approx-interactions], which XGBoost no longer has.}]
 
 A model that is cut off, or whose sizes or node numbers are wrong, could end the process, and
@@ -113,16 +117,22 @@ is an error now. An error about a model that cannot be loaded names the function
 @racket[dmatrix-base-margin] and @racket[dmatrix-label] return a list for each row if a row
 has several numbers. It was one flat list.
 
+In a parallel thread, one with @racket[#:pool], a DMatrix that cannot be made has its own error
+message, and the log callback gets the lines. After a round of a forest that failed, the model
+keeps its @tt{learning_rate}. It was divided by the trees of a round.
+
 After a new @tt{base_score} or objective, a model predicts and scores a DMatrix that it has seen
-as any other. It kept the old first score.
+as any other, and so it does while its trees are updated. It kept the old first score, or the
+predictions of the old trees.
 
 These work now: several labels for each row in @racket[#:labels], in
 @racket[dmatrix-set-label!] and in the @racket[y] of @racket[xgb-regressor-fit] and
 @racket[xgb-classifier-fit], such a model in @racket[booster->xgb-classifier-result],
 the keyword @racket[#:multi-strategy] of the fits of estimators, @racket['contribs],
 @racket['interactions] and the gain of @racket[booster-feature-score] for
-@racket["multi_output_tree"], and @racket[#:base-margin] with the booster @racket["dart"] in
-@racket[inplace-predict].
+@racket["multi_output_tree"], @racket[#:base-margin] with the booster @racket["dart"] in
+@racket[inplace-predict], and @racket[booster-dump] for a linear model without rounds, which is
+empty.
 
 @racket[quantile-dmatrix] is new: a DMatrix that needs much less memory for training. It is an
 error to use it with a model that has a split inside one of its bins, where XGBoost would give

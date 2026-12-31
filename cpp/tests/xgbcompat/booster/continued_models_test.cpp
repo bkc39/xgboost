@@ -55,6 +55,7 @@ struct Continued {
   Params then;
   int trees;
   int iteration;
+  bool first_trees_give_all = false;
 };
 
 struct ContinuedModel : Model {
@@ -107,7 +108,8 @@ const std::vector<Continued> kContinued = {
       {"base_score", "0.5"},
       {"multi_strategy", "one_output_per_tree"}},
      6,
-     4},
+     4,
+     true},
     {"1 to 3 outputs of 2 parallel trees",
      1,
      {{"num_parallel_tree", "2"}},
@@ -139,6 +141,11 @@ TEST(XgbContinuedModelsTest, AreSavedSlicedAndTrained) {
 
 const Params kRefresh = {{"process_type", "update"}, {"updater", "refresh"}};
 
+const std::string kProblem =
+    "invalid argument: XGBoost cannot update the model: ";
+const std::string kSeveralOutputs =
+    "a tree gives several outputs (multi_strategy is multi_output_tree)";
+
 TEST(XgbContinuedModelsTest, AreNotUpdatedPastTheirLastTree) {
   for (const Continued& c : kContinued) {
     if (c.first == kDropTrees)
@@ -151,9 +158,11 @@ TEST(XgbContinuedModelsTest, AreNotUpdatedPastTheirLastTree) {
     const auto expect_refused = [&](int status) {
       EXPECT_EQ(status, 1);
       EXPECT_EQ(xgb_last_error(),
-                "invalid argument: XGBoost cannot update the model: it has " +
-                    std::to_string(c.trees) + " trees, but an iteration has " +
-                    std::to_string(c.iteration));
+                kProblem + (c.first_trees_give_all
+                                ? kSeveralOutputs
+                                : "it has " + std::to_string(c.trees) +
+                                      " trees, but an iteration has " +
+                                      std::to_string(c.iteration)));
     };
     expect_refused(set_params(m, kRefresh));
     expect_refused(xgb_booster_set_param(m.booster, "process_type", "update"));
@@ -162,16 +171,31 @@ TEST(XgbContinuedModelsTest, AreNotUpdatedPastTheirLastTree) {
   }
 }
 
-// XGBoost keeps the weights of the trees that an update takes from the model.
-TEST(XgbContinuedModelsTest, AModelWithDropoutIsNotUpdated) {
-  const Model m(Kind{"dart", 1, 2, kDropTrees});
+void expect_not_updated(const Model& m, const std::string& problem,
+                        std::uint64_t outputs) {
   const std::string before = save(m.booster, "snapshot");
   EXPECT_EQ(set_params(m, kRefresh), 1);
-  EXPECT_NE(std::string(xgb_last_error()).find("weight_drop"),
-            std::string::npos)
-      << xgb_last_error();
+  EXPECT_EQ(xgb_last_error(), kProblem + problem);
   EXPECT_EQ(save(m.booster, "snapshot"), before);
-  boost(m.booster, m, 1);
+  boost(m.booster, m, outputs);
+}
+
+// Two rounds of three trees and one of six have as many as two of six.
+TEST(XgbContinuedModelsTest, IterationsOfAnUpdateAreAsLongAsTheFirst) {
+  const ContinuedModel m({"1 to 2 outputs of 3 parallel trees",
+                          1,
+                          {{"num_parallel_tree", "3"}},
+                          2,
+                          {{"num_target", "2"}},
+                          12,
+                          6});
+  expect_not_updated(m, "iteration 0 has 3 trees, but one of an update has 6",
+                     2);
+}
+
+TEST(XgbContinuedModelsTest, AModelWithDropoutIsNotUpdated) {
+  expect_not_updated(Model(Kind{"dart", 1, 2, kDropTrees}),
+                     "dart gave its trees weights", 1);
 }
 
 TEST(XgbContinuedModelsTest, AnUpdateTakesOneIterationAtATime) {
@@ -190,14 +214,24 @@ TEST(XgbContinuedModelsTest, AnUpdateTakesOneIterationAtATime) {
   EXPECT_EQ(rounds, 2);
 }
 
-TEST(XgbContinuedModelsTest, AnIterationWithVectorLeavesIsOneTree) {
+TEST(XgbContinuedModelsTest, TreesWithSeveralOutputsAreNotUpdated) {
+  const Params vectors = {{"multi_strategy", "multi_output_tree"}};
+  expect_not_updated(Model(Kind{"gbtree", 3, 2, vectors}), kSeveralOutputs, 3);
+  const Model scalar(Kind{"gbtree", 3, 3, {}});
+  EXPECT_EQ(set_params(scalar, vectors), 0) << xgb_last_error();
+  expect_not_updated(scalar, kSeveralOutputs, 3);
+  // A model that was loaded does not know its multi_strategy.
+  const Model loaded(Kind{"gbtree", 3, 3, vectors});
+  const std::string saved = save(loaded.booster, "ubj");
+  ASSERT_EQ(load_into(loaded.booster, saved, "ubj"), 0) << xgb_last_error();
+  expect_not_updated(loaded, kSeveralOutputs, 3);
+}
+
+TEST(XgbContinuedModelsTest, OneOutputIsUpdatedWithAnyStrategy) {
   const Model m(
-      Kind{"gbtree", 3, 2, {{"multi_strategy", "multi_output_tree"}}});
+      Kind{"gbtree", 1, 2, {{"multi_strategy", "multi_output_tree"}}});
   EXPECT_EQ(set_params(m, kRefresh), 0) << xgb_last_error();
-  EXPECT_EQ(boost_with(m.booster, m, 3), 1);
-  EXPECT_NE(std::string(xgb_last_error()).find("not yet implemented"),
-            std::string::npos)
-      << xgb_last_error();
+  boost(m.booster, m, 1);
 }
 
 // XGBoost 3.0 continued a model on data with more features.
