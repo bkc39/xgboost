@@ -16,6 +16,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import xgboost as xgb
+from matplotlib.figure import Figure
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 PINS = REPOSITORY / "scripts" / "release" / "pins.rktd"
@@ -1759,6 +1760,40 @@ def generate_estimator_defaults(version):
     return results
 
 
+def generate_importance(version):
+    """The features and bars of Python's `plot_importance`, from the bottom."""
+    names = ["age", "bmi", "glucose", "dose", "height", "income", "weight"]
+    rng = np.random.default_rng(2)
+    x = np.round(rng.normal(size=(TREE_ROWS, len(names))), 2)
+    y = 3 * x[:, 1] - 2 * x[:, 4] + x[:, 0] * x[:, 6] + rng.normal(size=TREE_ROWS)
+    dtrain = xgb.DMatrix(x, label=np.round(y, 2), feature_names=names, nthread=1)
+    booster = xgb.train({"max_depth": 3, "nthread": 1, "seed": 0}, dtrain, 2 * TREE_ROUNDS)
+    weights = sorted(booster.get_score().values())
+    if weights[-3] != weights[-4]:
+        raise Unsuitable("the third and the fourth feature have different weights")
+
+    def plot(importance_type, limit):
+        axes = xgb.plot_importance(
+            booster,
+            ax=Figure().subplots(),
+            importance_type=importance_type,
+            max_num_features=limit,
+        )
+        return [
+            importance_type,
+            limit or False,
+            [label.get_text() for label in axes.get_yticklabels()],
+            [float(bar.get_width()) for bar in axes.patches],
+        ]
+
+    types = ["weight", "gain", "cover", "total_gain", "total_cover"]
+    return [
+        ("xgboost", version),
+        ("model", booster.save_raw("json").decode()),
+        ("plots", *(plot(kind, limit) for kind in types for limit in [None, 3])),
+    ]
+
+
 def generate_multi_label(version):
     """A classifier of two labels for each row, which each have a probability of their own."""
     rng = np.random.default_rng(0)
@@ -1844,11 +1879,12 @@ def main():
     save(other / "estimator-defaults.rktd", generate_estimator_defaults(version))
     save(other / "multi-label.rktd", generate_multi_label(version))
     save(other / "categorical-model.rktd", generate_saved_model(version))
-    try:
-        ranking = generate_ranking(version)
-    except Unsuitable as problem:
-        sys.exit(f"{other / 'ranking'}: {problem}; use another seed")
-    save(other / "ranking.rktd", ranking)
+    for name, make in [("ranking", generate_ranking), ("importance", generate_importance)]:
+        try:
+            fixture = make(version)
+        except Unsuitable as problem:
+            sys.exit(f"{other / name}: {problem}; use another seed")
+        save(other / f"{name}.rktd", fixture)
 
 
 if __name__ == "__main__":

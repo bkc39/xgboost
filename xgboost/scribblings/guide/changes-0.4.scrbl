@@ -1,7 +1,8 @@
 #lang scribble/manual
 
 @(require (for-label racket/base
-                     "../../main.rkt"))
+                     "../../main.rkt"
+                     "../../plot.rkt"))
 
 @title[#:tag "changes-since-0.4"]{Changes since 0.4}
 
@@ -22,7 +23,9 @@ kept, with two exceptions:
 
 In bytes from @racket[booster->bytes] only the model is read: give the parameters again.
 
-@racket[trees->dataframe] is new. It gives the trees of a model as one table.
+@racket[trees->dataframe] is new. It gives the trees of a model as one table. The
+module @racketmodname[xgboost/plot] is new too: its @racket[plot-importance] draws the importance
+of the features.
 
 @section[#:tag "changed-training-0.4"]{Training}
 
@@ -123,7 +126,8 @@ these.
 @section[#:tag "changed-packages-0.4"]{Packages}
 
 Linux needs glibc 2.28 or later. The native packages are version 0.5, and a library of your own, for
-@envvar{XGBOOST_NATIVE_LIB_PATH}, must be built again. @tt{polars} must be version 0.5 or later.
+@envvar{XGBOOST_NATIVE_LIB_PATH}, must be built again. @tt{polars} must be version
+0.5 or later, and the install also takes @tt{plot-lib} and @tt{pict-lib}.
 
 There are two CUDA builds now, and the install takes the one that fits the driver and the
 GPU: see @secref["gpu-training"]. Neither runs on GPUs older than Volta, such as Pascal and
