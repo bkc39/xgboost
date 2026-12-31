@@ -5,12 +5,27 @@
 (module+ test
   (require (only-in pict pict-width text)
            (only-in plot/no-gui plot-font-face plot-font-size)
+           (only-in racket/dict in-dict)
            (only-in racket/draw make-font)
            (only-in racket/format ~s)
            (only-in racket/list check-duplicates)
            (only-in racket/string string-contains? string-prefix? string-trim)
            rackunit
            "../plot/text.rkt")
+
+  (test-case "a threshold has six digits, or all of its whole part"
+    (for ([(x expected) (in-dict '((0.0 . "0") (2.5 . "2.5") (-0.125 . "-0.125")
+                                   (2019.5 . "2019.5") (123456.0 . "123456")
+                                   (3.14159274 . "3.14159") (0.000123456789 . "0.000123457")
+                                   (16777216.0 . "16777216") (12345678.5 . "12345679")
+                                   (999999.96 . "1000000") (-1234567890.0 . "-1234567890")
+                                   (1e10 . "1e+10") (1.69999997e12 . "1.69999997e+12")
+                                   (1.23456789e-7 . "1.23457e-07") (+inf.0 . "+inf.0")))])
+      (check-equal? (threshold-digits x) expected)))
+
+  (test-case "a threshold between two whole numbers is above the lower one"
+    (for ([x (in-list '(123456.5 123457.5 -123456.5))])
+      (check-equal? (threshold-digits x) (number->string (inexact->exact (ceiling x))))))
 
   (test-case "a name keeps its start and end, and one of two letters stays"
     (check-equal? (map (lambda (name) (shorten name 5)) '("" "a" "ab" "abc" "abcd"))

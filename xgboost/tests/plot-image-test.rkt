@@ -3,11 +3,13 @@
 ;; The files of pictures. A test of each format is in `plot-importance-test.rkt`.
 
 (module+ test
-  (require (only-in pict blank)
+  (require (only-in compiler/find-exe find-exe)
+           (only-in pict blank)
            (only-in racket/file file->bytes)
+           (only-in racket/system system*)
            rackunit
            "../plot/image.rkt"
-           (only-in "fixtures.rkt" call-with-temporary-directory)
+           (only-in "fixtures.rkt" call-with-temporary-directory write-program!)
            (only-in "refusal.rkt" refused))
 
   (define (write-blank path [width 5] [height 5])
@@ -32,7 +34,55 @@
        (make-file-or-directory-link target link)
        (write-blank link)
        (check-true (link-exists? link))
+       (check-true (png? target))
+       (delete-file target)
+       (write-blank link)
+       (check-true (link-exists? link))
        (check-true (png? target)))))
+
+  (define (permissions path)
+    (file-or-directory-permissions path 'bits))
+
+  (test-case "a new file has the usual permissions, and an old one keeps its own"
+    (call-with-temporary-directory
+     (lambda (dir)
+       (define usual (build-path dir "usual"))
+       (write-old usual)
+       (define file (build-path dir "a.png"))
+       (write-blank file)
+       (check-equal? (permissions file) (permissions usual))
+       (file-or-directory-permissions file #o640)
+       (define own (permissions file))
+       (write-blank file)
+       (check-equal? (permissions file) own))))
+
+  ;; Writes a picture of many bytes in a process whose files may have 4096.
+  (define (write-too-much dir file)
+    (define program (build-path dir "draw.rkt"))
+    (write-program! program
+                    '(require (only-in pict disk hc-append)
+                              (only-in racket/list make-list)
+                              xgboost/plot/image)
+                    '(with-handlers ([exn:fail? (lambda (_) (exit 7))])
+                       (write-image 'draw
+                                    (apply hc-append (make-list 200 (disk 5)))
+                                    (vector-ref (current-command-line-arguments) 0))))
+    (define script "trap '' XFSZ; ulimit -f 8; \"$0\" \"$@\"; test $? = 7")
+    (check-true (system* "/bin/sh" "-c" script (find-exe) program file)))
+
+  (unless (eq? (system-type) 'windows)
+    (test-case "a picture that cannot be written leaves the old one, or none"
+      (call-with-temporary-directory
+       (lambda (dir)
+         (define pictures (build-path dir "pictures"))
+         (make-directory pictures)
+         (define file (build-path pictures "a.svg"))
+         (write-too-much dir file)
+         (check-equal? (directory-list pictures) '())
+         (write-old file)
+         (write-too-much dir file)
+         (check-equal? (file->bytes file) #"old")
+         (check-equal? (length (directory-list pictures)) 1)))))
 
   (test-case "a read-only file is kept"
     (call-with-temporary-directory
